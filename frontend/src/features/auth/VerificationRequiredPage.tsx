@@ -1,12 +1,12 @@
 import { MailCheck } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { verifyEmailToken } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { useConfirmAction } from "../../components/useConfirmAction";
-import { LogInResultCard } from "./AuthResultCard";
+import { BackToLogin, LogInResultCard } from "./AuthResultCard";
 import { AuthField, MarkedFieldsAlert, refusedFields, type FieldErrors } from "./authForm";
 
 const CODE_INCOMPLETE = "That code isn't complete. Paste the whole code from your email.";
@@ -16,7 +16,7 @@ export function VerificationRequiredPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const session = useAuthSession();
-  const { refreshSession } = useAuthSessionActions();
+  const { refreshSession, signOut } = useAuthSessionActions();
   const { confirmAction, confirmElements } = useConfirmAction();
   const [token, setToken] = useState(
     () =>
@@ -124,7 +124,17 @@ export function VerificationRequiredPage() {
               <span>{isSubmitting ? "Verifying" : "Verify email"}</span>
             </button>
           </div>
-          <Link to="/login">Return to login</Link>
+          {/* Log in sends a signed-in browser straight back here, so its way out is Sign out (#753). */}
+          {session.status === "authenticated" || session.status === "unverified" ? (
+            <div className="psl-auth-result-alt">
+              Wrong account?{" "}
+              <button className="psl-match-link" onClick={signOut} type="button">
+                Sign out
+              </button>
+            </div>
+          ) : session.status === "loading" ? null : (
+            <BackToLogin />
+          )}
         </div>
       </form>
     </section>

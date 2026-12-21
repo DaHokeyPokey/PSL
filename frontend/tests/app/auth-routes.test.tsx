@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { headingProblems } from "../headings";
@@ -167,6 +167,51 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
   return null;
 }
 
+// Renders this history at its last entry and returns the browser's Back.
+function renderHistory(entries: string[]): () => void {
+  let back: () => void = () => undefined;
+  function BackRecorder() {
+    const navigate = useNavigate();
+    useEffect(() => {
+      back = () => void navigate(-1);
+    }, [navigate]);
+    return null;
+  }
+  render(
+    <MemoryDataRouter initialEntries={entries}>
+      <BackRecorder />
+      <AppRoutes />
+    </MemoryDataRouter>
+  );
+  return () => act(() => back());
+}
+
+// Answers the first /auth/me with this, and holds every later one until the test answers it.
+function holdSessionChecks(first: (() => Response) | null, sessionFetch: typeof fetch) {
+  const held: Array<(response: Response) => void> = [];
+  let checks = 0;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== "/api/v1/auth/me") {
+      return sessionFetch(input, init);
+    }
+    checks += 1;
+    return checks === 1 && first ? first() : new Promise<Response>((resolve) => held.push(resolve));
+  }) as unknown as typeof fetch;
+  return held;
+}
+
+// A held answer that lands after everything since, then lets its effects settle.
+async function answerLate(answer: (response: Response) => void, response: Response) {
+  await act(async () => {
+    answer(response);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+}
+
+function badGatewayResponse(): Response {
+  return jsonResponse({ detail: "Bad Gateway" }, { status: 502 });
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
@@ -224,6 +269,10 @@ async function signOutFromResult(user: ReturnType<typeof userEvent.setup>, fetch
   expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
   expect(await screen.findByText("Signed out.")).toBeTruthy();
   expect(fetchMock).toHaveBeenCalledWith("/api/v1/auth/logout", expect.objectContaining({ method: "POST" }));
+}
+
+function expectToastTone(message: HTMLElement, tone: "info" | "success") {
+  expect(message.closest(".psl-toast-notification")?.classList).toContain(`psl-toast-notification-${tone}`);
 }
 
 // A refused field is marked, and described by its reason (#752).
@@ -1251,6 +1300,8 @@ describe("auth route behavior", () => {
       expect(card).toContain("border-radius: 16px;");
       expect(cssRule(".psl-auth-result h1")).toContain("font-size: 1.5rem;");
       expect(cssRule(".psl-auth-result-icon")).toContain("width: 3rem;");
+      // Frame 5's cards, with their button in the middle: "Couldn't load your session" stays on one line (#753).
+      expect(cssRule(".psl-auth-result:has(> .buttons) :is(h1, h2)")).toBe("  font-size: 1.25rem;");
       expect(cssRule(".button.psl-button-wide")).toContain("min-block-size: 2.625rem;");
       expect(cssRule(".psl-auth-form .input.is-refused")).toContain("border-color: var(--psl-dot-bad);");
       expect(cssRule(".psl-auth-form .psl-field-reason")).toContain("color: var(--psl-field-reason-text);");
@@ -1586,7 +1637,7 @@ describe("auth route behavior", () => {
 
       await verifyCode(user);
 
-      expect(await screen.findByText("Email verified.")).toBeTruthy();
+      expectToastTone(await screen.findByText("Email verified."), "success");
       expect(paths.at(-1)).toBe("/home");
     });
 
@@ -1611,6 +1662,188 @@ describe("auth route behavior", () => {
       expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
       await user.click(screen.getByRole("link", { name: "Log in" }));
       expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    });
+  });
+
+  describe("session screens (#753)", () => {
+    it.each([
+      ["the Log in page", "/login"],
+      ["a guarded page", "/vault"],
+      ["an unknown address", "/missing"]
+    ])("lets a disabled account's browser log in as someone else from %s", async (_place, path) => {
+      const paths: string[] = [];
+      const sessionFetch = sessionAwareFetch({ loggedIn: false });
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/v1/auth/me"
+          ? refused(403, "account_disabled", "This account cannot access PSL.")
+          : sessionFetch(input, init)
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      render(
+        // Log in can hold the page a signed-out visitor came from; it was the disabled player's.
+        <MemoryDataRouter
+          initialEntries={[{ pathname: path, state: path === "/login" ? { from: { pathname: "/vault" } } : null }]}
+        >
+          <PathRecorder onPathChange={(nextPath) => paths.push(nextPath)} />
+          <AppRoutes />
+        </MemoryDataRouter>
+      );
+
+      await expectResultPage("Can't sign in");
+      expect(screen.getByText("This account cannot access PSL.")).toBeTruthy();
+      expect(document.querySelector(".psl-auth-result-icon.is-warn .lucide-lock")).not.toBeNull();
+      expect(headingProblems()).toEqual([]);
+      expect(paths).toEqual([path]);
+
+      // The server has already ended the session, so this asks it nothing and says nothing.
+      const requestCount = fetchMock.mock.calls.length;
+      await user.click(screen.getByRole("button", { name: "Log in as someone else" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(paths.at(-1)).toBe("/login");
+      expect(fetchMock).toHaveBeenCalledTimes(requestCount);
+      expect(document.querySelector(".psl-toast-notification")).toBeNull();
+
+      await submitLogin(user);
+      expect(await screen.findByText("Signed in as planeswalker.")).toBeTruthy();
+      await waitFor(() => expect(paths.at(-1)).toBe("/home"));
+      expect(paths.slice(1)).not.toContain(path === "/login" ? "/vault" : path);
+    });
+
+    it.each([
+      ["a guarded page", "/profile", "planeswalker"],
+      ["an unknown address", "/missing", "Page not found"]
+    ])("says why a session failed to load on %s, and tries again", async (_place, path, recovered) => {
+      const sessionFetch = sessionAwareFetch({ loggedIn: true });
+      const answers = [() => Promise.resolve(jsonResponse({ detail: "Bad Gateway" }, { status: 502 }))];
+      let answerRetry: (response: Response) => void = () => undefined;
+      answers.push(() => new Promise<Response>((resolve) => (answerRetry = resolve)));
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/v1/auth/me" ? answers.shift()!() : sessionFetch(input, init)
+      ) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt(path);
+
+      await expectResultPage("Couldn't load your session");
+      expect(screen.getByText("We could not load your session. Please try again.")).toBeTruthy();
+      expect(screen.queryByText("This page is unavailable.")).toBeNull();
+      expect(document.querySelector(".psl-auth-result-icon.is-warn .lucide-circle-alert")).not.toBeNull();
+      expect(headingProblems()).toEqual([]);
+
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(screen.getByRole("button", { name: "Trying again" })).toHaveProperty("disabled", true);
+      answerRetry(verifiedUserResponse());
+      expect(await screen.findByRole("heading", { name: recovered })).toBeTruthy();
+      expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    });
+
+    // Each address has its own card, but one session: only the latest check's answer counts (#753 review).
+    it("keeps the session a newer Try again loaded when an older one fails late", async () => {
+      const held = holdSessionChecks(badGatewayResponse, sessionAwareFetch({ loggedIn: true }));
+      const user = userEvent.setup();
+      const goBack = renderHistory(["/profile", "/missing"]);
+
+      await expectResultPage("Couldn't load your session");
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(held).toHaveLength(1));
+
+      goBack();
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      expect(retry).toHaveProperty("disabled", false);
+      await user.click(retry);
+      await waitFor(() => expect(held).toHaveLength(2));
+      held[1]!(verifiedUserResponse());
+      expect(await screen.findByRole("heading", { name: "planeswalker" })).toBeTruthy();
+
+      await answerLate(held[0]!, badGatewayResponse());
+      expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
+      expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+    });
+
+    it("keeps a sign-in made while a Try again waits", async () => {
+      const held = holdSessionChecks(badGatewayResponse, sessionAwareFetch({ loggedIn: false }));
+      const user = userEvent.setup();
+      const goBack = renderHistory(["/login", "/missing"]);
+
+      await expectResultPage("Couldn't load your session");
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(held).toHaveLength(1));
+
+      goBack();
+      await submitLogin(user);
+      expect(await screen.findByRole("button", { name: "Open user menu" })).toBeTruthy();
+
+      await answerLate(held[0]!, badGatewayResponse());
+      expect(screen.queryByText("We could not load your session. Please try again.")).toBeNull();
+      expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+    });
+
+    // A reset link opens before the first session check answers; that check is older than the reset's own.
+    it("keeps the session a password reset found when the first session check answers late", async () => {
+      const sessionFetch = sessionAwareFetch({ loggedIn: false });
+      const held = holdSessionChecks(null, (input, init) =>
+        String(input) === "/api/v1/auth/password-reset/confirm"
+          ? Promise.resolve(jsonResponse({ message: "Password reset." }))
+          : sessionFetch(input, init)
+      );
+      const user = userEvent.setup();
+      renderAt("/reset-password#token=late-check");
+
+      await user.type(await screen.findByLabelText("New password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+      await confirmStep(user, "Reset password");
+      await waitFor(() => expect(held).toHaveLength(2));
+      held[1]!(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+      await expectResultPage("Password reset");
+      expect(screen.getByRole("link", { name: "Log in" })).toBeTruthy();
+
+      await answerLate(held[0]!, verifiedUserResponse());
+      expect(document.body.textContent).not.toContain("still signed in");
+      expect(screen.getByRole("link", { name: "Log in" })).toBeTruthy();
+    });
+
+    it.each([
+      ["unverified", "/verification-required", unverifiedUserResponse],
+      ["verified", "/verify-email", verifiedUserResponse]
+    ])("offers Sign out on Verify to an account signed in and %s", async (_kind, path, me) => {
+      let isSignedIn = true;
+      const sessionFetch = sessionAwareFetch({ loggedIn: true });
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/logout") {
+          isSignedIn = false;
+          return new Response(undefined, { status: 204 });
+        }
+        if (url === "/api/v1/auth/me") {
+          return isSignedIn ? me() : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+        }
+        return sessionFetch(input, init);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt(path);
+
+      const line = (await screen.findByRole("button", { name: "Sign out" })).parentElement;
+      expect(line?.textContent).toBe("Wrong account? Sign out");
+      // Log in would send this session straight back here.
+      expect(screen.queryByRole("link", { name: /log ?in/i })).toBeNull();
+      await signOutFromResult(user, fetchMock);
+    });
+
+    it("offers Back to log in on Verify only once the session check says no one is signed in", async () => {
+      let answerSession: (response: Response) => void = () => undefined;
+      globalThis.fetch = vi.fn(
+        () => new Promise<Response>((resolve) => (answerSession = resolve))
+      ) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/verify-email");
+
+      expect(await screen.findByLabelText("Verification code")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Back to log in" })).toBeNull();
+      answerSession(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
+      await user.click(await screen.findByRole("link", { name: "Back to log in" }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(screen.queryByText("Wrong account?")).toBeNull();
     });
   });
 
@@ -1649,7 +1882,8 @@ describe("auth route behavior", () => {
 
     // #589: one handler for every page; the top bar no longer shows the player signed in.
     expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
-    expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+    // Information, not a green success (#753).
+    expectToastTone(await screen.findByText("Your session ended. Sign in again."), "info");
     expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
     expect(screen.queryByText("Please sign in to continue.")).toBeNull();
 

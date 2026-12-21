@@ -28,6 +28,7 @@ import {
   openViewerWindow,
   OPENER_REPLY_TIMEOUT_MS,
   useAnnouncements,
+  viewerWindowTitle,
   type PslAnnouncement
 } from "../../src/app/viewerWindows";
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -245,6 +246,33 @@ describe("viewer window styles", () => {
   });
 });
 
+// Only a real viewer address has a viewer's title; the router matches in any case, with or without a trailing slash.
+describe("viewerWindowTitle", () => {
+  it.each([
+    ["/window/seasons/season-1/rules", "Season rules"],
+    ["/window/seasons/season-1/rules/versions/version-1", "Rules version"],
+    ["/window/seasons/season-1/pools/user-1", "Card pool"],
+    ["/window/seasons/season-1/matches/match-1/decks/submission-1", "Deck"],
+    ["/window/seasons/season-1/weekly-add/", "Weekly Add"],
+    ["/WINDOW/IMPORT", "Import cards"]
+  ])("titles %s %s", (path, title) => {
+    expect(viewerWindowTitle(path)).toBe(title);
+  });
+
+  it.each([
+    "/window/nope",
+    "/window/import-old",
+    "/window/import/extra",
+    "/window/old/rules",
+    "/window/seasons/season-1/rules/versions",
+    "/window/old/pools/user-1",
+    "/window/old/decks/submission-1",
+    "/window/old/weekly-add"
+  ])("titles %s PSL alone", (path) => {
+    expect(viewerWindowTitle(path)).toBe("PSL");
+  });
+});
+
 describe("openViewerWindow", () => {
   it("opens one named window per kind at its size, brings it to the front, and reuses it", () => {
     const opened = { focus: vi.fn() } as unknown as Window;
@@ -369,6 +397,69 @@ describe("viewer window routes", () => {
     renderAt("/window/cards/printing-bolt");
 
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
+  });
+
+  // Back would send the window to Home with the site's navigation.
+  it.each(["/window/nope", "/window/import-old"])(
+    "say an unknown address is no page inside the window's frame, with Close instead of Back, at %s (#753)",
+    async (path) => {
+      const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+      onTestFinished(() => close.mockRestore());
+      const user = userEvent.setup();
+
+      renderAt(path);
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Page not found" })).toBeTruthy();
+      expect(screen.getByText("That page doesn't exist or has moved.")).toBeTruthy();
+      expect(screen.getByRole("heading", { level: 1, name: "PSL" })).toBeTruthy();
+      await waitFor(() => expect(document.title).toBe("PSL"));
+      expect(headingProblems()).toEqual([]);
+      expect(screen.queryByRole("navigation", { name: "main navigation" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      expect(close).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each([
+    ["a viewer", "/window/seasons/season-1/rules", "Season rules", "Season rules · Friday Sealed"],
+    ["an unknown address", "/window/nope", "PSL", "Page not found"]
+  ])("keep a failed session's Try again inside the frame at %s (#753)", async (_place, path, title, recovered) => {
+    vi.mocked(loadCurrentUser).mockResolvedValueOnce({ message: "We could not load your session.", status: "error" });
+    const user = userEvent.setup();
+
+    renderAt(path);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Couldn't load your session" })).toBeTruthy();
+    expect(screen.getByText("We could not load your session.")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: recovered })).toBeTruthy();
+  });
+
+  it.each([
+    ["a viewer", "/window/seasons/season-1/rules", "Season rules"],
+    ["an unknown address", "/window/nope", "PSL"]
+  ])("tell a disabled account so inside the frame, with no Log in to open there, at %s (#753)", async (_place, path, title) => {
+    vi.mocked(loadCurrentUser).mockResolvedValue({ status: "disabled" });
+
+    renderAt(path);
+
+    expect(await screen.findByText("This account cannot access PSL.")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Can't sign in" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: title })).toBeTruthy();
+    expect(headingProblems()).toEqual([]);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("check the session inside the frame at an unknown address too (#753)", async () => {
+    vi.mocked(loadCurrentUser).mockReturnValue(new Promise(() => undefined));
+
+    renderAt("/window/nope");
+
+    expect(await screen.findByText("Checking your PSL session...")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "PSL" })).toBeTruthy();
   });
 
   // The router matches "/window/" in any case, and so does the shell's navbar check (#684).

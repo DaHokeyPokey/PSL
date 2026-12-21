@@ -95,7 +95,7 @@ Implemented frontend routes currently include:
 - `/login` - `Username/Email` plus password login form.
 - `/reset-password` - password reset: requests a reset email, or, when opened from a reset link, captures the token, removes it from the visible browser location with route replacement, and submits the new password.
 - `/signup` - invite-only registration: without an invite token it shows an invite-only notice; with one it captures the token, removes it from the visible browser location with route replacement, and creates the account. Not linked from the landing page.
-- `/verification-required` - safe pending-verification state.
+- `/verification-required` - safe pending-verification state. Signed in, its way out is `Sign out`; signed out, `Back to log in`. `/verify-email` shows the same page.
 - `/verify-email` - email action-link target that captures a verification token when present, immediately removes the token from the visible browser location with route replacement, and submits the token from component state.
 - `/home` - protected start page for the week: a season band (the current season's stage and week with `Continue season`, an upcoming season's start and settings with `View season`, or why there is none), `Your week` cards for a player in the current season (`Your match` with its next step, `Standing`, `Weekly Add` with the packs left and the season workspace's Weekly Add button, and the latest unread `Notifications` with `All notifications`, which opens Profile's Notifications view), and one row of destination tiles (`Profile`, with a red unread-notification badge, `Vault / Deck Builder`, and the permission-gated Commissioner and Admin entry points). In the playoffs (a published bracket, which wins over the phase, or the pre-playoff and playoff phases) the band reads `Playoffs` and `Your match` is the player's bracket match, says what it waits for (`Waiting for the playoff bracket`, `Waiting for your opponent`), or reads `No playoff match` once the player has none left. After the playoff window with no published bracket (the `archive_ready`, `archive_overdue` and `archived` phases) the band reads `Season over`, without the `Active` chip, and `Your match` reads `No match to play`, with no link.
 - `/profile?view=notifications` - opens `/profile` on its Notifications view; plain `/profile` starts on the dashboard.
@@ -116,6 +116,13 @@ Implemented frontend routes currently include:
 - `/season-invites` - protected invite-token accept/decline page.
 
 Session state is kept in React memory and backend auth calls use cookie credentials for the HttpOnly session cookie. The frontend does not store auth tokens in browser storage. The only browser storage is the non-sensitive Deck Library density preference (`psl.deckLibrary.density`), plus, while the season sandbox is on, the toolbar's clock offset, collapsed state, and selected season (`psl.sandbox.*` keys).
+
+Session screens (`DisabledSessionCard` and `FailedSessionCard` in `features/auth/AuthResultCard.tsx`), the same on guarded pages and at an unknown address:
+
+- A disabled account gets `Can't sign in`. `Log in as someone else` shows the `/login` form without a request, because the server has already ended the session; the next sign-in goes to `/home`. `/login` shows this card too.
+- A session that failed to load gets `Couldn't load your session` with its message and `Try again`. `/login` shows its form instead.
+- On a protected page, a session the server ended goes to `/login` with an information toast, and signing in returns to that page. At an unknown address it goes to `/login` with neither.
+- A pop-out window (`/window/` paths) shows these cards inside its own frame, a disabled account's without the button. An unknown window address shows `Page not found` there with `Close`.
 
 Authenticated shell behavior:
 

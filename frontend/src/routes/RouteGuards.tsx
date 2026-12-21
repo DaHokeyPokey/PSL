@@ -1,29 +1,19 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Navigate, Outlet, useLocation, type Path } from "react-router-dom";
 
-import { useAuthSession, useAuthSessionActions } from "../app/AuthSessionContext";
+import { useAuthSession } from "../app/AuthSessionContext";
 import { isViewerWindowPath, ViewerWindowFrame, viewerWindowTitle } from "../app/viewerWindows";
 import { hasAnyPermission } from "../auth/permissions";
+import { DisabledSessionCard, FailedSessionCard } from "../features/auth/AuthResultCard";
 
 export function RequireAuthenticated() {
   const session = useAuthSession();
-  const { refreshSession } = useAuthSessionActions();
   const location = useLocation();
-  // Only a visitor who arrived logged out comes back here; someone who just logged out starts over.
-  const [wasAuthenticated, setWasAuthenticated] = useState(false);
-  // One retry at a time, so a late failed retry cannot replace a session that has since recovered.
-  const [isRetrying, setIsRetrying] = useState(false);
-  if (session.status === "authenticated" && !wasAuthenticated) {
-    setWasAuthenticated(true);
-  }
-
-  async function retrySession() {
-    setIsRetrying(true);
-    try {
-      await refreshSession();
-    } finally {
-      setIsRetrying(false);
-    }
+  // Only a visitor who arrived logged out comes back here; after a logout or a disabled account (#753), the next sign-in
+  // starts over.
+  const [startsOver, setStartsOver] = useState(false);
+  if ((session.status === "authenticated" || session.status === "disabled") && !startsOver) {
+    setStartsOver(true);
   }
 
   if (session.status === "loading") {
@@ -33,8 +23,8 @@ export function RequireAuthenticated() {
   if (session.status === "unauthenticated") {
     // A session the server ended says why on the sign-in page, and signing in comes back here (#589).
     const state = session.message
-      ? { from: location, successMessage: session.message }
-      : wasAuthenticated
+      ? { from: location, infoMessage: session.message }
+      : startsOver
         ? undefined
         : { from: location };
     return <Navigate replace state={state} to="/login" />;
@@ -45,22 +35,11 @@ export function RequireAuthenticated() {
   }
 
   if (session.status === "disabled") {
-    return <RouteStatus message="This account cannot access PSL." tone="danger" />;
+    return <DisabledSessionCard />;
   }
 
   if (session.status === "error") {
-    return (
-      <RouteStatus message={session.message} tone="warning">
-        <button
-          className="button is-primary"
-          disabled={isRetrying}
-          onClick={() => void retrySession()}
-          type="button"
-        >
-          {isRetrying ? "Trying again" : "Try again"}
-        </button>
-      </RouteStatus>
-    );
+    return <FailedSessionCard message={session.message} />;
   }
 
   return <Outlet />;
@@ -90,7 +69,7 @@ export function RedirectAuthenticated() {
   }
 
   if (session.status === "disabled") {
-    return <RouteStatus message="This account cannot access PSL." tone="danger" />;
+    return <DisabledSessionCard />;
   }
 
   return <Outlet />;
@@ -122,23 +101,12 @@ export function RequireAnyPermission({
   return <Outlet />;
 }
 
-function RouteStatus({
-  children,
-  message,
-  tone = "info"
-}: {
-  children?: ReactNode;
-  message: string;
-  tone?: "danger" | "info" | "warning";
-}) {
+export function RouteStatus({ message, tone = "info" }: { message: string; tone?: "info" | "warning" }) {
   const { pathname } = useLocation();
   const status = (
-    <>
-      <div className={`notification is-${tone} is-light`} role="status">
-        {message}
-      </div>
-      {children}
-    </>
+    <div className={`notification is-${tone} is-light`} role="status">
+      {message}
+    </div>
   );
   // A window keeps its frame and title around the message, not a bare page (#755).
   if (isViewerWindowPath(pathname)) {
