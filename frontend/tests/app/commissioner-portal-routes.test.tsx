@@ -8045,10 +8045,16 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
           ? screen.findByText("Commissioner Dashboard could not be loaded.")
           : screen.findByRole("heading", { name: "Friday Sealed" }))
       ).toBeTruthy();
-      answers[DASHBOARD] = () => dashboardOf(saturday);
+      const next = deferredResponse();
+      answers[DASHBOARD] = () => next.promise;
 
       await answerLate(canceled.answer, new Response(null, { status: 204 }));
 
+      // The answer shown or kept is the canceled season's, so it goes at once.
+      expect(await screen.findByText("Loading Commissioner dashboard…")).toBeTruthy();
+      expect(screen.queryByRole("heading", { name: "Friday Sealed" })).toBeNull();
+      expect(groupNames()).toEqual(["Seasons"]);
+      await answerLate(next.answer, dashboardOf(saturday));
       expect(await screen.findByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
       expect(screen.queryByText("Commissioner Dashboard could not be loaded.")).toBeNull();
       expect(groupNames()).toEqual(["Saturday Sealed", "Seasons"]);
@@ -8075,6 +8081,77 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       await waitFor(() => expect(countOf("/api/v1/seasons/season-2/cancel")).toBe(1));
       expect(countOf("/api/v1/seasons/season-1/cancel")).toBe(fridayCancels);
     }
+
+    it("keeps an open match edit on the season in focus when another season's cancel finishes after the viewer came back", async () => {
+      const canceled = deferredResponse();
+      const { answers, countOf, user } = await renderPortal(["/commissioner/create-season", "/commissioner"], {
+        [DASHBOARD]: () => dashboardOf(scheduledFriday, { focus: "upcoming" }),
+        "/api/v1/seasons/season-1/cancel": () => canceled.promise,
+        "/api/v1/seasons/season-2/schedule": () => scheduleEnvelope({ season_id: "season-2" }, "2099-07-11", "2099-07-18"),
+        "/api/v1/seasons/season-2/standings": () => standingsResponse()
+      });
+      await seasonGroup("Friday Sealed");
+      await cancelSeason(user);
+      // The server canceled Friday Sealed before it answered, so the page that came back has Saturday Sealed in focus.
+      answers[DASHBOARD] = () => dashboardOf(saturday);
+      await leaveAndComeBack(user);
+      expect(await screen.findByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
+      const schedule = await editMatchToWeekThree(user);
+      const loads = countOf(DASHBOARD);
+
+      await answerLate(canceled.answer, new Response(null, { status: 204 }));
+
+      // Asked for again in place.
+      await waitFor(() => expect(countOf(DASHBOARD)).toBe(loads + 1));
+      expect(screen.getByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
+      await expectEditKept(user, schedule);
+      expect(countOf("/api/v1/seasons/season-1/cancel")).toBe(1);
+      expect(countOf("/api/v1/seasons/season-2/cancel")).toBe(0);
+    });
+
+    it("drops the canceled season's Dashboard at once when its cancel on Upcoming Seasons finishes after Back", async () => {
+      const canceled = deferredResponse();
+      const next = deferredResponse();
+      const { answers, countOf, user } = await renderPortal("/commissioner", {
+        [DASHBOARD]: () => dashboardOf(scheduledFriday, { focus: "upcoming" }),
+        [UPCOMING]: () => upcomingListResponse([seasonDetail(scheduledFriday)]),
+        "/api/v1/seasons/season-1/cancel": () => canceled.promise
+      });
+      await seasonGroup("Friday Sealed");
+      await user.click(sidebarItem("Upcoming Seasons"));
+      await user.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+      await cancelSeason(user);
+      await waitFor(() => expect(countOf("/api/v1/seasons/season-1/cancel")).toBe(1));
+      await user.click(screen.getByRole("button", { name: "Browser Back" }));
+      await waitFor(() => expect(path()).toBe("/commissioner"));
+      expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+      answers[DASHBOARD] = () => next.promise;
+
+      await answerLate(canceled.answer, new Response(null, { status: 204 }));
+
+      // Nothing of the deleted season is offered while the next answer is on its way, or once it fails.
+      const expectNothingOfFriday = () => {
+        expect(screen.queryByRole("heading", { name: "Friday Sealed" })).toBeNull();
+        for (const name of ["Open season", "Edit rules", "Manage season", "Cancel season"]) {
+          expect(screen.queryByRole("button", { name })).toBeNull();
+        }
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(groupNames()).toEqual(["Seasons"]);
+      };
+      expect(await screen.findByText("Loading Commissioner dashboard…")).toBeTruthy();
+      expectNothingOfFriday();
+      await answerLate(next.answer, serverError());
+      expect(await screen.findByText("Commissioner Dashboard could not be loaded.")).toBeTruthy();
+      expectNothingOfFriday();
+
+      answers[DASHBOARD] = () => dashboardOf(scheduledSaturday, { focus: "upcoming" });
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
+      await user.click(sidebarItem("Manage season"));
+      await waitFor(() => expect(path()).toBe("/commissioner/seasons/season-2/manage"));
+      expect(countOf("/api/v1/seasons/season-1/cancel")).toBe(1);
+      expect(countOf("/api/v1/seasons/season-2/cancel")).toBe(0);
+    });
 
     it("closes an open cancel confirmation when its season is canceled and the next one arrives", async () => {
       const canceled = deferredResponse();
@@ -8570,7 +8647,7 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
     it("keeps an open match edit when an archive started on the Manage page finishes after Back to the Dashboard", async () => {
       const ARCHIVE = "/api/v1/seasons/season-1/archive";
       const archived = deferredResponse();
-      const { countOf, user } = await renderPortal("/commissioner", {
+      const { answers, countOf, user } = await renderPortal("/commissioner", {
         ...withPublishedSchedule,
         "/api/v1/seasons/season-1": () => seasonEnvelope({ ...friday, can_archive: true }),
         [ARCHIVE]: () => archived.promise
@@ -8584,12 +8661,14 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       await waitFor(() => expect(path()).toBe("/commissioner"));
       const schedule = await editMatchToWeekThree(user);
       const loads = countOf(DASHBOARD);
+      // The same season under a new name, so the answer asked for again shows it was applied.
+      answers[DASHBOARD] = () => dashboardOf({ ...friday, name: "Friday Sealed League" });
 
       await answerLate(archived.answer, seasonEnvelope({ ...friday, status: "archived" }));
 
       // Asked for again in place.
       await waitFor(() => expect(countOf(DASHBOARD)).toBe(loads + 1));
-      expect(await seasonGroup("Friday Sealed")).toBeTruthy();
+      expect(await seasonGroup("Friday Sealed League")).toBeTruthy();
       await expectEditKept(user, schedule);
     });
 
@@ -8610,6 +8689,8 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
 
       expect(await screen.findByText("Catch-up finished.")).toBeTruthy();
       expect(screen.queryByRole("dialog", { name: "Finish catch-up" })).toBeNull();
+      // The finished season leaves the list at once.
+      expect(screen.queryByRole("button", { name: "Finish catch-up for Spring Sealed" })).toBeNull();
       await answerLate(refreshed.answer, dashboardOf(friday));
       expect(screen.queryByRole("button", { name: /^Finish catch-up/ })).toBeNull();
     });

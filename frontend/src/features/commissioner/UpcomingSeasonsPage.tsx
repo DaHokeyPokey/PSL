@@ -68,8 +68,8 @@ const MAX_COPIES_OPTIONS = [
 const INITIAL_PACK_OPTIONS = range(6, 10);
 const SEASON_PACK_OPTIONS = range(0, 20);
 
-// onSeasonsChange: told after a cancel, which can move the dashboard's focus to another season (#724).
-export function UpcomingSeasonsPage({ onSeasonsChange }: { onSeasonsChange: () => void }) {
+// onSeasonCanceled: told which season a cancel deleted, which can move the dashboard's focus to another season (#724).
+export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (seasonId: string) => void }) {
   const navigate = useNavigate();
   const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
   const [selectedSeasonId, setSelectedSeasonId] = useState("");
@@ -443,7 +443,7 @@ export function UpcomingSeasonsPage({ onSeasonsChange }: { onSeasonsChange: () =
     try {
       await cancelUpcomingSeason(canceledSeasonId);
       setSeasons((current) => current.filter((season) => season.id !== canceledSeasonId));
-      onSeasonsChange();
+      onSeasonCanceled(canceledSeasonId);
       setSelectedSeasonId("");
       setExpandedSeasonId("");
       resetScheduleState();

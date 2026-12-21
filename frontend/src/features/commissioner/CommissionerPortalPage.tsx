@@ -197,10 +197,13 @@ export function CommissionerPortalPage() {
   const isDashboardActive = activeSection === "dashboard";
   const isCreateSeasonActive = activeSection === "create-season";
   const isUpcomingSeasonsActive = activeSection === "upcoming-seasons";
-  // Read by a change that another page reports after Back or Forward took the viewer to the Dashboard.
+  // Read by a change that another page reports after Back or Forward took the viewer to the Dashboard, or replaced the
+  // answer.
   const isDashboardActiveRef = useRef(isDashboardActive);
+  const lastDashboardRef = useRef(dashboard);
   useEffect(() => {
     isDashboardActiveRef.current = isDashboardActive;
+    lastDashboardRef.current = dashboard;
   });
 
   // These two pages don't load the dashboard themselves, so the sidebar asks for it when no page has, or it is stale.
@@ -238,6 +241,15 @@ export function CommissionerPortalPage() {
       void requestDashboard({ afterChange: true }).catch(() => undefined);
     } else {
       dropDashboard();
+    }
+  };
+  // From the Dashboard or Upcoming Seasons, perhaps after Back or Forward. An answer, shown or kept, that focuses on the
+  // canceled season goes at once, so nothing of it is offered or saved; any other stays, with any open edit (#724).
+  const noteSeasonCanceled = (canceledSeasonId: string) => {
+    if (lastDashboardRef.current?.season?.id === canceledSeasonId) {
+      dropDashboard();
+    } else {
+      noteSeasonsChange();
     }
   };
 
@@ -293,7 +305,7 @@ export function CommissionerPortalPage() {
 
         <div className="psl-commissioner-content">
           {isUpcomingSeasonsActive ? (
-            <UpcomingSeasonsPage onSeasonsChange={noteSeasonsChange} />
+            <UpcomingSeasonsPage onSeasonCanceled={noteSeasonCanceled} />
           ) : isCreateSeasonActive ? (
             <CreateSeasonForm onSeasonsChange={noteSeasonsChange} />
           ) : rulesSeasonId ? (
@@ -310,6 +322,7 @@ export function CommissionerPortalPage() {
               lastDashboard={dashboard}
               loadKey={dashboardLoadKey}
               onForget={dropDashboard}
+              onSeasonCanceled={noteSeasonCanceled}
               requestDashboard={requestDashboard}
               requests={requests}
               schedulePublish={schedulePublish}
@@ -358,6 +371,7 @@ function CommissionerDashboard({
   lastDashboard,
   loadKey,
   onForget,
+  onSeasonCanceled,
   requestDashboard,
   requests,
   schedulePublish,
@@ -367,6 +381,7 @@ function CommissionerDashboard({
   loadKey: number;
   // Drops the answer and loads it again.
   onForget: () => void;
+  onSeasonCanceled: (seasonId: string) => void;
   requestDashboard: RequestDashboard;
   requests: DashboardRequests;
   schedulePublish: SchedulePublishState;
@@ -383,7 +398,7 @@ function CommissionerDashboard({
     setAskedKey(loadKey);
   }, [loadKey, requestDashboard]);
 
-  // After a cancel or a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
+  // After a failed load (#723). The last season is dropped first, so nothing of it loads or shows under the
   // next one. The button pressed goes away, so the focus moves to the page's section, the same element in every state.
   function reloadDashboard() {
     dashboardRef.current?.focus();
@@ -457,7 +472,7 @@ function CommissionerDashboard({
         dashboardRef={dashboardRef}
         focusedSeason={focusedSeason}
         isStale={isStale}
-        onReload={reloadDashboard}
+        onSeasonCanceled={onSeasonCanceled}
         requestDashboard={requestDashboard}
         schedulePublish={schedulePublish}
         setDashboard={setDashboard}
@@ -472,7 +487,7 @@ function DashboardContent({
   dashboardRef,
   focusedSeason,
   isStale,
-  onReload,
+  onSeasonCanceled,
   requestDashboard,
   schedulePublish,
   setDashboard,
@@ -483,8 +498,9 @@ function DashboardContent({
   focusedSeason: SeasonDetail | null;
   // A refresh failed: the answer is out of date, so nothing it alone offers shows (#724).
   isStale: boolean;
-  onReload: () => void;
-  // Keeps the content in place, unlike onReload.
+  // Drops this content when it is the canceled season's (#723), which takes the focus to the page's section.
+  onSeasonCanceled: (seasonId: string) => void;
+  // Keeps the content in place.
   requestDashboard: RequestDashboard;
   schedulePublish: SchedulePublishState;
   setDashboard: Dispatch<SetStateAction<CommissionerDashboardResponse | null>>;
@@ -789,7 +805,7 @@ function DashboardContent({
     setNotice(null);
     try {
       await cancelSeason(seasonId);
-      onReload();
+      onSeasonCanceled(seasonId);
       setNotice(`${cancelSeasonLabel} season canceled.`);
     } catch (caught) {
       const error = safeSeasonError(caught, `${cancelSeasonLabel} season could not be canceled.`);
@@ -836,8 +852,16 @@ function DashboardContent({
     try {
       const finishedSeason = await finishCatchUp(seasonId);
       setCatchUpSeasonId(null);
-      // The focus season's catch-up ends on screen at once. Another season can be in focus by now.
-      setDashboard((current) => (current?.season?.id === seasonId ? { ...current, season: finishedSeason } : current));
+      // The season's catch-up ends on screen at once, in focus or listed. Another season can be in focus by now.
+      setDashboard((current) =>
+        current
+          ? {
+              ...current,
+              season: current.season?.id === seasonId ? finishedSeason : current.season,
+              seasonsNeedingAction: current.seasonsNeedingAction.filter((listed) => listed.id !== seasonId)
+            }
+          : current
+      );
       // The focus and the list recompute: the next season can take the focus, and a finished one may need Archive (#628).
       // The step doesn't wait: a failure shows on the Dashboard shown, also one that Back or Forward put here.
       void requestDashboard({ afterChange: true }).catch(() => undefined);
