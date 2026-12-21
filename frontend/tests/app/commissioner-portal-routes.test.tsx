@@ -8340,10 +8340,11 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
 
       await answerLate(before.answer, dashboardOf(catchUp));
 
-      expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+      // Retired: the page that came back waits for the request the finish made, not for this one.
+      expect(screen.getByText("Loading Commissioner dashboard…")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
       await answerLate(after.answer, dashboardOf(friday));
-      expect(screen.getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Finish catch-up" })).toBeNull();
     });
 
@@ -8370,9 +8371,10 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       answers[DASHBOARD] = serverError;
 
       await answerLate(finished.answer, seasonEnvelope({ ...friday, lifecycle_phase: "completed", status: "completed" }));
-      await answerLate(before.answer, bothInCatchUp());
 
+      // The page that came back still waits for its own load, which the finish made out of date: the failure counts.
       expect(await screen.findByText("Commissioner Dashboard could not be loaded.")).toBeTruthy();
+      expect(screen.queryByText("Loading Commissioner dashboard…")).toBeNull();
       expect(screen.queryByRole("button", { name: /^Finish catch-up/ })).toBeNull();
       expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
       expect(groupNames()).toEqual(["Seasons"]);
@@ -8383,6 +8385,8 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
         );
       await user.click(screen.getByRole("button", { name: "Try again" }));
       expect(await screen.findByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
+      await answerLate(before.answer, bothInCatchUp());
+      expect(screen.getByRole("heading", { name: "Saturday Sealed" })).toBeTruthy();
       expect(groupNames()).toEqual(["Saturday Sealed", "Seasons"]);
       await user.click(sidebarItem("Manage season"));
       await waitFor(() => expect(path()).toBe("/commissioner/seasons/season-2/manage"));
@@ -8503,6 +8507,111 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(path()).toBe("/commissioner");
       expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
       expect(countOf(PUBLISH)).toBe(1);
+    });
+
+    // Friday Sealed's future Week 2 match, moved to Week 3 and not saved.
+    async function editMatchToWeekThree(user: ReturnType<typeof userEvent.setup>) {
+      const schedule = await screen.findByLabelText("Current season schedule");
+      await within(schedule).findByText("Week 1 of 3");
+      await user.click(within(schedule).getByRole("button", { name: "Next week" }));
+      await user.click(within(schedule).getByRole("button", { name: "Edit match Commissioner vs Ember Mage" }));
+      await user.selectOptions(within(schedule).getByLabelText("Match week"), "3");
+      return schedule;
+    }
+
+    async function expectEditKept(user: ReturnType<typeof userEvent.setup>, schedule: HTMLElement) {
+      expect(screen.getByLabelText("Current season schedule")).toBe(schedule);
+      expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+      await user.click(sidebarItem("Create a Season"));
+      await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+      expect(path()).toBe("/commissioner");
+      expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+    }
+
+    const withPublishedSchedule = {
+      "/api/v1/seasons/season-1/schedule": publishedSchedule,
+      "/api/v1/seasons/season-1/standings": () => standingsResponse()
+    };
+
+    it("keeps an open match edit, and offers Try again, when the Dashboard can't load after another season's catch-up finished", async () => {
+      const FINISH = "/api/v1/seasons/season-3/catch-up/finish";
+      const { answers, countOf, user } = await renderPortal("/commissioner", {
+        ...withPublishedSchedule,
+        [DASHBOARD]: () =>
+          dashboardOf(friday, {
+            seasons_needing_action: [{ id: "season-3", name: "Spring Sealed", action: "finish_catch_up" }]
+          }),
+        "/api/v1/seasons/season-3/catch-up": noneMissing,
+        [FINISH]: () => seasonEnvelope({ ...friday, id: "season-3", name: "Spring Sealed" })
+      });
+      const schedule = await editMatchToWeekThree(user);
+      answers[DASHBOARD] = serverError;
+
+      await user.click(screen.getByRole("button", { name: "Finish catch-up for Spring Sealed" }));
+      await confirmStep(user, "Finish catch-up");
+
+      expect(await screen.findByText("Commissioner Dashboard could not be loaded.")).toBeTruthy();
+      expect(screen.getByLabelText("Current season schedule")).toBe(schedule);
+      expect((within(schedule).getByLabelText("Match week") as HTMLSelectElement).value).toBe("3");
+      // Nothing the answer from before the finish would offer.
+      expect(screen.queryByRole("button", { name: /^Finish catch-up/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
+      expect(groupNames()).toEqual(["Seasons"]);
+      answers[DASHBOARD] = () => dashboardOf(friday);
+      const loadError = screen.getByText("Commissioner Dashboard could not be loaded.").parentElement as HTMLElement;
+      await user.click(within(loadError).getByRole("button", { name: "Try again" }));
+      expect(await seasonGroup("Friday Sealed")).toBeTruthy();
+      expect(screen.queryByText("Commissioner Dashboard could not be loaded.")).toBeNull();
+      expect(screen.getByRole("button", { name: "Cancel season" })).toBeTruthy();
+      await expectEditKept(user, schedule);
+      expect(countOf(FINISH)).toBe(1);
+    });
+
+    it("keeps an open match edit when an archive started on the Manage page finishes after Back to the Dashboard", async () => {
+      const ARCHIVE = "/api/v1/seasons/season-1/archive";
+      const archived = deferredResponse();
+      const { countOf, user } = await renderPortal("/commissioner", {
+        ...withPublishedSchedule,
+        "/api/v1/seasons/season-1": () => seasonEnvelope({ ...friday, can_archive: true }),
+        [ARCHIVE]: () => archived.promise
+      });
+      await seasonGroup("Friday Sealed");
+      await user.click(sidebarItem("Manage season"));
+      await user.click(await screen.findByRole("button", { name: "Archive" }));
+      await confirmStep(user, "Archive season");
+      await waitFor(() => expect(countOf(ARCHIVE)).toBe(1));
+      await user.click(screen.getByRole("button", { name: "Browser Back" }));
+      await waitFor(() => expect(path()).toBe("/commissioner"));
+      const schedule = await editMatchToWeekThree(user);
+      const loads = countOf(DASHBOARD);
+
+      await answerLate(archived.answer, seasonEnvelope({ ...friday, status: "archived" }));
+
+      // Asked for again in place.
+      await waitFor(() => expect(countOf(DASHBOARD)).toBe(loads + 1));
+      expect(await seasonGroup("Friday Sealed")).toBeTruthy();
+      await expectEditKept(user, schedule);
+    });
+
+    it("ends the finish step at once while the dashboard asked for again is still on its way", async () => {
+      const refreshed = deferredResponse();
+      const { answers, user } = await renderPortal("/commissioner", {
+        [DASHBOARD]: () =>
+          dashboardOf(friday, {
+            seasons_needing_action: [{ id: "season-3", name: "Spring Sealed", action: "finish_catch_up" }]
+          }),
+        "/api/v1/seasons/season-3/catch-up": noneMissing,
+        "/api/v1/seasons/season-3/catch-up/finish": () => seasonEnvelope({ ...friday, id: "season-3", name: "Spring Sealed" })
+      });
+      await user.click(await screen.findByRole("button", { name: "Finish catch-up for Spring Sealed" }));
+      answers[DASHBOARD] = () => refreshed.promise;
+
+      await confirmStep(user, "Finish catch-up");
+
+      expect(await screen.findByText("Catch-up finished.")).toBeTruthy();
+      expect(screen.queryByRole("dialog", { name: "Finish catch-up" })).toBeNull();
+      await answerLate(refreshed.answer, dashboardOf(friday));
+      expect(screen.queryByRole("button", { name: /^Finish catch-up/ })).toBeNull();
     });
 
     it.each([
