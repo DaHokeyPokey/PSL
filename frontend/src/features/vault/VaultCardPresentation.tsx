@@ -1679,6 +1679,7 @@ export interface VaultCardFaceDetails {
   colors: string[];
   keywords: string[];
   manaCost: string | null;
+  name: string | null;
   oracleText: string | null;
   power: string | null;
   toughness: string | null;
@@ -1716,17 +1717,25 @@ export function vaultCardFaceImageUris(card: VaultCardSummary): Record<string, u
 }
 
 export function vaultCardFaceDetails(card: VaultCardSummary, faceIndex: number): VaultCardFaceDetails {
-  const face = vaultCardFaceImageUris(card)[faceIndex];
-  const fallbackToCard = faceIndex === 0;
+  return cardFaceDetails(vaultCardFaceImageUris(card)[faceIndex], faceIndex === 0 ? card : null);
+}
 
+// A split, adventure, flip or prepare card's halves: they share the card's one image, so they never flip (#838).
+export function cardPartDetails(imageUris: Record<string, unknown>): VaultCardFaceDetails[] {
+  const parts = imageUris.parts;
+  return Array.isArray(parts) ? parts.filter(isRecord).map((part) => cardFaceDetails(part, null)) : [];
+}
+
+function cardFaceDetails(face: Record<string, unknown> | undefined, card: VaultCardSummary | null): VaultCardFaceDetails {
   return {
-    colors: faceStringArray(face, "colors") ?? (fallbackToCard ? card.colors : []),
-    keywords: faceStringArray(face, "keywords") ?? (fallbackToCard ? card.keywords : []),
-    manaCost: faceString(face, "mana_cost") ?? (fallbackToCard ? card.manaCost : null),
-    oracleText: faceString(face, "oracle_text") ?? (fallbackToCard ? card.oracleText : null),
-    power: faceString(face, "power") ?? (fallbackToCard ? card.power : null),
-    toughness: faceString(face, "toughness") ?? (fallbackToCard ? card.toughness : null),
-    typeLine: faceString(face, "type_line") ?? (fallbackToCard ? card.typeLine : null)
+    colors: faceStringArray(face, "colors") ?? card?.colors ?? [],
+    keywords: faceStringArray(face, "keywords") ?? card?.keywords ?? [],
+    manaCost: faceString(face, "mana_cost") ?? card?.manaCost ?? null,
+    name: faceString(face, "name") ?? card?.name ?? null,
+    oracleText: faceString(face, "oracle_text") ?? card?.oracleText ?? null,
+    power: faceString(face, "power") ?? card?.power ?? null,
+    toughness: faceString(face, "toughness") ?? card?.toughness ?? null,
+    typeLine: faceString(face, "type_line") ?? card?.typeLine ?? null
   };
 }
 

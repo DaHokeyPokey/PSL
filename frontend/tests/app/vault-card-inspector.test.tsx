@@ -83,6 +83,69 @@ const SPARSE_CARD: VaultCardSummary = {
   typeLine: "Basic Land - Plains"
 };
 
+const HALVES_IMAGE = "https://cards.example.test/halves.jpg";
+
+// As the sync saves a split, adventure or flip card (#838): one image, its halves under "parts", and the card's own
+// text and stats its first half's.
+function oneImageCard(name: string, layout: string, manaCost: string, parts: Record<string, string>[]): VaultCardSummary {
+  return {
+    ...STANDARD_CARD,
+    cardId: `${layout}-card`,
+    imageUris: { normal: HALVES_IMAGE, parts },
+    keywords: [],
+    layout,
+    manaCost,
+    name,
+    oracleText: parts[0].oracle_text,
+    power: parts[0].power ?? null,
+    toughness: parts[0].toughness ?? null,
+    typeLine: parts.map((part) => part.type_line).join(" // ")
+  };
+}
+
+const SPLIT_CARD = oneImageCard("Alive // Well", "split", "{3}{G} // {W}", [
+  { name: "Alive", mana_cost: "{3}{G}", type_line: "Sorcery", oracle_text: "Create a 3/3 green Centaur creature token." },
+  { name: "Well", mana_cost: "{W}", type_line: "Sorcery", oracle_text: "You gain 2 life for each creature you control." }
+]);
+
+const ADVENTURE_CARD = oneImageCard("Animating Faerie // Bring to Life", "adventure", "{2}{U} // {2}{U}", [
+  {
+    name: "Animating Faerie",
+    mana_cost: "{2}{U}",
+    type_line: "Creature - Faerie",
+    oracle_text: "Flying",
+    power: "2",
+    toughness: "2"
+  },
+  {
+    name: "Bring to Life",
+    mana_cost: "{2}{U}",
+    type_line: "Sorcery - Adventure",
+    oracle_text: "Target noncreature artifact you control becomes a 0/0 artifact creature."
+  }
+]);
+
+const FLIP_CARD = oneImageCard("Akki Lavarunner // Tok-Tok, Volcano Born", "flip", "{3}{R}", [
+  {
+    name: "Akki Lavarunner",
+    mana_cost: "{3}{R}",
+    type_line: "Creature - Goblin Warrior",
+    oracle_text: "Haste",
+    power: "1",
+    toughness: "1"
+  },
+  {
+    name: "Tok-Tok, Volcano Born",
+    type_line: "Legendary Creature - Goblin Shaman",
+    oracle_text: "Protection from red",
+    power: "2",
+    toughness: "2"
+  }
+]);
+
+// A half as the details panel shows it: name, mana cost label (none for a flipped side), type line, rules text, stats.
+type CardHalf = [name: string, manaCost: string | null, typeLine: string, oracleText: string, stats: string | null];
+
 function InspectorHarness({ card }: { card: VaultCardSummary }) {
   const [isOpen, setIsOpen] = useState(false);
   return (
@@ -156,6 +219,8 @@ describe("Vault card inspector", () => {
     const { image, rules } = inspectorRegions(dialog);
     const showBack = within(image).getByRole("button", { name: `Show back of ${TRANSFORM_CARD.name}` });
     expect(showBack.getAttribute("aria-pressed")).toBe("false");
+    // One face at a time, not every half at once (#838).
+    expect(within(rules).queryByRole("heading", { level: 3 })).toBeNull();
     expect(within(rules).getByText("Legendary Creature - Human Avatar Ally")).toBeTruthy();
     expect(within(rules).getByText("4 / 4")).toBeTruthy();
 
@@ -167,6 +232,65 @@ describe("Vault card inspector", () => {
     expect(within(rules).getByText("Legendary Creature - Avatar")).toBeTruthy();
     expect(within(rules).getByText("5 / 5")).toBeTruthy();
     expect(within(rules).queryByText("Legendary Creature - Human Avatar Ally")).toBeNull();
+  });
+
+  it.each<{ card: VaultCardSummary; halves: CardHalf[]; title: string }>([
+    {
+      card: SPLIT_CARD,
+      title: "Alive/Well",
+      halves: [
+        ["Alive", "Mana cost 3 G", "Sorcery", "Create a 3/3 green Centaur creature token.", null],
+        ["Well", "Mana cost W", "Sorcery", "You gain 2 life for each creature you control.", null]
+      ]
+    },
+    {
+      card: ADVENTURE_CARD,
+      title: "Animating Faerie/Bring to Life",
+      halves: [
+        ["Animating Faerie", "Mana cost 2 U", "Creature - Faerie", "Flying", "2 / 2"],
+        [
+          "Bring to Life",
+          "Mana cost 2 U",
+          "Sorcery - Adventure",
+          "Target noncreature artifact you control becomes a 0/0 artifact creature.",
+          null
+        ]
+      ]
+    },
+    {
+      card: FLIP_CARD,
+      title: "Akki Lavarunner/Tok-Tok, Volcano Born",
+      halves: [
+        ["Akki Lavarunner", "Mana cost 3 R", "Creature - Goblin Warrior", "Haste", "1 / 1"],
+        ["Tok-Tok, Volcano Born", null, "Legendary Creature - Goblin Shaman", "Protection from red", "2 / 2"]
+      ]
+    }
+  ])("shows every half of a $card.layout card on its one image, with no flip button (#838)", ({ card, halves, title }) => {
+    render(<VaultCardInspector card={card} onClose={() => undefined} />);
+
+    const { image, rules } = inspectorRegions(screen.getByRole("dialog", { name: `${title} details` }));
+    expect(within(image).queryByRole("button", { name: /Show (back|front)/ })).toBeNull();
+    expect(within(image).getAllByRole("img").map((img) => img.getAttribute("src"))).toEqual([HALVES_IMAGE]);
+    expect(within(rules).getByRole("heading", { level: 2, name: title })).toBeTruthy();
+
+    for (const [name, manaCost, typeLine, oracleText, stats] of halves) {
+      const half = within(rules).getByRole("group", { name });
+      expect(within(half).getByRole("heading", { level: 3, name })).toBeTruthy();
+      if (manaCost) {
+        expect(within(half).getByLabelText(manaCost)).toBeTruthy();
+      } else {
+        expect(within(half).queryByLabelText(/^Mana cost/)).toBeNull();
+      }
+      expect(within(half).getByText(typeLine)).toBeTruthy();
+      // Once: the card's own first-half text is not shown again beside the halves.
+      expect(within(rules).getAllByText(oracleText)).toHaveLength(1);
+      expect(within(half).getByText(oracleText)).toBeTruthy();
+      if (stats) {
+        expect(within(half).getByText(stats)).toBeTruthy();
+      } else {
+        expect(half.querySelector(".psl-card-modal-power")).toBeNull();
+      }
+    }
   });
 
   it("shows a framed card with the card's name and mana cost when its image fails to load (#683)", () => {

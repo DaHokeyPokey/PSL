@@ -31,7 +31,7 @@ import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFor
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
 import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
-import { CardImage } from "../vault/VaultCardPresentation";
+import { CardImage, cardPartDetails } from "../vault/VaultCardPresentation";
 
 type PackField = "initialPackCount" | "seasonPackCount";
 
@@ -597,6 +597,9 @@ function SelectedSetCard({
   tags: ReactNode;
 }) {
   const imageUrl = imageUri(card.imageUris, "small") ?? imageUri(card.imageUris, "normal");
+  const parts = cardPartDetails(card.imageUris);
+  // Every half's text for a split, adventure, flip or prepare card; the card's own is its first half's (#838).
+  const oracleTexts = parts.length > 0 ? parts.map((part) => part.oracleText) : [card.oracleText];
   return (
     <article className="psl-card-result">
       {imageUrl ? (
@@ -617,7 +620,13 @@ function SelectedSetCard({
           {card.set.name} ({card.set.code.toUpperCase()}) #{card.collectorNumber}
         </p>
         {card.typeLine ? <p>{card.typeLine}</p> : null}
-        {card.oracleText ? <p className="is-size-7">{card.oracleText}</p> : null}
+        {oracleTexts.map((oracleText, index) =>
+          oracleText ? (
+            <p className="is-size-7" key={`${index}-${oracleText}`}>
+              {oracleText}
+            </p>
+          ) : null
+        )}
         <div className="tags mt-2">
           {card.manaCost ? <span className="tag is-light">{card.manaCost}</span> : null}
           {card.rarity ? <span className="tag is-info is-light">{card.rarity}</span> : null}

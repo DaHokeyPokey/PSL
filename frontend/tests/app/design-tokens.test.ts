@@ -432,6 +432,7 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-profile-streak-chip", "700", undefined],
       [".psl-vault-search-card-image-empty", "700", "0.71875rem"],
       [".psl-card-inspector .psl-card-inspector-name", "700", "1.35rem"],
+      [".psl-card-inspector .psl-card-inspector-part-name", "700", "1.1rem"],
       [".psl-source-home-card,\n.psl-deck-home-card", "700", undefined],
       [".psl-deck-builder-header h2", "700", "1.25rem"],
       [".psl-deck-box-card-name", "700", "0.875rem"],
