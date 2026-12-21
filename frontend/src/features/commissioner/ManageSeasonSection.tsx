@@ -51,17 +51,19 @@ const PACK_ERROR_FIELDS: Partial<Record<string, PackField>> = {
 };
 
 // What each Card pool corrections mode searches (#731): Correct the pool the selected set; Adjust a Weekly Add every
-// season set, as the Weekly Add does.
+// season set, as the Weekly Add does. Only the selected-set search also matches collector numbers.
 const SEARCH_SCOPES = {
   correct: {
     browse: "Browse set",
     empty: "No selected-set cards found.",
+    hint: "Card name or collector number",
     loading: "Loading set",
     name: "selected set"
   },
   adjust: {
     browse: "Browse sets",
     empty: "No season-set cards found.",
+    hint: "Card name",
     loading: "Loading sets",
     name: "season sets"
   }
@@ -680,7 +682,7 @@ function SelectedSetBrowser({
               id="selected-set-card-search"
               maxLength={120}
               onChange={(event) => onQueryChange(event.target.value)}
-              placeholder="Card name or collector number"
+              placeholder={scope.hint}
               type="search"
               value={query}
             />

@@ -345,6 +345,41 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     ]);
   });
 
+  // Review round 2 guard: a week short of a full one adds no round.
+  it("lists only the weeks whose rounds fit before the end date", async () => {
+    globalThis.fetch = fetchMock({ season: { season_end_date: "2026-06-19" } }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user);
+
+    const week = screen.getByLabelText("Week") as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual(["Pre-Week 1", "Week 1", "Week 2"]);
+  });
+
+  // Review round 2 guard: an adjustment to 0 drops that finish's row and leaves the other finish alone.
+  it("drops a finish adjusted to 0 and keeps the other finish's count when the pool reload fails", async () => {
+    globalThis.fetch = fetchMock({
+      pool: { "card-1:foil": 2, "card-1:nonfoil": 3 },
+      poolReload: () =>
+        jsonResponse({ error: { code: "internal_error", message: "Something broke." } }, { status: 500 })
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user);
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "-2");
+    await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+
+    const foil = await correctionQuantityForFoil(user);
+    expect(foil.value).toBe("0");
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "nonfoil");
+    expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("3");
+  });
+
   // Review M2: Save sets an absolute count, so it must never start from the count before the adjustment.
   it.each([
     ["is slow", () => new Promise<Response>(() => undefined)],
@@ -401,6 +436,24 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     // And the season sets' results don't stand in for the selected set's.
     await user.click(modeButton("Correct the pool"));
     expect(screen.queryByRole("heading", { name: "Fear of Being Hunted" })).toBeNull();
+  });
+
+  // Review L2: the season-set search matches card names only; the selected-set search also takes collector numbers.
+  it("hints at what each mode's search matches", async () => {
+    globalThis.fetch = fetchMock() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    const correctSearch = (await screen.findByLabelText("Search selected set")) as HTMLInputElement;
+    expect(correctSearch.placeholder).toBe("Card name or collector number");
+
+    await user.click(modeButton("Adjust a Weekly Add"));
+    expect((screen.getByLabelText("Search season sets") as HTMLInputElement).placeholder).toBe("Card name");
+
+    await user.click(modeButton("Correct the pool"));
+    expect((screen.getByLabelText("Search selected set") as HTMLInputElement).placeholder).toBe(
+      "Card name or collector number"
+    );
   });
 
   it("signs a negative change and keeps the server's refusal in the confirm step", async () => {
