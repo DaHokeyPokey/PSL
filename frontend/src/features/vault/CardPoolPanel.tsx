@@ -3,8 +3,9 @@ import { FormEvent, useState } from "react";
 
 import { CardSearchItem } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
-import { CardFinish, CardPoolEntry, updateCardPoolEntry } from "../../api/vault";
+import { CardFinish, CardPoolEntry, recordCommissionerWeeklyAdjustment, updateCardPoolEntry } from "../../api/vault";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 
 export function SelectedSetQuantityControls({
   card,
@@ -90,33 +91,19 @@ export function SelectedSetQuantityControls({
   return (
     <form className="psl-card-pool-controls" onSubmit={handleSaveQuantity}>
       {confirmElements}
-      <div className="field">
-        <label className="label is-size-7" htmlFor={`finish-${card.id}`}>
-          Finish for {card.name}
-        </label>
-        <div className="control">
-          <div className="select is-small is-fullwidth">
-            <select
-              id={`finish-${card.id}`}
-              onChange={(event) => {
-                setFinish(event.target.value as CardFinish);
-                setTypedQuantity(null);
-              }}
-              value={finish}
-            >
-              {finishes.map((finishOption) => (
-                <option key={finishOption} value={finishOption}>
-                  {formatFinish(finishOption)}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
+      <FinishField
+        card={card}
+        finish={finish}
+        finishes={finishes}
+        onChange={(nextFinish) => {
+          setFinish(nextFinish);
+          setTypedQuantity(null);
+        }}
+      />
 
       <div className="field">
         <label className="label is-size-7" htmlFor={`quantity-${card.id}`}>
-          Quantity for {card.name}
+          Quantity<span className="is-sr-only"> for {card.name}</span>
         </label>
         <input
           className="input is-small"
@@ -133,9 +120,158 @@ export function SelectedSetQuantityControls({
 
       <button className="button is-small is-primary" disabled={isSaving} type="submit">
         <Save aria-hidden="true" size={16} />
-        <span>{isSaving ? "Saving quantity" : `Save ${card.name} quantity`}</span>
+        {/* The card's name is read out, not shown: a result card is too narrow for it (#731). */}
+        <span>
+          {isSaving ? (
+            "Saving quantity"
+          ) : (
+            <>
+              Save<span className="is-sr-only"> {card.name} quantity</span>
+            </>
+          )}
+        </span>
       </button>
     </form>
+  );
+}
+
+// Adjust a Weekly Add (#731): a signed change to one finish of a card in another player's Weekly Add for a week.
+// The server's rules decide; a refusal stays in the confirm step with its message.
+export function WeeklyAddAdjustmentControls({
+  card,
+  onAdjusted,
+  ownerName,
+  ownerUserId,
+  seasonId,
+  weekNumber
+}: {
+  card: CardSearchItem;
+  // The pool row the server answered with: the owner's new total for the printing and finish.
+  onAdjusted: (entry: CardPoolEntry) => void;
+  ownerName: string;
+  ownerUserId: string;
+  seasonId: string;
+  // The stored week: 1 is Pre-Week 1.
+  weekNumber: number;
+}) {
+  const finishes = availableFinishes(card.finishes);
+  const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const [typedDelta, setTypedDelta] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  const quantityDelta = Number(typedDelta);
+
+  if (finishes.length === 0) {
+    return null;
+  }
+
+  function handleAdjust(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!Number.isInteger(quantityDelta) || quantityDelta === 0) {
+      setLocalError("Quantity change must be a whole number other than 0.");
+      return;
+    }
+
+    setLocalError(null);
+    const signedDelta = quantityDelta > 0 ? `+${quantityDelta}` : String(quantityDelta);
+    const week = weeklyAddWeekLabel(weekNumber);
+    confirmAction({
+      confirmLabel: "Adjust",
+      message: `Adjust ${card.name} (${formatFinish(finish)}) by ${signedDelta} in ${ownerName}'s ${week}?`,
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const entry = await recordCommissionerWeeklyAdjustment({
+            cardPrintingId: card.id,
+            finish,
+            ownerUserId,
+            quantityDelta,
+            seasonId,
+            weekNumber
+          });
+          setTypedDelta("");
+          // The page puts the new total in the owner's pool, says "Weekly Add adjusted." and reloads the pool.
+          onAdjusted(entry);
+          return null;
+        } catch (caught) {
+          throw new Error(safeVaultError(caught, "We could not adjust this Weekly Add."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      title: "Adjust a Weekly Add"
+    });
+  }
+
+  return (
+    <form className="psl-card-pool-controls" onSubmit={handleAdjust}>
+      {confirmElements}
+      <FinishField card={card} finish={finish} finishes={finishes} onChange={setFinish} />
+
+      <div className="field">
+        <label className="label is-size-7" htmlFor={`quantity-change-${card.id}`}>
+          Quantity change<span className="is-sr-only"> for {card.name}</span>
+        </label>
+        <input
+          className="input is-small"
+          id={`quantity-change-${card.id}`}
+          onChange={(event) => setTypedDelta(event.target.value)}
+          step={1}
+          type="number"
+          value={typedDelta}
+        />
+      </div>
+
+      {localError ? <p className="help is-danger">{localError}</p> : null}
+
+      <button className="button is-small is-primary" disabled={isSaving || quantityDelta === 0} type="submit">
+        <span>
+          {isSaving ? (
+            "Adjusting"
+          ) : (
+            <>
+              Adjust<span className="is-sr-only"> {card.name}</span>
+            </>
+          )}
+        </span>
+      </button>
+    </form>
+  );
+}
+
+function FinishField({
+  card,
+  finish,
+  finishes,
+  onChange
+}: {
+  card: CardSearchItem;
+  finish: CardFinish;
+  finishes: CardFinish[];
+  onChange: (finish: CardFinish) => void;
+}) {
+  return (
+    <div className="field">
+      <label className="label is-size-7" htmlFor={`finish-${card.id}`}>
+        Finish<span className="is-sr-only"> for {card.name}</span>
+      </label>
+      <div className="control">
+        <div className="select is-small is-fullwidth">
+          <select
+            id={`finish-${card.id}`}
+            onChange={(event) => onChange(event.target.value as CardFinish)}
+            value={finish}
+          >
+            {finishes.map((finishOption) => (
+              <option key={finishOption} value={finishOption}>
+                {formatFinish(finishOption)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    </div>
   );
 }
 

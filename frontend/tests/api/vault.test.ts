@@ -6,6 +6,7 @@ import {
   loadCardPoolBreakdown,
   loadCompleteCardPool,
   loadWeeklySubmission,
+  recordCommissionerWeeklyAdjustment,
   updateCardPoolEntry,
   upsertWeeklySubmission
 } from "../../src/api/vault";
@@ -317,6 +318,38 @@ describe("card pool API", () => {
         method: "PUT"
       })
     );
+  });
+
+  it("records a commissioner's change to a player's Weekly Add week and returns the pool row", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ intake: { id: "intake-1" }, entry: (cardPoolEntryEnvelope(2) as { entry: unknown }).entry })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const entry = await recordCommissionerWeeklyAdjustment({
+      cardPrintingId: "card-1",
+      finish: "foil",
+      ownerUserId: "user-2",
+      quantityDelta: -1,
+      seasonId: "season-1",
+      weekNumber: 3
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/card-pool/weekly-adjustments",
+      expect.objectContaining({
+        body: JSON.stringify({
+          card_printing_id: "card-1",
+          finish: "foil",
+          owner_user_id: "user-2",
+          quantity_delta: -1,
+          week_number: 3
+        }),
+        credentials: "include",
+        method: "POST"
+      })
+    );
+    expect(entry.quantity).toBe(2);
   });
 
   it("loads vault eligibility for the season vault entry point", async () => {
