@@ -481,7 +481,7 @@ def test_sync_stores_each_sets_top_level_scryfall_parent_as_its_group() -> None:
             _set_payload(code="pabc", name="Promo Parent", set_type="promo"),
             _set_payload(code="prc", name="Promo Child", parent_set_code="pabc"),
         ],
-        cards=[],
+        cards=[_card_payload()],
     )
 
     sync_run = _run_sync(db, client)
@@ -504,7 +504,7 @@ def test_sync_ends_a_set_group_chain_at_a_missing_parent_or_a_loop() -> None:
             _set_payload(code="lpa", name="Loop A", parent_set_code="lpb"),
             _set_payload(code="lpb", name="Loop B", parent_set_code="lpa"),
         ],
-        cards=[],
+        cards=[_card_payload()],
     )
 
     sync_run = _run_sync(db, client)
@@ -940,6 +940,70 @@ def test_a_failed_runs_bulk_file_does_not_count_as_already_read() -> None:
     assert sync_run.cards_upserted_count == 1
 
 
+def test_sync_fails_on_a_new_bulk_file_with_no_cards_and_reads_the_corrected_file() -> None:
+    set_payload = _set_payload()
+    stored_payload = _card_payload(name="Stored Card")
+    first = FakeSession()
+    _run_sync(first, FakeScryfallClient(sets=[set_payload], cards=[stored_payload]))
+    stored_set = next(item for item in first.added if isinstance(item, ScryfallSet))
+    stored_card = next(item for item in first.added if isinstance(item, CardPrinting))
+    earlier_run = _earlier_run(ScryfallSyncRunStatus.SUCCEEDED, OLDER_BULK_UPDATED_AT, day=30)
+    db = FakeSession(
+        existing_sets=[stored_set], existing_cards=[stored_card], earlier_runs=[earlier_run]
+    )
+
+    # Errata in the set, so the run writes something even though the card file is empty.
+    empty_run = _run_sync(
+        db, FakeScryfallClient(sets=[{**set_payload, "name": "Renamed Set"}], cards=[])
+    )
+
+    assert empty_run.status is ScryfallSyncRunStatus.FAILED
+    assert empty_run.safe_error_summary == "Scryfall sent a card file with no cards."
+    assert empty_run.finished_at is not None
+    assert (empty_run.cards_seen_count, empty_run.cards_upserted_count) == (0, 0)
+    assert empty_run.metadata_json["card_bulk_updated_at"] == BULK_UPDATED_AT
+    assert stored_set.name == "Renamed Set"
+    assert (stored_card.name, stored_card.is_allowed_for_beta) == ("Stored Card", True)
+    assert not any(isinstance(item, CardPrinting) for item in db.added)
+    assert db.deleted == []
+
+    retry_db = FakeSession(
+        existing_sets=[stored_set],
+        existing_cards=[stored_card],
+        earlier_runs=[earlier_run, empty_run],
+    )
+    corrected_client = FakeScryfallClient(
+        sets=[set_payload], cards=[stored_payload, _card_payload(name="New Card")]
+    )
+
+    corrected_run = _run_sync(retry_db, corrected_client)
+
+    assert corrected_client.downloaded_uris == [BULK_DOWNLOAD_URI]
+    assert corrected_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert corrected_run.safe_error_summary is None
+    assert [item.name for item in retry_db.added if isinstance(item, CardPrinting)] == ["New Card"]
+
+
+def test_sync_succeeds_when_a_new_bulk_files_cards_need_no_writing() -> None:
+    set_payload = _set_payload()
+    stored_payload = _card_payload()
+    first = FakeSession()
+    _run_sync(first, FakeScryfallClient(sets=[set_payload], cards=[stored_payload]))
+    db = FakeSession(
+        existing_sets=[item for item in first.added if isinstance(item, ScryfallSet)],
+        existing_cards=[item for item in first.added if isinstance(item, CardPrinting)],
+        earlier_runs=[_earlier_run(ScryfallSyncRunStatus.SUCCEEDED, OLDER_BULK_UPDATED_AT, day=30)],
+    )
+    # One card already stored as is, and one the card filter rejects.
+    cards = [stored_payload, _card_payload(digital=True, games=["arena"], set="ydig")]
+
+    sync_run = _run_sync(db, FakeScryfallClient(sets=[set_payload], cards=cards))
+
+    assert sync_run.status is ScryfallSyncRunStatus.SUCCEEDED
+    assert sync_run.safe_error_summary is None
+    assert (sync_run.cards_seen_count, sync_run.cards_upserted_count) == (2, 0)
+
+
 def test_sync_always_reads_a_bulk_file_without_an_updated_at() -> None:
     db = FakeSession(earlier_runs=[_earlier_run(ScryfallSyncRunStatus.SUCCEEDED, None, day=30)])
     client = FakeScryfallClient(
@@ -1133,6 +1197,21 @@ def test_scryfall_client_reads_every_gzip_member_of_bulk_download(
     cards = _read_bulk_download(body, labelled_content_encoding=labelled_content_encoding)
 
     assert cards == [first_card, second_card]
+
+
+@pytest.mark.parametrize("content", [b"", b"\n \n\r\n"])
+def test_scryfall_client_yields_no_cards_from_a_valid_bulk_download_without_records(
+    content: bytes,
+) -> None:
+    # The file itself is valid gzip; the sync decides that a card file with no cards is a failure.
+    assert _read_bulk_download(gzip.compress(content), labelled_content_encoding=False) == []
+
+
+def test_scryfall_client_reads_a_last_card_without_a_trailing_newline() -> None:
+    cards = [_card_payload(), _card_payload(name="Last Card")]
+    body = gzip.compress("\n".join(json.dumps(card) for card in cards).encode())
+
+    assert _read_bulk_download(body, labelled_content_encoding=False) == cards
 
 
 def test_scryfall_client_rejects_unsupported_bulk_download_encoding() -> None:
