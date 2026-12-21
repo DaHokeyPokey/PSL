@@ -11902,6 +11902,16 @@ td > .psl-included-tag {
   line-height: 1.1;
 }
 
+/* A split, adventure, flip or prepare card's half, under the card's name (#838). */
+.psl-card-inspector .psl-card-inspector-part-name {
+  margin: 0;
+  color: #fff8e6;
+  font-family: var(--psl-font-display);
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
 .psl-card-inspector .psl-card-inspector-type-line {
   color: #fff8e6;
   font-weight: 700;
