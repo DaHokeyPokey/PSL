@@ -1736,7 +1736,8 @@ function DashboardScheduleSection({
       ) : null}
       {!isLoading && draftProblem === "missing" ? (
         <div className="psl-commissioner-empty-copy" role="status">
-          <p>This season has no schedule yet.</p>
+          {/* Without Schedule write a draft may exist unseen, so this says only that nothing is published (#728). */}
+          <p>{canWriteSchedule ? "This season has no schedule yet." : "No schedule has been published yet."}</p>
           {canWriteSchedule ? (
             <button
               className="button psl-vault-action-button"
@@ -2437,7 +2438,8 @@ async function findDraftScheduleProblem(
   if (!(loadError instanceof ApiClientError) || loadError.code !== "schedule_not_found") {
     return null;
   }
-  // The server refuses the draft's validation without Schedule write, so nothing is asked: nothing is published yet.
+  // The server refuses the draft's validation without Schedule write, so nothing is asked: only a published one is
+  // known to be missing.
   if (!canWriteSchedule) {
     return "missing";
   }

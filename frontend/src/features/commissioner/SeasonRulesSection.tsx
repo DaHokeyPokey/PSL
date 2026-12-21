@@ -1,5 +1,5 @@
 import { Save } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -29,7 +29,7 @@ import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarn
 import { safeSeasonError, safeSeasonWindowError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
-import { canManageSeason, isAdminSession } from "./seasonPermissions";
+import { canEditSeasonRules, canManageSeason, isAdminSession } from "./seasonPermissions";
 
 interface ViewedVersion {
   rulesText: string;
@@ -49,7 +49,8 @@ export function SeasonRulesSection({
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [savedRules, setSavedRules] = useState<SeasonRulesState | null>(null);
   const [rulesText, setRulesText] = useState("");
-  const [versions, setVersions] = useState<SeasonRulesVersion[]>([]);
+  // Null until the history first loads.
+  const [versions, setVersions] = useState<SeasonRulesVersion[] | null>(null);
   const [viewedVersion, setViewedVersion] = useState<ViewedVersion | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,9 +60,11 @@ export function SeasonRulesSection({
   const historyRequestRef = useRef(0);
   // The editor each version window asked about, by its query's id: its text and whether it was saved (#755).
   const askedDraftsRef = useRef(new Map<string, { dirty: boolean; rulesText: string }>());
-  const isAdmin = isAdminSession(useAuthSession());
-  // Only the season's commissioners and admins can save its rules; everyone else reads them (#728).
-  const canManage = season !== null && canManageSeason(season, isAdmin);
+  const session = useAuthSession();
+  // Only the season's commissioners and admins can list its rules' versions; saving also needs Season settings write.
+  // Everyone else reads the rules (#728).
+  const canManage = season !== null && canManageSeason(season, isAdminSession(session));
+  const canEdit = season !== null && canEditSeasonRules(season, session);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
@@ -69,13 +72,12 @@ export function SeasonRulesSection({
 
   useEffect(() => {
     let isMounted = true;
-    void Promise.all([loadSeason(seasonId), listSeasonRulesVersions(seasonId)])
-      .then(([loadedSeason, loadedVersions]) => {
+    void loadSeason(seasonId)
+      .then((loadedSeason) => {
         if (isMounted) {
           setSeason(loadedSeason);
           setSavedRules(loadedSeason);
           setRulesText(loadedSeason.rulesText ?? "");
-          setVersions(loadedVersions);
           onSeasonLoaded(loadedSeason);
         }
       })
@@ -89,6 +91,29 @@ export function SeasonRulesSection({
       isMounted = false;
     };
   }, [onSeasonLoaded, seasonId]);
+
+  // Apart from the rules, so a slow or failed history never hides them (#728).
+  const refreshVersions = useCallback(async () => {
+    historyRequestRef.current += 1;
+    const historyRequest = historyRequestRef.current;
+    try {
+      const refreshedVersions = await listSeasonRulesVersions(seasonId);
+      if (historyRequest === historyRequestRef.current) {
+        setVersions(refreshedVersions);
+        setHistoryError(null);
+      }
+    } catch {
+      if (historyRequest === historyRequestRef.current) {
+        setHistoryError("Version history could not be refreshed.");
+      }
+    }
+  }, [seasonId]);
+
+  useEffect(() => {
+    if (canManage) {
+      void refreshVersions();
+    }
+  }, [canManage, refreshVersions]);
 
   // Saving confirms first; an error stays in the confirm step (#361).
   function handleSave() {
@@ -119,27 +144,11 @@ export function SeasonRulesSection({
     return null;
   }
 
-  async function refreshVersions() {
-    historyRequestRef.current += 1;
-    const historyRequest = historyRequestRef.current;
-    try {
-      const refreshedVersions = await listSeasonRulesVersions(seasonId);
-      if (historyRequest === historyRequestRef.current) {
-        setVersions(refreshedVersions);
-        setHistoryError(null);
-      }
-    } catch {
-      if (historyRequest === historyRequestRef.current) {
-        setHistoryError("Version history could not be refreshed.");
-      }
-    }
-  }
-
   // A version's own Restore, from its window: only for this page and this season. The window asked first and closes
   // once this page answers, so this page says it worked (#361, #755). It also asks whether the editor has unsaved
   // changes, so its confirm can warn about them as the in-page restore does.
   // Only loaded, editable rules take a version: this section can mount again on the same page, still loading (#755).
-  const canTakeVersion = canManage && savedRules !== null && !isArchived;
+  const canTakeVersion = canEdit && savedRules !== null && !isArchived;
   useAnnouncements((message) => {
     if (message.type === "rules-editor-query" && message.pageId === PAGE_ID && message.seasonId === seasonId) {
       if (!canTakeVersion || !message.requestId) {
@@ -239,6 +248,8 @@ export function SeasonRulesSection({
             <p className="help">Only this season's commissioners or an admin can edit its rules.</p>
           ) : isArchived ? (
             <p>Archived season rules are read-only.</p>
+          ) : !canEdit ? (
+            <p className="help">You don't have permission to edit this season's rules.</p>
           ) : (
             <div className="buttons">
               <button
@@ -252,7 +263,7 @@ export function SeasonRulesSection({
               </button>
             </div>
           )}
-          {canManage ? (
+          {canEdit ? (
             <SeasonRulesEditor
               excludeSeasonId={seasonId}
               onChange={setRulesText}
@@ -262,30 +273,34 @@ export function SeasonRulesSection({
           ) : (
             <RulesText empty="No rules written yet." rulesText={rulesText} />
           )}
-          <section aria-label="Version history">
-            <h3 className="title is-6">Version history</h3>
-            {historyError ? <p className="help is-danger">{historyError}</p> : null}
-            {versions.length === 0 ? (
-              <p>No saved versions yet.</p>
-            ) : (
-              <ul>
-                {versions.map((version) => (
-                  <li key={version.id}>
-                    <span>{`${formatLogTime(version.createdAt)} by ${
-                      version.createdByName ?? "a commissioner"
-                    }`}</span>{" "}
-                    <button
-                      className="button is-small psl-vault-action-button"
-                      onClick={() => void viewVersion(version)}
-                      type="button"
-                    >
-                      View
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          {canManage ? (
+            <section aria-label="Version history">
+              <h3 className="title is-6">Version history</h3>
+              {historyError ? <p className="help is-danger">{historyError}</p> : null}
+              {versions === null ? (
+                historyError ? null : <p role="status">Loading version history…</p>
+              ) : versions.length === 0 ? (
+                <p>No saved versions yet.</p>
+              ) : (
+                <ul>
+                  {versions.map((version) => (
+                    <li key={version.id}>
+                      <span>{`${formatLogTime(version.createdAt)} by ${
+                        version.createdByName ?? "a commissioner"
+                      }`}</span>{" "}
+                      <button
+                        className="button is-small psl-vault-action-button"
+                        onClick={() => void viewVersion(version)}
+                        type="button"
+                      >
+                        View
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : null}
         </>
       )}
       {viewedVersion ? (
@@ -312,7 +327,7 @@ export function SeasonRulesSection({
               <RulesText rulesText={viewedVersion.rulesText} />
             </section>
             <footer className="modal-card-foot buttons">
-              {isArchived || !canManage ? null : (
+              {isArchived || !canEdit ? null : (
                 <button className="button psl-vault-action-button" onClick={restoreViewedVersion} type="button">
                   Restore
                 </button>
@@ -354,7 +369,7 @@ export function SeasonRulesVersionWindow() {
   const [viewed, setViewed] = useState<{ rulesText: string; season: SeasonDetail; version: SeasonRulesVersion } | null>(
     null
   );
-  const isAdmin = isAdminSession(useAuthSession());
+  const session = useAuthSession();
   const [error, setError] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [isAsking, setIsAsking] = useState(false);
@@ -459,8 +474,8 @@ export function SeasonRulesVersionWindow() {
           <h2 className="is-sr-only">Season rules</h2>
           <RulesText rulesText={viewed.rulesText} />
           <div className="buttons">
-            {/* Restore fills the editor that opened this window, so it needs one, which only managers have (#728). */}
-            {viewed.season.status === "archived" || !canManageSeason(viewed.season, isAdmin) || !openerId ? null : (
+            {/* Restore fills the editor that opened this window, so it needs one, which only users who can save have (#728). */}
+            {viewed.season.status === "archived" || !canEditSeasonRules(viewed.season, session) || !openerId ? null : (
               <button className="button psl-vault-action-button" disabled={isAsking} onClick={() => void restore()} type="button">
                 Restore
               </button>

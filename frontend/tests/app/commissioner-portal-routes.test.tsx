@@ -3009,7 +3009,7 @@ describe("Commissioner portal routes", () => {
   }
 
   // The server refuses the draft's validation and all three actions without Schedule write, so the dashboard asks for
-  // none of them, and with no published schedule says there is none, whatever the draft (#728).
+  // none of them, and says only that nothing is published: it can't tell whether there is a draft (#728).
   it.each([[null], [[]], [["schedule_membership_changed"]]])(
     "shows a commissioner without Schedule write no draft actions for draft blockers %j",
     async (blockers) => {
@@ -3019,7 +3019,8 @@ describe("Commissioner portal routes", () => {
       renderAt("/commissioner");
 
       const schedule = await screen.findByLabelText("Current season schedule");
-      expect(await within(schedule).findByText("This season has no schedule yet.")).toBeTruthy();
+      expect(await within(schedule).findByText("No schedule has been published yet.")).toBeTruthy();
+      expect(within(schedule).queryByText("This season has no schedule yet.")).toBeNull();
       for (const button of ["Generate schedule", "Publish schedule", "Regenerate schedule"]) {
         expect(within(schedule).queryByRole("button", { name: button })).toBeNull();
       }
@@ -6816,7 +6817,7 @@ describe("Commissioner season rules", () => {
     const editor = await openRulesEditor();
     await user.type(editor, " edited");
     const history = screen.getByRole("region", { name: "Version history" });
-    await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
+    await user.click(within((await within(history).findAllByRole("listitem"))[1]).getByRole("button", { name: "View" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
 
     const restoreStep = await screen.findByRole("dialog", { name: "Restore rules version" });
@@ -7115,7 +7116,7 @@ describe("Commissioner season rules", () => {
     await waitFor(() => expect(editor.readOnly).toBe(true));
 
     const history = screen.getByRole("region", { name: "Version history" });
-    await user.click(within(within(history).getAllByRole("listitem")[1]).getByRole("button", { name: "View" }));
+    await user.click(within((await within(history).findAllByRole("listitem"))[1]).getByRole("button", { name: "View" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Restore" }));
     await confirmStep(user, "Restore");
     expect(editor.value).toBe("# First rules");
@@ -7157,7 +7158,7 @@ describe("Commissioner season rules", () => {
 
     const editor = await openRulesEditor();
     const history = screen.getByRole("region", { name: "Version history" });
-    expect(within(history).getAllByRole("listitem")).toHaveLength(2);
+    expect(await within(history).findAllByRole("listitem")).toHaveLength(2);
     for (const rulesText of ["# A", "# B"]) {
       fireEvent.change(editor, { target: { value: rulesText } });
       await user.click(screen.getByRole("button", { name: "Save rules" }));
@@ -7184,14 +7185,19 @@ describe("Commissioner season rules", () => {
     expect(screen.queryByRole("button", { name: "Copy rules from" })).toBeNull();
   });
 
-  // Only the season's commissioners and admins can save its rules, so a portal user who doesn't run it reads them (#728).
-  it("shows the rules as text, with no editor, Save or Restore, to a portal user who doesn't run the season", async () => {
-    globalThis.fetch = rulesFetchMock({ current_user_role: "member" }, (_method, path) =>
-      path === "/api/v1/seasons/season-1/rules/versions/version-1"
-        ? jsonResponse(rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules"))
+  function versionListLoads(fetchMock: ReturnType<typeof rulesFetchMock>) {
+    return fetchMock.mock.calls.filter(([path]) => String(path).includes("/seasons/season-1/rules/versions"));
+  }
+
+  // Only the season's commissioners and admins can save its rules or list its versions, so a portal user who doesn't run
+  // it reads the rules, and the history the server refuses is never asked for (#728).
+  it("shows the rules as text, with no editor, Save or history, to a portal user who doesn't run the season", async () => {
+    const fetchMock = rulesFetchMock({ current_user_role: "member" }, (_method, path) =>
+      path.startsWith("/api/v1/seasons/season-1/rules/versions")
+        ? jsonResponse({ error: { code: "forbidden", message: "Not yours." } }, { status: 403 })
         : undefined
-    ) as unknown as typeof fetch;
-    const user = userEvent.setup();
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/seasons/season-1/rules");
 
@@ -7199,15 +7205,81 @@ describe("Commissioner season rules", () => {
     expect(screen.getByRole("heading", { name: "Old rules" })).toBeTruthy();
     expect(screen.getByText("Bring sleeves").tagName).toBe("LI");
     expect(screen.queryByLabelText("Rules text")).toBeNull();
+    for (const button of ["Save rules", "Copy rules from", "View", "Restore"]) {
+      expect(screen.queryByRole("button", { name: button })).toBeNull();
+    }
+    await settle();
+    expect(versionListLoads(fetchMock)).toHaveLength(0);
+    expect(screen.queryByRole("region", { name: "Version history" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the rules editable when the version history fails to load (#728)", async () => {
+    globalThis.fetch = rulesFetchMock({}, (_method, path) =>
+      path === "/api/v1/seasons/season-1/rules/versions"
+        ? jsonResponse({ detail: "Server error" }, { status: 500 })
+        : undefined
+    ) as unknown as typeof fetch;
+
+    await openRulesEditor();
+
+    const history = screen.getByRole("region", { name: "Version history" });
+    expect(await within(history).findByText("Version history could not be refreshed.")).toBeTruthy();
+    // Nothing is known about the versions, so it doesn't say there are none.
+    expect(within(history).queryByText("No saved versions yet.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save rules" })).toBeTruthy();
+  });
+
+  it("shows the rules while the version history is still loading (#728)", async () => {
+    const versionList = heldResponse(() => jsonResponse({ items: [] }));
+    globalThis.fetch = rulesFetchMock({}, (_method, path) =>
+      path === "/api/v1/seasons/season-1/rules/versions" ? versionList.promise : undefined
+    ) as unknown as typeof fetch;
+
+    await openRulesEditor();
+
+    const history = screen.getByRole("region", { name: "Version history" });
+    expect(within(history).getByText("Loading version history…")).toBeTruthy();
+    versionList.release();
+    expect(await within(history).findByText("No saved versions yet.")).toBeTruthy();
+  });
+
+  // Another grant opens the portal, but saving rules needs Season settings write: this commissioner reads the rules and
+  // their history, and has no editor for a version window to restore into (#728).
+  it("shows the rules and history, with nothing to edit, to a commissioner without Season settings write", async () => {
+    const fetchMock = rulesFetchMock({}, (_method, path) => {
+      if (path === "/api/v1/auth/me") {
+        return verifiedUserResponse(["season_invites.write"]);
+      }
+      return path === "/api/v1/seasons/season-1/rules/versions/version-1"
+        ? jsonResponse(rulesVersion("version-1", "2026-11-20T15:30:00Z", "Admin Helper", "# First rules"))
+        : undefined;
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/rules");
+
+    expect(await screen.findByText("Bring sleeves")).toBeTruthy();
+    const history = screen.getByRole("region", { name: "Version history" });
+    const views = await within(history).findAllByRole("button", { name: "View" });
+    expect(screen.queryByLabelText("Rules text")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save rules" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy rules from" })).toBeNull();
+    expect(screen.getByText("You don't have permission to edit this season's rules.")).toBeTruthy();
+    expect(screen.queryByText("Only this season's commissioners or an admin can edit its rules.")).toBeNull();
 
-    // Past versions still open, read-only.
-    const history = screen.getByRole("region", { name: "Version history" });
-    await user.click(within(history).getAllByRole("button", { name: "View" })[1]);
+    const versionWindow = versionWindowChannel();
+    expect((await versionWindow.ask({ type: "rules-editor-query" })).draftId).toBeUndefined();
+    expect((await versionWindow.ask({ draftId: "any", rulesText: "# First rules", type: "rules-version-restore" })).refused).toBe(
+      true
+    );
+
+    await user.click(views[1]);
     const dialog = await screen.findByRole("dialog", { name: /^Version from / });
     expect(within(dialog).getByRole("heading", { name: "First rules" })).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(rulesWrites(fetchMock)).toHaveLength(0);
   });
 
   it("gives an admin who isn't in the season the rules editor", async () => {

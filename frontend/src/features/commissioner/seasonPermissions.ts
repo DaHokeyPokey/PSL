@@ -9,7 +9,7 @@ export function isAdminSession(session: AuthSessionState): boolean {
   return session.status === "authenticated" && session.user.roles.includes("admin");
 }
 
-// A season's own commissioners and Admins: its settings, participants, card pools and rules.
+// A season's own commissioners and Admins: its settings, participants, card pools and rules history.
 export function canManageSeason(season: SeasonDetail, isAdmin: boolean): boolean {
   return isAdmin || season.currentUserRole === "commissioner";
 }
@@ -17,12 +17,21 @@ export function canManageSeason(season: SeasonDetail, isAdmin: boolean): boolean
 // Generate, Publish, Regenerate and Shuffle: the routes need Schedule write, which the Admin role passes, and the
 // services that season's commissioner or an Admin.
 export function canWriteSeasonSchedule(season: SeasonDetail, session: AuthSessionState): boolean {
+  return canWriteSeason(season, session, "schedule.write");
+}
+
+// Saving the rules, and so editing or restoring them: the same check with Season settings write.
+export function canEditSeasonRules(season: SeasonDetail, session: AuthSessionState): boolean {
+  return canWriteSeason(season, session, "season_settings.write");
+}
+
+function canWriteSeason(season: SeasonDetail, session: AuthSessionState, permission: string): boolean {
   if (isAdminSession(session)) {
     return true;
   }
   return (
     session.status === "authenticated" &&
-    hasPermission(session.user.permissions, "schedule.write") &&
+    hasPermission(session.user.permissions, permission) &&
     canManageSeason(season, false)
   );
 }
