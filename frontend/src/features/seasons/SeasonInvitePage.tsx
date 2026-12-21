@@ -18,11 +18,12 @@ import { isLinkRefused } from "../auth/authForm";
 import { safeSeasonError } from "./seasonErrors";
 
 // What the page shows for its link (#754): a message, the invite as the lookup found it, or an answer's outcome. A
-// lookup that failed for another reason than a dead link offers Try again (#843).
+// lookup that failed for another reason than a dead link offers Try again (#843), and remembers an Accept whose answer
+// it couldn't confirm (AID-790).
 type InviteView =
   | { kind: "loading" }
   | { kind: "message"; message: string }
-  | { kind: "loadError"; message: string }
+  | { kind: "loadError"; message: string; unconfirmedAccept?: boolean }
   | { kind: "invite"; invite: SeasonInviteLookup | null; toldCommissioners?: boolean }
   | { kind: "accepted"; seasonId: string; seasonName: string }
   | { kind: "declined" };
@@ -76,15 +77,29 @@ export function SeasonInvitePage() {
   }, [token]);
 
   // Try again only looks the invite up; answering again waits for a lookup that says it can be answered (#843).
-  function retryLookup() {
+  function retryLookup(unconfirmedAccept: boolean) {
     setView({ kind: "loading" });
-    void lookUpInvite(token).then(setView);
+    void lookUpInvite(token).then((next) => {
+      if (next.kind === "loadError") {
+        setView({ ...next, unconfirmedAccept });
+        return;
+      }
+      // An Accept whose answer was lost may have joined the season after all.
+      if (unconfirmedAccept && next.kind === "invite" && next.invite?.status === "accepted") {
+        refreshMenuProfile();
+      }
+      setView(next);
+    });
   }
 
   // A refused answer shows the invite as it is now, or why it can't be shown; one that can still be answered keeps the
   // server's reason in the confirm step. Either way the step closes unless the answers stay (#843).
   async function showRefusal(caught: unknown, fallback: string, answer: "accept" | "decline"): Promise<void> {
     const next = await lookUpInvite(token);
+    if (next.kind === "loadError") {
+      setView({ ...next, unconfirmedAccept: answer === "accept" });
+      return;
+    }
     if (next.kind !== "invite") {
       setView(next);
       return;
@@ -173,7 +188,7 @@ export function SeasonInvitePage() {
             </button>
           </div>
         ) : view.kind === "loadError" ? (
-          <LoadError message={view.message} onRetry={retryLookup} />
+          <LoadError message={view.message} onRetry={() => retryLookup(view.unconfirmedAccept === true)} />
         ) : (
           <p className="has-text-grey">{view.kind === "message" ? view.message : "Loading the invite…"}</p>
         )}

@@ -6851,6 +6851,48 @@ describe("season routes", () => {
       expect(inviteCardText()).toBe("You already accepted this invite.");
       await waitFor(() => expect(vi.mocked(loadSignInProfile).mock.calls.length).toBe(profileLoads + 1));
     });
+
+    // The lost Accept is carried through each Try again until a lookup answers (AID-790).
+    it("reloads the menu's season once when Try again after a lost Accept finds it accepted", async () => {
+      const serverError = () =>
+        jsonResponse({ error: { code: "internal_error", message: "Something went wrong." } }, { status: 500 });
+      const fetchMock = invitePageFetch(
+        [inviteLookupEnvelope(), serverError(), serverError(), inviteLookupEnvelope({ status: "accepted" })],
+        { accept: serverError }
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/season-invites#token=raw-token");
+      await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+      const profileLoads = vi.mocked(loadSignInProfile).mock.calls.length;
+      await confirmStep(user, "Accept invite");
+      await user.click(await screen.findByRole("button", { name: "Try again" }));
+      await user.click(await screen.findByRole("button", { name: "Try again" }));
+
+      expect(await screen.findByRole("heading", { name: "Already answered" })).toBeTruthy();
+      expect(inviteCardText()).toBe("You already accepted this invite.");
+      await waitFor(() => expect(vi.mocked(loadSignInProfile).mock.calls.length).toBe(profileLoads + 1));
+      expect(callsTo(fetchMock, "/invites/lookup")).toBe(4);
+      expect(callsTo(fetchMock, "/invites/accept")).toBe(1);
+    });
+
+    it("leaves the menu alone when Try again finds an invite accepted with no Accept on this page", async () => {
+      const fetchMock = invitePageFetch([
+        jsonResponse({ error: { code: "internal_error", message: "Something went wrong." } }, { status: 500 }),
+        inviteLookupEnvelope({ status: "accepted" })
+      ]);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/season-invites#token=raw-token");
+      const tryAgain = await screen.findByRole("button", { name: "Try again" });
+      const profileLoads = vi.mocked(loadSignInProfile).mock.calls.length;
+      await user.click(tryAgain);
+
+      expect(await screen.findByRole("heading", { name: "Already answered" })).toBeTruthy();
+      expect(vi.mocked(loadSignInProfile).mock.calls.length).toBe(profileLoads);
+    });
   });
 });
 

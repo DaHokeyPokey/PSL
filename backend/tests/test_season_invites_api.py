@@ -4,12 +4,13 @@ import asyncio
 import uuid
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.sql import ClauseElement
+from sqlalchemy import Select
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 from app.db.session import get_db_session
 from app.main import app
@@ -396,14 +397,11 @@ class CapacityNoticeSession(FakeSeasonSession):
         if sql.startswith("SELECT season_participants."):
             return FakeExecuteResult(list(self.world.active_rows))
         if sql.startswith("SELECT notifications.user_id"):
-            bound = cast(ClauseElement, statement).compile().params.values()
+            # The statement's own WHERE, so a filter added to the query changes the answer.
+            where = cast(Select[Any], statement).whereclause
+            matches = cast(Any, _EvaluatorCompiler)(Notification).process(where)
             return FakeExecuteResult(
-                [
-                    notice.user_id
-                    for notice in self.world.notices
-                    if notice.type is NotificationType.INVITE_CAPACITY_FAILED
-                    and notice.resource_id in bound
-                ]
+                [notice.user_id for notice in self.world.notices if matches(notice)]
             )
         return await super().execute(statement)
 
@@ -490,6 +488,21 @@ def test_a_full_season_tells_each_active_commissioner_once_per_invite_however_of
     )
     assert world.member.id not in {notice.user_id for notice in world.notices}
     assert invite.status is SeasonInviteStatus.PENDING
+
+
+def test_a_full_season_does_not_tell_a_commissioner_who_archived_the_notice_again() -> None:
+    world = _full_season_world()
+    invite = _invite(world.season, _user(username="invitee"), world.inviter)
+    _refused_accept(world, invite, path="by_token")
+    told = _capacity_notices(world)
+    assert len(told) == len(world.commissioner_ids)
+    archived = next(notice for notice in world.notices if notice.user_id == world.inviter.id)
+    archived.status = NotificationStatus.ARCHIVED
+    archived.archived_at = ANSWERED_AT
+
+    _refused_accept(world, invite, path="by_token")
+
+    assert _capacity_notices(world) == told
 
 
 def test_a_full_season_still_tells_its_commissioners_about_another_invite() -> None:
