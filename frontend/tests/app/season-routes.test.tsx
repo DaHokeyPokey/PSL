@@ -6867,8 +6867,13 @@ describe("season routes", () => {
       await user.click(await screen.findByRole("button", { name: "Accept invite" }));
       const profileLoads = vi.mocked(loadSignInProfile).mock.calls.length;
       await confirmStep(user, "Accept invite");
-      await user.click(await screen.findByRole("button", { name: "Try again" }));
-      await user.click(await screen.findByRole("button", { name: "Try again" }));
+      // The failed recheck, then the failed first Try again: each one's own prompt, with no refresh yet.
+      for (const lookups of [2, 3]) {
+        await waitFor(() => expect(callsTo(fetchMock, "/invites/lookup")).toBe(lookups));
+        const tryAgain = await screen.findByRole("button", { name: "Try again" });
+        expect(vi.mocked(loadSignInProfile).mock.calls.length).toBe(profileLoads);
+        await user.click(tryAgain);
+      }
 
       expect(await screen.findByRole("heading", { name: "Already answered" })).toBeTruthy();
       expect(inviteCardText()).toBe("You already accepted this invite.");
