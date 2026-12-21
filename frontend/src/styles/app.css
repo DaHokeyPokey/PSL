@@ -2477,11 +2477,16 @@ a.button:where(:hover, :focus-visible) {
   align-items: start;
 }
 
+.psl-commissioner-sidebar,
+.psl-commissioner-sidebar-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+}
+
 .psl-commissioner-sidebar {
   position: sticky;
   top: 1rem;
-  display: grid;
-  gap: 0.25rem;
   padding: 0.4rem;
   border: 1px solid var(--psl-border-soft);
   border-radius: 8px;
@@ -2518,13 +2523,29 @@ a.button:where(:hover, :focus-visible) {
   opacity: 0.65;
 }
 
-/* Why a disabled item is off, lined up under its label past the 18px icon (#701). */
-.psl-commissioner-sidebar-note {
-  display: block;
-  padding: 0 0.6rem 0.35rem 2.3rem;
+/* A season's own pages, under its name (the portal mockup's .sub, #724). */
+.psl-commissioner-sidebar-item.is-sub {
+  padding-left: 2.125rem;
+  font-size: 0.9rem;
+}
+
+/* The mockup's .grp: a group's name, above its items. */
+.psl-commissioner-sidebar-heading {
+  padding: 0.75rem 0.6rem 0.2rem;
   color: var(--psl-text-muted);
-  font-size: var(--psl-label-size);
-  letter-spacing: var(--psl-label-tracking);
+  font-family: var(--psl-font-display);
+  font-size: 0.6875rem;
+  letter-spacing: 0.07em;
+  overflow-wrap: anywhere;
+  text-transform: uppercase;
+}
+
+/* Why a disabled item is off, at its right end (#701, the mockup's .soon). */
+.psl-commissioner-sidebar-soon {
+  margin-left: auto;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .psl-commissioner-content,
@@ -14838,11 +14859,24 @@ html:has(.psl-viewer-window.has-own-header) {
 
   .psl-commissioner-sidebar {
     position: static;
+  }
+
+  .psl-commissioner-sidebar-group {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-commissioner-sidebar-heading,
+  .psl-commissioner-sidebar-item:disabled {
+    grid-column: 1 / -1;
   }
 
   .psl-commissioner-sidebar-item {
     min-height: 2.75rem;
+  }
+
+  /* Half a phone is too narrow for the indent and "Manage season" on one line. */
+  .psl-commissioner-sidebar-item.is-sub {
+    padding-left: 0.6rem;
   }
 
   .psl-upcoming-member-search,

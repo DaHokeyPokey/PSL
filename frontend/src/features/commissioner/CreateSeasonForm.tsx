@@ -168,7 +168,8 @@ interface CreateSeasonSetFilterSet {
 
 type CreateSeasonSetFilterItem = CreateSeasonSetFilterGroup | CreateSeasonSetFilterSet;
 
-export function CreateSeasonForm() {
+// onSeasonsChange: told after a publish, which can move the dashboard's focus to the new season (#724).
+export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => void }) {
   const session = useAuthSession();
   const navigate = useNavigate();
   const [form, setForm] = useState<CreateSeasonFormState>(DEFAULT_FORM);
@@ -594,6 +595,7 @@ export function CreateSeasonForm() {
           const publishedSeason = await publishSeason(savedSeason.id);
           setDrafts((current) => current.filter((draft) => draft.id !== savedSeason.id));
           resetFormState();
+          onSeasonsChange();
           // A season starting today publishes straight to active, which only the Dashboard shows.
           setPublishedPath(publishedSeason.status === "active" ? "/commissioner" : "/commissioner/upcoming-seasons");
           return null;

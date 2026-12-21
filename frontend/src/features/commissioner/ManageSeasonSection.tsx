@@ -1,5 +1,6 @@
 import { Archive, Search, UserMinus } from "lucide-react";
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   CardSearchItem,
@@ -72,7 +73,17 @@ function canManageSeason(season: SeasonDetail, isAdmin: boolean): boolean {
 
 // The commissioner portal's Manage Season section (#521): a season's settings, its participants, card pool
 // corrections and Archive, moved from the retired /seasons/:seasonId/details page.
-export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
+export function ManageSeasonSection({
+  onSeasonLoaded,
+  onSeasonsChange,
+  seasonId
+}: {
+  // Told once this viewer's tools load, so the sidebar links only to a season they manage (#724).
+  onSeasonLoaded: (season: SeasonDetail) => void;
+  // Told after a change that can move the dashboard's focus to another season.
+  onSeasonsChange: () => void;
+  seasonId: string;
+}) {
   const session = useAuthSession();
   const { refreshMenuProfile } = useAuthSessionActions();
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
@@ -149,6 +160,9 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
           setSettingsForm(formFromSeason(loadedSeason));
           setSetSearchQuery(setSearchLabel(loadedSeason));
           setParticipants(loadedParticipants?.items ?? []);
+          if (loadedParticipants) {
+            onSeasonLoaded(loadedSeason);
+          }
         }
       })
       .catch((caught) => {
@@ -160,7 +174,7 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
     return () => {
       isMounted = false;
     };
-  }, [isAdmin, seasonId]);
+  }, [isAdmin, onSeasonLoaded, seasonId]);
 
   function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -187,6 +201,7 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
             secondarySeasonPackCount: currentSeason.secondarySeasonPackCount
           });
           setSeason(updatedSeason);
+          onSeasonsChange();
           setSettingsForm(formFromSeason(updatedSeason));
           setSelectedSetResults(null);
           setSetSearchQuery(setSearchLabel(updatedSeason));
@@ -223,6 +238,7 @@ export function ManageSeasonSection({ seasonId }: { seasonId: string }) {
         try {
           const updatedSeason = await archiveSeason(seasonId);
           setSeason(updatedSeason);
+          onSeasonsChange();
           setSettingsForm(formFromSeason(updatedSeason));
           setSetSearchQuery(setSearchLabel(updatedSeason));
         } catch (caught) {
@@ -397,11 +413,27 @@ function SeasonLifecycleActions({
   onArchive: () => void;
   season: SeasonDetail;
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const archiveRef = useRef<HTMLButtonElement>(null);
+  const isArchiveAsked = (location.state as { focusArchive?: boolean } | null)?.focusArchive === true;
+
+  // The dashboard's Archive opens this page at its Archive button (#724), or at the heading when that is off or gone.
+  // The request is dropped from the history entry, so a reload or Back doesn't move the focus again.
+  useEffect(() => {
+    if (isArchiveAsked) {
+      const archive = archiveRef.current;
+      (archive && !archive.disabled ? archive : headingRef.current)?.focus();
+      void navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [isArchiveAsked, location.pathname, navigate]);
+
   return (
     <section className="psl-commissioner-panel" aria-labelledby="season-lifecycle-heading">
       <div className="psl-section-header">
         <div>
-          <h3 className="title is-5" id="season-lifecycle-heading">
+          <h3 className="title is-5" id="season-lifecycle-heading" ref={headingRef} tabIndex={-1}>
             Lifecycle
           </h3>
           <p className="subtitle is-6">{formatLifecyclePhase(season.lifecyclePhase)}</p>
@@ -412,6 +444,7 @@ function SeasonLifecycleActions({
               className="button is-light"
               disabled={isArchiving || !season.canArchive}
               onClick={onArchive}
+              ref={archiveRef}
               type="button"
             >
               <Archive aria-hidden="true" size={18} />
