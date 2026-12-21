@@ -127,6 +127,7 @@ def make_card_printing(
         name=name,
         search_name=name.casefold(),
         collector_number=collector_number,
+        colors=["G"],
         image_uris={"small": "https://example.com/card.png"},
         finishes=["nonfoil", "foil"],
         is_allowed_for_beta=True,
@@ -651,6 +652,8 @@ def test_get_profile_vault_returns_current_user_vault(
     # Each entry is one printing in one finish, with the finishes the printing comes in (#577).
     assert response.json()["vault"]["items"][0]["finish"] == "foil"
     assert response.json()["vault"]["items"][0]["card"]["finishes"] == ["nonfoil", "foil"]
+    # The card's saved colors, so the Vault's color filters don't read the mana cost (#835).
+    assert response.json()["vault"]["items"][0]["card"]["colors"] == ["G"]
     assert response.json()["vault"]["items"][0]["card"]["set"]["icon_svg_uri"] == (
         "https://svgs.scryfall.io/sets/bro.svg"
     )

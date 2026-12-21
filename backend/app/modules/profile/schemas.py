@@ -524,6 +524,8 @@ class ProfileVaultCardResponse(BaseModel):
     rarity: str | None
     mana_cost: str | None
     cmc: Decimal | None
+    # The saved colors the color filters read, never worked out from the mana cost (#835).
+    colors: list[str]
     type_line: str | None
     oracle_text: str | None
     image_uris: dict[str, object]
@@ -541,6 +543,7 @@ class ProfileVaultCardResponse(BaseModel):
             rarity=card.rarity,
             mana_cost=card.mana_cost,
             cmc=card.cmc,
+            colors=card.colors,
             type_line=card.type_line,
             oracle_text=card.oracle_text,
             image_uris=card.image_uris,

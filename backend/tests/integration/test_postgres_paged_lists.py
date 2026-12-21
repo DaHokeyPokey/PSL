@@ -2,7 +2,7 @@
 
 Each paged list ends its sort on a unique key, so pages never repeat or skip a row. The
 selected-set card list sorts collector numbers by their digits with regexp_replace, which
-SQLite lacks.
+SQLite lacks. Card Search's color filter reads the colors the sync saves, in JSONB (#835).
 
 test_postgres.py drops the schema when its module finishes, so this module migrates it again
 first, then drops it the same way when it finishes.
@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.db import session as db_session
 from app.modules.auth.models import GlobalRole
+from app.modules.cards import scryfall_sync
 from app.modules.cards import services as card_services
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.seasons.models import (
@@ -225,3 +226,44 @@ def test_card_search_pages_printings_tied_on_mana_value_or_rarity_in_id_order(
 
     paged = [printing_id for offset in range(3) for printing_id in run(printing_ids(offset))]
     assert paged == sorted(printing.id for printing in printings)
+
+
+def test_card_search_finds_a_two_faced_card_by_its_front_faces_color_not_by_colorless(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    run = integration_loop.run_until_complete
+    set_record = _paged_set()
+    name = "Ojer Taq, Deepest Foundation // Temple of Civilization"
+    # Saved as the sync saves Scryfall's card, which has its colors on each face only.
+    fields = scryfall_sync._map_card_fields(
+        {
+            "id": str(uuid4()),
+            "set": set_record.code,
+            "name": name,
+            "collector_number": "1",
+            "card_faces": [
+                {"name": "Ojer Taq, Deepest Foundation", "mana_cost": "{4}{W}{W}", "colors": ["W"]},
+                {"name": "Temple of Civilization", "mana_cost": "", "colors": []},
+            ],
+        },
+        set_by_code={set_record.code: set_record},
+        is_allowed=True,
+    )
+    assert fields is not None
+    run(_seed(set_record, CardPrinting(id=uuid4(), **fields)))
+
+    async def names(color: str) -> list[str]:
+        async with db_session.get_sessionmaker()() as db:
+            page = await card_services.search_cards(
+                cast(card_services.SearchDbSession, db),
+                query=None,
+                filters=card_services.CardSearchFilters(
+                    set_codes=(set_record.code,), colors=(color,)
+                ),
+                limit=25,
+                offset=0,
+            )
+        return [result.card.name for result in page.results]
+
+    assert (run(names("W")), run(names("C"))) == ([name], [])

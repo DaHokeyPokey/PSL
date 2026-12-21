@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { deckAnalytics } from "../../../src/features/vault/deckAnalytics";
+import {
+  deckCardSummaryFromVaultCard,
+  vaultCardFromDeckCardSummary
+} from "../../../src/features/vault/VaultCardPresentation";
+import type { VaultCardSummary } from "../../../src/features/vault/vaultDeckBuilderTypes";
 
 function stack(typeLine: string, manaValue: string, colors: string[], quantity = 1) {
   return { card: { colors, manaValue, typeLine }, quantity };
@@ -59,6 +64,36 @@ describe("deck analytics", () => {
     ]);
     expect(counts(analytics.colors)).toMatchObject({ C: 2, U: 1 });
     expect(analytics.manaValues.every((row) => row.count === 0)).toBe(true);
+  });
+
+  it("counts a hybrid card added to a deck draft under each of its saved colors (#835)", () => {
+    const daniels: VaultCardSummary = {
+      cardId: "daniels",
+      collectorNumber: "1",
+      colors: ["B", "G"],
+      finishes: ["Nonfoil"],
+      imageUris: {},
+      keywords: [],
+      layout: "normal",
+      manaCost: "{2}{B/G}{B/G}",
+      manaValue: "4",
+      name: "Daniels, Temporal Agent",
+      oracleText: null,
+      power: "3",
+      rarity: "Rare",
+      setCode: "WHO",
+      setGroupCode: null,
+      setGroupName: null,
+      setIconSvgUri: null,
+      setName: "Doctor Who",
+      setReleasedAt: null,
+      toughness: "3",
+      typeLine: "Legendary Creature - Human"
+    };
+    // The draft keeps the card as a deck card summary, then shows it as a Vault card again.
+    const card = vaultCardFromDeckCardSummary(deckCardSummaryFromVaultCard(daniels));
+
+    expect(counts(deckAnalytics([{ card, quantity: 1 }]).colors)).toEqual({ W: 0, U: 0, B: 1, R: 0, G: 1, C: 0 });
   });
 
   it("returns zero colors and curve and no types for an empty deck", () => {

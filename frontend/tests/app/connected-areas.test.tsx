@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { weeklyAddWeekLabel } from "../../src/features/seasons/weeklyAddWeeks";
 import { AppRoutes } from "../../src/routes/AppRoutes";
-import { openDeckFromHome } from "./vault-test-support";
+import { openDeckFromHome, openSourceFromHome, renderVaultRoute, requestUrl, vaultRouteFetch } from "./vault-test-support";
 
 // Cross-page checks from .lazytrails/maps/connected-areas-test-map.md (#461): one fixture, and every
 // page that shows the value shows the same one.
@@ -232,7 +232,7 @@ function landPool(ownerId: string) {
   };
 }
 
-function routeFetch(phase: "regular_season" | "scheduled") {
+function routeFetch(phase: "regular_season" | "scheduled", pool: (ownerId: string) => unknown = landPool) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost").pathname;
     if (path === "/api/v1/auth/me") {
@@ -288,7 +288,7 @@ function routeFetch(phase: "regular_season" | "scheduled") {
     }
     const poolOwnerId = /^\/api\/v1\/seasons\/season-1\/card-pools\/(user-\d)$/.exec(path)?.[1];
     if (poolOwnerId) {
-      return jsonResponse(landPool(poolOwnerId));
+      return jsonResponse(pool(poolOwnerId));
     }
     if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
       return jsonResponse({ players: [] });
@@ -712,7 +712,8 @@ const fixtureDeck = {
 };
 
 // Records the body of every ownership check the builder sends.
-function deckFetch(checks: unknown[]) {
+function deckFetch(checks: unknown[], groups: ReadonlyArray<{ total_quantity: number }> = deckGroups) {
+  const deck = { ...fixtureDeck, card_count: groups.reduce((total, group) => total + group.total_quantity, 0) };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const path = url.pathname;
@@ -736,22 +737,22 @@ function deckFetch(checks: unknown[]) {
     }
     if (path === "/api/v1/seasons/season-1/decks/ownership-check" && init?.method === "POST") {
       checks.push(JSON.parse(String(init.body)));
-      return jsonResponse({ has_ownership_warnings: true, has_copy_limit_warnings: true, groups: deckGroups });
+      return jsonResponse({ has_ownership_warnings: true, has_copy_limit_warnings: true, groups });
     }
     if (path === "/api/v1/seasons/season-1/decks/user-1") {
-      return jsonResponse({ decks: [fixtureDeck] });
+      return jsonResponse({ decks: [deck] });
     }
     if (path === "/api/v1/seasons/season-1/decks/user-1/season-deck-1") {
       return jsonResponse({
         deck: {
-          ...fixtureDeck,
+          ...deck,
           matches: [],
           has_minimum_size_warning: true,
           minimum_size_shortfall: 27,
           has_ownership_warnings: true,
           has_copy_limit_warnings: true,
           version: "season-version",
-          groups: deckGroups
+          groups
         }
       });
     }
@@ -790,5 +791,182 @@ describe("Deck contents and ownership: the server's answer on every page", () =>
     expect(checks.at(-1)).toEqual({
       cards: deckRows.map((row) => ({ card_printing_id: row.id, quantity: row.total }))
     });
+  });
+});
+
+// Card colors (map row 4, #835): every card window filters and counts a card by the colors the server
+// saved for it, never by reading its mana cost.
+const colorCards = [
+  // Hybrid mana: black and green, not colorless.
+  { name: "Daniels, Temporal Agent", manaCost: "{2}{B/G}{B/G}", colors: ["B", "G"], typeLine: "Legendary Creature — Human" },
+  // Devoid: colorless, though its cost has {B}.
+  { name: "Complete Disregard", manaCost: "{2}{B}", colors: [], typeLine: "Instant" },
+  // No mana cost, and still blue.
+  { name: "Ancestral Vision", manaCost: null, colors: ["U"], typeLine: "Sorcery" }
+];
+const cardsByColor = {
+  B: ["Daniels, Temporal Agent"],
+  G: ["Daniels, Temporal Agent"],
+  U: ["Ancestral Vision"],
+  C: ["Complete Disregard"]
+};
+
+function colorCard(index: number): Record<string, unknown> {
+  const { colors, manaCost, name, typeLine } = colorCards[index] as (typeof colorCards)[number];
+  return {
+    id: `color-card-${index + 1}`,
+    name,
+    set: { id: "set-1", code: "fdn", name: "Foundations", released_at: "2024-11-15" },
+    collector_number: String(index + 1),
+    rarity: "rare",
+    mana_cost: manaCost,
+    cmc: "4",
+    type_line: typeLine,
+    oracle_text: null,
+    image_uris: {},
+    colors,
+    finishes: ["nonfoil"]
+  };
+}
+
+function colorPool(ownerId: string) {
+  return {
+    pool: {
+      season_id: "season-1",
+      owner: { id: ownerId, username: "embermage", display_name: "Ember Mage" },
+      items: colorCards.map((_, index) => ({
+        id: `color-entry-${index + 1}`,
+        season_id: "season-1",
+        owner_user_id: ownerId,
+        card: colorCard(index),
+        finish: "nonfoil",
+        quantity: 1,
+        updated_at: "2026-05-25T12:00:00Z",
+        included_basic_land: false
+      })),
+      pagination: { limit: 100, offset: 0, has_more: false }
+    }
+  };
+}
+
+const colorDeckGroups = colorCards.map(({ name }, index) => ({
+  name,
+  representative_card: colorCard(index),
+  total_quantity: 1,
+  owned_quantity: 1,
+  uncovered_quantity: 0,
+  has_ownership_warning: false,
+  allowed_quantity: 2,
+  excess_quantity: 0,
+  has_copy_limit_warning: false,
+  selected_cards: [{ selected_card_id: `color-${index + 1}`, is_owned: true, has_ownership_warning: false, card: colorCard(index) }]
+}));
+
+function cardNames(container: HTMLElement): string[] {
+  return within(container).queryAllByRole("article").map((card) => card.getAttribute("aria-label") ?? "");
+}
+
+// The cards a window lists under each color filter, one color at a time. A Season Pool or Vault
+// filter applies on Search; a deck's applies at once.
+async function cardsUnderEachColor(
+  user: ReturnType<typeof userEvent.setup>,
+  container: HTMLElement,
+  filterButton: string,
+  applyOnSearch: boolean
+): Promise<Record<string, string[]>> {
+  const shown: Record<string, string[]> = {};
+  for (const color of Object.keys(cardsByColor)) {
+    if (!within(container).queryByRole("checkbox", { name: color })) {
+      await user.click(within(container).getByRole("button", { name: filterButton }));
+    }
+    await user.click(within(container).getByRole("checkbox", { name: color }));
+    if (applyOnSearch) {
+      await user.click(within(container).getByRole("button", { name: "Search" }));
+    }
+    shown[color] = cardNames(container);
+    if (!within(container).queryByRole("checkbox", { name: color })) {
+      await user.click(within(container).getByRole("button", { name: filterButton }));
+    }
+    await user.click(within(container).getByRole("checkbox", { name: color }));
+  }
+  return shown;
+}
+
+describe("Card colors: the colors the server saved, in every card window", () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("Season Vault Season Pool", async () => {
+    const user = userEvent.setup();
+    routeFetch("regular_season", colorPool);
+    renderAt("/seasons/season-1/season-vault-deck-builder");
+
+    await user.click(await screen.findByRole("button", { name: "Open left Season pool" }));
+    const pool = screen.getByRole("region", { name: "Season pool" });
+    await within(pool).findByRole("article", { name: "Ancestral Vision" });
+    expect(await cardsUnderEachColor(user, pool, "Colors", true)).toEqual(cardsByColor);
+  });
+
+  it("season page pool pop-up", async () => {
+    const user = userEvent.setup();
+    routeFetch("regular_season", colorPool);
+    renderAt("/seasons/season-1");
+
+    const board = await screen.findByLabelText("Week 1 pairings");
+    await user.click(within(board).getByRole("button", { name: "View Ember Mage's card pool" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ember Mage's card pool, Week 1" });
+    await within(dialog).findByRole("article", { name: "Ancestral Vision" });
+    expect(await cardsUnderEachColor(user, dialog, "Mana", true)).toEqual(cardsByColor);
+  });
+
+  it("Vault", async () => {
+    const user = userEvent.setup();
+    const vaultFetch = vaultRouteFetch();
+    const vault = {
+      vault: {
+        owner: { id: walker.id, username: walker.username, display_name: walker.display_name },
+        items: colorCards.map((_, index) => ({
+          id: `vault-entry-${index + 1}`,
+          owner_user_id: walker.id,
+          card: colorCard(index),
+          finish: "nonfoil",
+          personal_quantity: 1,
+          season_floor_quantity: 0,
+          total_quantity: 1,
+          updated_at: "2026-05-25T12:00:00Z",
+          season_holds: []
+        })),
+        vault_version: "vault-v1"
+      }
+    };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/profile/me/vault") ? jsonResponse(vault) : vaultFetch(input, init)
+    ) as unknown as typeof fetch;
+    renderVaultRoute();
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const vaultPanel = await openSourceFromHome(user, "Vault");
+    await within(vaultPanel).findByRole("article", { name: "Ancestral Vision" });
+    expect(await cardsUnderEachColor(user, vaultPanel, "Colors", true)).toEqual(cardsByColor);
+  });
+
+  it("season deck builder: the colors it offers, its filter and Deck composition", async () => {
+    deckFetch([], colorDeckGroups);
+    const user = userEvent.setup();
+    renderAt("/seasons/season-1/season-vault-deck-builder");
+
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Fixture Deck");
+    await within(deckPanel).findByRole("article", { name: "Ancestral Vision" });
+    // A card counts under each of its colors.
+    const colorRows = within(within(deckPanel).getByRole("list", { name: "Colors" })).getAllByRole("listitem");
+    expect(colorRows.map((row) => row.textContent)).toEqual(["Blue: 1", "Black: 1", "Green: 1", "Colorless: 1"]);
+
+    await user.click(within(deckPanel).getByRole("button", { name: "Deck colors" }));
+    const offered = ["W", "U", "B", "R", "G", "C"].filter((color) => within(deckPanel).queryByRole("checkbox", { name: color }));
+    expect(offered).toEqual(["U", "B", "G", "C"]);
+    expect(await cardsUnderEachColor(user, deckPanel, "Deck colors", false)).toEqual(cardsByColor);
   });
 });

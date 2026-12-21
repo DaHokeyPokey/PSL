@@ -825,7 +825,7 @@ function draftItemsFromSubmission(submission: WeeklySubmission): WeeklyAddDraft 
     submission.items.map((item) => [
       weeklyAddPickKey(item.card.id, item.finish),
       {
-        card: { ...item.card, colorIdentity: [], colors: [], keywords: [], layout: null, power: null, toughness: null },
+        card: { ...item.card, colorIdentity: [], keywords: [], layout: null, power: null, toughness: null },
         finish: item.finish,
         quantity: item.quantity
       }

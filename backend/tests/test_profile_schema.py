@@ -331,6 +331,7 @@ def test_profile_response_serializes_the_dashboard() -> None:
         name="Lightning Bolt",
         search_name="lightning bolt",
         collector_number="1",
+        colors=["R"],
         image_uris={"normal": "https://example.com/bolt.png"},
         finishes=["nonfoil"],
         is_allowed_for_beta=True,

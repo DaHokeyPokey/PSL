@@ -8162,6 +8162,38 @@ describe("match page decks played", () => {
     expect(within(cardDialog).queryByText(/blocked the window/)).toBeNull();
   });
 
+  it("filters and counts a played deck's cards by the colors the server saved (#835)", async () => {
+    const user = userEvent.setup();
+    const colorDeck = deckSubmission("user-1", "Colors", [
+      // Hybrid mana: black and green.
+      deckCard("printing-daniels", "Daniels, Temporal Agent", "1", { colors: ["B", "G"], manaCost: "{2}{B/G}{B/G}" }),
+      // Devoid: colorless, though its cost has {B}.
+      deckCard("printing-disregard", "Complete Disregard", "2", { colors: [], manaCost: "{2}{B}" }),
+      // No mana cost, and still blue.
+      deckCard("printing-vision", "Ancestral Vision", "3", { colors: ["U"], manaCost: null })
+    ]);
+    renderMatchPage(matchResultEnvelope("confirmed", [colorDeck, controlDeck]));
+    const { dialog } = await openDeck(user, "Colors", "Planeswalker's deck: Colors");
+
+    const colorRows = within(within(dialog).getByRole("list", { name: "Colors" })).getAllByRole("listitem");
+    expect(colorRows.map((row) => row.textContent)).toEqual(["Blue: 1", "Black: 1", "Green: 1", "Colorless: 1"]);
+    const shown: Record<string, string[]> = {};
+    for (const color of ["B", "G", "U", "C"]) {
+      if (!within(dialog).queryByRole("checkbox", { name: color })) {
+        await user.click(within(dialog).getByRole("button", { name: "Deck mana" }));
+      }
+      await user.click(within(dialog).getByRole("checkbox", { name: color }));
+      shown[color] = stackNames(dialog);
+      await user.click(within(dialog).getByRole("checkbox", { name: color }));
+    }
+    expect(shown).toEqual({
+      B: ["Daniels, Temporal Agent"],
+      G: ["Daniels, Temporal Agent"],
+      U: ["Ancestral Vision"],
+      C: ["Complete Disregard"]
+    });
+  });
+
   it("opens a read-only deck pop-up with the deck info, card count and stacks", async () => {
     const user = userEvent.setup();
     renderMatchPage(matchResultEnvelope("confirmed", [burnDeck, controlDeck]));
