@@ -56,6 +56,7 @@ import {
   type SeasonSchedule,
   type StandingRow
 } from "../../api/seasons";
+import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
 import { addDays, formatDate, formatMatchMoment, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
@@ -76,6 +77,7 @@ import { CreateSeasonForm } from "./CreateSeasonForm";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 import { ManageSeasonSection } from "./ManageSeasonSection";
 import { SeasonRulesSection } from "./SeasonRulesSection";
+import { canWriteSeasonSchedule } from "./seasonPermissions";
 import { UpcomingSeasonsPage } from "./UpcomingSeasonsPage";
 
 const CATCH_UP_NOTHING_MISSING =
@@ -507,6 +509,7 @@ function DashboardContent({
   setNotice: Dispatch<SetStateAction<string | null>>;
 }) {
   const navigate = useNavigate();
+  const session = useAuthSession();
   const [actionError, setActionError] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
   const [isScheduleLoading, setIsScheduleLoading] = useState(false);
@@ -1265,6 +1268,7 @@ function DashboardContent({
       ) : null}
       {isCurrentSeason ? (
         <DashboardScheduleSection
+          canWriteSchedule={canWriteSeasonSchedule(activeSeason, session)}
           draftProblem={draftProblem}
           editForm={editForm}
           editingMatchId={editingMatchId}
@@ -1598,6 +1602,7 @@ function DashboardStandingsSection({
 }
 
 function DashboardScheduleSection({
+  canWriteSchedule,
   draftProblem,
   editForm,
   editingMatchId,
@@ -1622,6 +1627,8 @@ function DashboardScheduleSection({
   schedule,
   weeks
 }: {
+  // Generate, Publish and Regenerate show only to users the server lets use them (#728).
+  canWriteSchedule: boolean;
   draftProblem: DraftScheduleProblem | null;
   editForm: DashboardMatchEditForm;
   editingMatchId: string | null;
@@ -1698,40 +1705,46 @@ function DashboardScheduleSection({
               ? "The player list changed after this draft was made, so it can't be published."
               : "The schedule's last week starts after the regular season ends. Move the regular season end date or reduce the roster, then regenerate the schedule."}
           </p>
-          <button
-            className="button psl-vault-action-button"
-            disabled={isGenerating}
-            onClick={onRegenerate}
-            type="button"
-          >
-            Regenerate schedule
-          </button>
+          {canWriteSchedule ? (
+            <button
+              className="button psl-vault-action-button"
+              disabled={isGenerating}
+              onClick={onRegenerate}
+              type="button"
+            >
+              Regenerate schedule
+            </button>
+          ) : null}
         </div>
       ) : null}
       {!isLoading && draftProblem === "ready" ? (
         <div className="psl-commissioner-empty-copy" role="status">
           <p>The draft schedule is ready to publish.</p>
-          <button
-            className="button psl-vault-action-button"
-            disabled={isGenerating}
-            onClick={onPublish}
-            type="button"
-          >
-            Publish schedule
-          </button>
+          {canWriteSchedule ? (
+            <button
+              className="button psl-vault-action-button"
+              disabled={isGenerating}
+              onClick={onPublish}
+              type="button"
+            >
+              Publish schedule
+            </button>
+          ) : null}
         </div>
       ) : null}
       {!isLoading && draftProblem === "missing" ? (
         <div className="psl-commissioner-empty-copy" role="status">
           <p>This season has no schedule yet.</p>
-          <button
-            className="button psl-vault-action-button"
-            disabled={isGenerating}
-            onClick={onGenerate}
-            type="button"
-          >
-            Generate schedule
-          </button>
+          {canWriteSchedule ? (
+            <button
+              className="button psl-vault-action-button"
+              disabled={isGenerating}
+              onClick={onGenerate}
+              type="button"
+            >
+              Generate schedule
+            </button>
+          ) : null}
         </div>
       ) : null}
       {!isLoading && schedule && weeks.length === 0 ? (
