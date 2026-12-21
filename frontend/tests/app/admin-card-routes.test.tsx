@@ -107,6 +107,64 @@ describe("Admin sync routes", () => {
 
     expect(await screen.findByRole("status", { name: "Loading Scryfall sync status" })).toBeTruthy();
     expect(screen.queryByText("No recorded sync runs")).toBeNull();
+    expect(screen.queryByText(/^Mode:/)).toBeNull();
+  });
+
+  it("says the status is unavailable and blocks a sync when the first load fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.write"]))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/scryfall-sync");
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The request could not be completed. Please try again."
+    );
+    expect(screen.getByText("Status unavailable")).toBeTruthy();
+    expect(screen.queryByText("Ready")).toBeNull();
+    expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
+      true
+    );
+    expect(screen.queryByText("No recorded sync runs")).toBeNull();
+    expect(screen.queryByText(/^Mode:/)).toBeNull();
+    expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
+  });
+
+  it("shows no disabled reason when a sync can be started", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.write"]))
+      .mockResolvedValueOnce(syncStatusResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/scryfall-sync");
+
+    expect(await screen.findByText("Ready")).toBeTruthy();
+    expect(screen.getByText("Mode: Manual (Sync button only)")).toBeTruthy();
+    expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
+    expect(screen.queryByText(/You can view sync status/)).toBeNull();
+    const button = screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("explains the disabled button while a sync is running", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.write"]))
+      .mockResolvedValueOnce(runningSyncStatusResponse());
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/scryfall-sync");
+
+    expect(await screen.findByText("Sync running")).toBeTruthy();
+    const button = screen.getByRole("button", {
+      description: "Manual runs are disabled while a sync is already running.",
+      name: "Run sync"
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
   });
 
   it("starts a background sync and checks status until the run finishes", async () => {
@@ -191,6 +249,10 @@ describe("Admin sync routes", () => {
     });
     expect(screen.getByText("The request could not be completed. Please try again.")).toBeTruthy();
     expect(screen.getByText("Sync running")).toBeTruthy();
+    expect(screen.getByText("5 cards seen")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
+      true
+    );
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
@@ -204,7 +266,8 @@ describe("Admin sync routes", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.read"]))
-      .mockResolvedValueOnce(syncStatusResponse());
+      // A running sync: the permission reason still wins over the "already running" one.
+      .mockResolvedValueOnce(runningSyncStatusResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin/scryfall-sync");
@@ -214,9 +277,12 @@ describe("Admin sync routes", () => {
     });
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     expect(screen.getByText("Started May 25, 2026, 8:00 AM EDT - Finished May 25, 2026, 8:02 AM EDT")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
-      true
-    );
+    const button = screen.getByRole("button", {
+      description: "You can view sync status but not start a sync.",
+      name: "Run sync"
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
