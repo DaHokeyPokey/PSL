@@ -7,6 +7,7 @@ import {
   CardSearchResponse,
   SetSearchItem,
   SetSearchResponse,
+  searchCards,
   searchSelectedSetCards,
   searchSets
 } from "../../api/cards";
@@ -49,6 +50,23 @@ const PACK_ERROR_FIELDS: Partial<Record<string, PackField>> = {
   season_pack_count_below_pool: "seasonPackCount"
 };
 
+// What each Card pool corrections mode searches (#731): Correct the pool the selected set; Adjust a Weekly Add every
+// season set, as the Weekly Add does.
+const SEARCH_SCOPES = {
+  correct: {
+    browse: "Browse set",
+    empty: "No selected-set cards found.",
+    loading: "Loading set",
+    name: "selected set"
+  },
+  adjust: {
+    browse: "Browse sets",
+    empty: "No season-set cards found.",
+    loading: "Loading sets",
+    name: "season sets"
+  }
+};
+
 interface SeasonSettingsForm {
   selectedSetId: string;
   // Shown in place of the set's ID (#686); never sent.
@@ -72,6 +90,27 @@ function canManageSeason(season: SeasonDetail, isAdmin: boolean): boolean {
   return isAdmin || season.currentUserRole === "commissioner";
 }
 
+// The regular season's last Weekly Add week: Week N (stored week N + 1) for the last round its dates fit, as the
+// server dates round N, N - 1 weeks after the start and on or before the end date. Without both dates, the calendar's.
+function lastRegularSeasonWeeklyAddWeek(season: SeasonDetail): number {
+  const { seasonEndDate, seasonStartDate, weeklyAddCurrentWeek } = season;
+  if (!seasonStartDate || !seasonEndDate) {
+    return weeklyAddCurrentWeek;
+  }
+  // Date-only ISO strings read as UTC midnight, so the difference is whole days.
+  const days = (Date.parse(seasonEndDate) - Date.parse(seasonStartDate)) / 86_400_000;
+  return Number.isNaN(days) ? weeklyAddCurrentWeek : Math.max(1, Math.floor(days / 7) + 2);
+}
+
+// The owner's cached pool with the server's row for one printing and finish in place: added, changed, or gone at 0.
+// The included basic land row (#333) is never stored, so it stays.
+function withPoolEntry(entries: CardPoolEntry[], entry: CardPoolEntry): CardPoolEntry[] {
+  const others = entries.filter(
+    (held) => held.includedBasicLand || held.card.id !== entry.card.id || held.finish !== entry.finish
+  );
+  return entry.quantity > 0 ? [...others, entry] : others;
+}
+
 // The commissioner portal's Manage Season section (#521): a season's settings, its participants, card pool
 // corrections and Archive, moved from the retired /seasons/:seasonId/details page.
 export function ManageSeasonSection({
@@ -93,7 +132,12 @@ export function ManageSeasonSection({
   const [settingsForm, setSettingsForm] = useState<SeasonSettingsForm | null>(null);
   const [participants, setParticipants] = useState<SeasonParticipant[]>([]);
   const [selectedSetQuery, setSelectedSetQuery] = useState("");
-  const [selectedSetResults, setSelectedSetResults] = useState<CardSearchResponse | null>(null);
+  // Card pool corrections' mode (#731); each search keeps the mode it searched for, as the modes search different sets.
+  const [isAdjustingWeeklyAdd, setIsAdjustingWeeklyAdd] = useState(false);
+  const [selectedSetResults, setSelectedSetResults] = useState<{
+    isAdjustingWeeklyAdd: boolean;
+    response: CardSearchResponse;
+  } | null>(null);
   const [chosenVaultOwnerId, setChosenVaultOwnerId] = useState("");
   const [ownerPool, setOwnerPool] = useState<{ ownerUserId: string; entries: CardPoolEntry[] } | null>(null);
   const [poolReloads, setPoolReloads] = useState(0);
@@ -280,8 +324,16 @@ export function ManageSeasonSection({
   async function loadSelectedSetCards(query: string) {
     setError(null);
     setIsSearchingSelectedSet(true);
+    const adjusting = isAdjustingWeeklyAdd;
+    // A Weekly Add takes the primary set and every additional set, so Adjust searches them all, as the Weekly Add does.
+    const seasonSetCodes = [season?.selectedSet, ...(season?.additionalSelectedSets ?? [])].flatMap((set) =>
+      set ? [set.code] : []
+    );
     try {
-      setSelectedSetResults(await searchSelectedSetCards({ query, seasonId }));
+      const response = adjusting
+        ? await searchCards({ query, setCodes: seasonSetCodes })
+        : await searchSelectedSetCards({ query, seasonId });
+      setSelectedSetResults({ isAdjustingWeeklyAdd: adjusting, response });
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not load selected-set cards."));
     } finally {
@@ -293,6 +345,16 @@ export function ManageSeasonSection({
     setError(null);
     showSuccess(message);
     setPoolReloads((count) => count + 1);
+  }
+
+  // The server's new row shows at once, so a slow or failed reload never leaves the old count for Save to write back.
+  function handleWeeklyAddAdjusted(entry: CardPoolEntry) {
+    setOwnerPool((current) =>
+      current?.ownerUserId === entry.ownerUserId
+        ? { ...current, entries: withPoolEntry(current.entries, entry) }
+        : current
+    );
+    handlePoolChanged("Weekly Add adjusted.");
   }
 
   function handleRemoveParticipant(participant: SeasonParticipant) {
@@ -379,15 +441,22 @@ export function ManageSeasonSection({
           {season.selectedSet ? (
             <SelectedSetBrowser
               canEditPool={canEditSeasonVault}
+              isAdjustingWeeklyAdd={isAdjustingWeeklyAdd}
+              isAdmin={isAdmin}
               isSearching={isSearchingSelectedSet}
+              lastWeeklyAddWeek={lastRegularSeasonWeeklyAddWeek(season)}
               onBrowse={() => void loadSelectedSetCards("")}
+              onModeChange={setIsAdjustingWeeklyAdd}
               onPoolQuantitySaved={() => handlePoolChanged("Quantity saved.")}
               onQueryChange={setSelectedSetQuery}
               onSeasonVaultOwnerChange={setChosenVaultOwnerId}
               onSearch={handleSelectedSetSearch}
-              onWeeklyAddAdjusted={() => handlePoolChanged("Weekly Add adjusted.")}
+              onWeeklyAddAdjusted={handleWeeklyAddAdjusted}
               query={selectedSetQuery}
-              results={selectedSetResults}
+              // Never the other mode's results: they come from other sets.
+              results={
+                selectedSetResults?.isAdjustingWeeklyAdd === isAdjustingWeeklyAdd ? selectedSetResults.response : null
+              }
               seasonId={season.id}
               seasonVaultOwnerId={seasonVaultOwnerId}
               seasonVaultOwnerPool={seasonVaultOwnerPool}
@@ -466,8 +535,12 @@ function SeasonLifecycleActions({
 
 function SelectedSetBrowser({
   canEditPool,
+  isAdjustingWeeklyAdd,
+  isAdmin,
   isSearching,
+  lastWeeklyAddWeek,
   onBrowse,
+  onModeChange,
   onPoolQuantitySaved,
   onQueryChange,
   onSeasonVaultOwnerChange,
@@ -483,13 +556,17 @@ function SelectedSetBrowser({
   weeklyAddCurrentWeek
 }: {
   canEditPool: boolean;
+  isAdjustingWeeklyAdd: boolean;
+  isAdmin: boolean;
   isSearching: boolean;
+  lastWeeklyAddWeek: number;
   onBrowse: () => void;
+  onModeChange: (isAdjustingWeeklyAdd: boolean) => void;
   onPoolQuantitySaved: () => void;
   onQueryChange: (query: string) => void;
   onSeasonVaultOwnerChange: (ownerUserId: string) => void;
   onSearch: (event: FormEvent<HTMLFormElement>) => void;
-  onWeeklyAddAdjusted: () => void;
+  onWeeklyAddAdjusted: (entry: CardPoolEntry) => void;
   query: string;
   results: CardSearchResponse | null;
   seasonId: string;
@@ -499,9 +576,14 @@ function SelectedSetBrowser({
   selectedSet: NonNullable<SeasonDetail["selectedSet"]>;
   weeklyAddCurrentWeek: number;
 }) {
-  const [isAdjusting, setIsAdjusting] = useState(false);
-  const [weekNumber, setWeekNumber] = useState(weeklyAddCurrentWeek);
+  // The calendar's week is only the default: a bye or an early result opens a later Weekly Add first.
+  const [chosenWeek, setWeekNumber] = useState(weeklyAddCurrentWeek);
+  // A settings save can shorten the season under the picked week.
+  const weekNumber = Math.min(chosenWeek, lastWeeklyAddWeek);
   const owner = seasonVaultOwners.find((participant) => participant.user.id === seasonVaultOwnerId);
+  // The server lets only an admin adjust a commissioner's Weekly Add; Correct the pool keeps its own rules.
+  const needsAdmin = isAdjustingWeeklyAdd && canEditPool && !isAdmin && owner?.role === "commissioner";
+  const scope = isAdjustingWeeklyAdd ? SEARCH_SCOPES.adjust : SEARCH_SCOPES.correct;
   return (
     <section className="psl-commissioner-panel" aria-labelledby="selected-set-browser-heading">
       <div className="psl-section-header">
@@ -515,7 +597,7 @@ function SelectedSetBrowser({
         </div>
         <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
           <Search aria-hidden="true" size={18} />
-          <span>{isSearching ? "Loading set" : "Browse set"}</span>
+          <span>{isSearching ? scope.loading : scope.browse}</span>
         </button>
       </div>
 
@@ -544,17 +626,17 @@ function SelectedSetBrowser({
       <div className="field">
         <div aria-label="Card pool corrections view" className="psl-season-toggle" role="group">
           <button
-            aria-pressed={!isAdjusting}
+            aria-pressed={!isAdjustingWeeklyAdd}
             className="psl-season-toggle-button"
-            onClick={() => setIsAdjusting(false)}
+            onClick={() => onModeChange(false)}
             type="button"
           >
             Correct the pool
           </button>
           <button
-            aria-pressed={isAdjusting}
+            aria-pressed={isAdjustingWeeklyAdd}
             className="psl-season-toggle-button"
-            onClick={() => setIsAdjusting(true)}
+            onClick={() => onModeChange(true)}
             type="button"
           >
             Adjust a Weekly Add
@@ -562,7 +644,7 @@ function SelectedSetBrowser({
         </div>
       </div>
 
-      {isAdjusting ? (
+      {isAdjustingWeeklyAdd ? (
         <div className="field">
           <label className="label" htmlFor="weekly-add-adjustment-week">
             Week
@@ -574,8 +656,8 @@ function SelectedSetBrowser({
                 onChange={(event) => setWeekNumber(Number(event.target.value))}
                 value={weekNumber}
               >
-                {/* The weeks that have opened, Pre-Week 1 (stored week 1) through the current one. */}
-                {Array.from({ length: weeklyAddCurrentWeek }, (_, index) => index + 1).map((week) => (
+                {/* Every regular-season week, Pre-Week 1 (stored week 1) through the last; the server decides. */}
+                {Array.from({ length: lastWeeklyAddWeek }, (_, index) => index + 1).map((week) => (
                   <option key={week} value={week}>
                     {weeklyAddWeekLabel(week)}
                   </option>
@@ -583,13 +665,14 @@ function SelectedSetBrowser({
               </select>
             </div>
           </div>
+          {needsAdmin ? <p className="help">Only an admin can adjust another commissioner&apos;s Weekly Add.</p> : null}
         </div>
       ) : null}
 
       <form className="psl-inline-search" onSubmit={onSearch}>
         <div className="field is-flex-grow-1">
           <label className="label" htmlFor="selected-set-card-search">
-            Search selected set
+            Search {scope.name}
           </label>
           <div className="control has-icons-left">
             <input
@@ -609,20 +692,21 @@ function SelectedSetBrowser({
         <div className="field psl-inline-search-action">
           <button className="button is-primary" disabled={isSearching} type="submit">
             <Search aria-hidden="true" size={18} />
-            <span>{isSearching ? "Searching" : "Search selected set"}</span>
+            <span>{isSearching ? "Searching" : `Search ${scope.name}`}</span>
           </button>
         </div>
       </form>
 
       <SelectedSetResults
-        canEditPool={canEditPool}
+        canEditPool={canEditPool && !needsAdmin}
         onPoolQuantitySaved={onPoolQuantitySaved}
         onWeeklyAddAdjusted={onWeeklyAddAdjusted}
         ownerUserId={seasonVaultOwnerId}
         pool={seasonVaultOwnerPool}
         results={results}
+        scope={scope}
         seasonId={seasonId}
-        weeklyAdd={isAdjusting && owner ? { ownerName: playerName(owner.user), weekNumber } : null}
+        weeklyAdd={isAdjustingWeeklyAdd && owner ? { ownerName: playerName(owner.user), weekNumber } : null}
       />
     </section>
   );
@@ -635,25 +719,27 @@ function SelectedSetResults({
   ownerUserId,
   pool,
   results,
+  scope,
   seasonId,
   weeklyAdd
 }: {
   canEditPool: boolean;
   onPoolQuantitySaved: () => void;
-  onWeeklyAddAdjusted: () => void;
+  onWeeklyAddAdjusted: (entry: CardPoolEntry) => void;
   ownerUserId: string;
   pool: CardPoolEntry[] | null;
   results: CardSearchResponse | null;
+  scope: (typeof SEARCH_SCOPES)["correct"];
   seasonId: string;
   // Set in Adjust a Weekly Add: each row changes that week's Weekly Add instead of the pool's count.
   weeklyAdd: { ownerName: string; weekNumber: number } | null;
 }) {
   if (results === null) {
-    return <p className="has-text-grey">Browse or search the selected set.</p>;
+    return <p className="has-text-grey">Browse or search the {scope.name}.</p>;
   }
 
   if (results.items.length === 0) {
-    return <div className="notification is-light">No selected-set cards found.</div>;
+    return <div className="notification is-light">{scope.empty}</div>;
   }
 
   return (

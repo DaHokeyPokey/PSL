@@ -146,7 +146,8 @@ export function WeeklyAddAdjustmentControls({
   weekNumber
 }: {
   card: CardSearchItem;
-  onAdjusted: () => void;
+  // The pool row the server answered with: the owner's new total for the printing and finish.
+  onAdjusted: (entry: CardPoolEntry) => void;
   ownerName: string;
   ownerUserId: string;
   seasonId: string;
@@ -181,7 +182,7 @@ export function WeeklyAddAdjustmentControls({
       run: async () => {
         setIsSaving(true);
         try {
-          await recordCommissionerWeeklyAdjustment({
+          const entry = await recordCommissionerWeeklyAdjustment({
             cardPrintingId: card.id,
             finish,
             ownerUserId,
@@ -190,8 +191,8 @@ export function WeeklyAddAdjustmentControls({
             weekNumber
           });
           setTypedDelta("");
-          // The page says "Weekly Add adjusted." and reloads the owner's pool.
-          onAdjusted();
+          // The page puts the new total in the owner's pool, says "Weekly Add adjusted." and reloads the pool.
+          onAdjusted(entry);
           return null;
         } catch (caught) {
           throw new Error(safeVaultError(caught, "We could not adjust this Weekly Add."));

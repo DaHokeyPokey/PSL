@@ -20,18 +20,29 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" }, ...init });
 }
 
-const helpfulHunter = {
-  id: "card-1",
-  name: "Helpful Hunter",
-  set: { id: "set-1", code: "fdn", name: "Foundations", released_at: "2024-11-15" },
-  collector_number: "16",
-  rarity: "common",
-  mana_cost: "{1}{W}",
-  cmc: "2",
-  type_line: "Creature - Cat",
-  oracle_text: "When Helpful Hunter enters, gain 1 life.",
-  image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
-};
+function card(id: string, name: string, set: { id: string; code: string; name: string }) {
+  return {
+    id,
+    name,
+    set: { ...set, released_at: "2024-11-15" },
+    collector_number: "16",
+    rarity: "common",
+    mana_cost: "{1}{W}",
+    cmc: "2",
+    type_line: "Creature - Cat",
+    oracle_text: `${name} enters.`,
+    image_uris: { small: "https://cards.scryfall.io/small/front/test.jpg" }
+  };
+}
+
+const foundations = { id: "set-1", code: "fdn", name: "Foundations" };
+const duskmourn = { id: "set-2", code: "dsk", name: "Duskmourn" };
+const helpfulHunter = card("card-1", "Helpful Hunter", foundations);
+// Only in the season's additional set, so only the season-set search finds it.
+const fearOfBeingHunted = card("card-3", "Fear of Being Hunted", duskmourn);
+// In no season set.
+const lightningBolt = card("card-9", "Lightning Bolt", { id: "set-9", code: "lea", name: "Limited Edition Alpha" });
+const catalogue = [helpfulHunter, fearOfBeingHunted, lightningBolt];
 
 function seasonResponse(overrides: Record<string, unknown>): Response {
   return jsonResponse({
@@ -39,14 +50,17 @@ function seasonResponse(overrides: Record<string, unknown>): Response {
       id: "season-1",
       name: "Friday Sealed",
       status: "active",
-      selected_set: { id: "set-1", code: "fdn", name: "Foundations" },
+      selected_set: foundations,
       selected_set_id: "set-1",
+      additional_selected_sets: [duskmourn],
+      additional_selected_set_ids: ["set-2"],
+      // Four Saturdays from the start to the end: rounds 1-4, so Pre-Week 1 and Weeks 1-4.
       season_start_date: "2026-06-06",
       week_start_day: "saturday",
       business_timezone: "America/New_York",
-      season_end_date: "2026-08-29",
-      playoff_start_date: "2026-09-05",
-      playoff_end_date: "2026-09-12",
+      season_end_date: "2026-06-27",
+      playoff_start_date: "2026-07-04",
+      playoff_end_date: "2026-07-11",
       playoff_slots: 4,
       participant_limit: 8,
       deck_minimum_size: 40,
@@ -55,7 +69,7 @@ function seasonResponse(overrides: Record<string, unknown>): Response {
       secondary_season_pack_count: 0,
       include_commissioner_as_member: true,
       max_copies_per_card: null,
-      active_participant_count: 2,
+      active_participant_count: 3,
       pending_invite_count: 0,
       current_user_role: "commissioner",
       user_is_participant: true,
@@ -65,7 +79,7 @@ function seasonResponse(overrides: Record<string, unknown>): Response {
       publish_blockers: [],
       can_archive: false,
       auto_archive_due_at: null,
-      // Stored week 3 is Week 2: Pre-Week 1, Week 1 and Week 2 have opened.
+      // Stored week 3 is Week 2 on the calendar.
       weekly_add_current_week: 3,
       ...overrides
     }
@@ -86,7 +100,8 @@ function participantsResponse(): Response {
   return jsonResponse({
     items: [
       participant("user-1", "commish", "Commissioner", "commissioner"),
-      participant("user-2", "member", "Member", "member")
+      participant("user-2", "member", "Member", "member"),
+      participant("user-3", "cocommish", "Co-Commissioner", "commissioner")
     ],
     pending_invites: [],
     capabilities: { can_invite_users: true, can_remove_participants: true },
@@ -94,12 +109,26 @@ function participantsResponse(): Response {
   });
 }
 
-function poolEntry(finish: string, quantity: number): Record<string, unknown> {
+function searchResponse(cards: Record<string, unknown>[]): Response {
+  return jsonResponse({
+    items: cards.map((item) => ({
+      ...item,
+      colors: ["W"],
+      color_identity: ["W"],
+      keywords: [],
+      layout: "normal",
+      finishes: ["nonfoil", "foil"]
+    })),
+    pagination: { limit: 25, offset: 0, has_more: false }
+  });
+}
+
+function poolEntry(cardId: string, finish: string, quantity: number): Record<string, unknown> {
   return {
-    id: `entry-card-1-${finish}`,
+    id: `entry-${cardId}-${finish}`,
     season_id: "season-1",
     owner_user_id: "user-2",
-    card: helpfulHunter,
+    card: catalogue.find((item) => item.id === cardId),
     finish,
     quantity,
     updated_at: "2026-05-25T12:00:00Z",
@@ -107,17 +136,22 @@ function poolEntry(finish: string, quantity: number): Record<string, unknown> {
   };
 }
 
-// A small server: the Member's pool holds what the adjustments added; `adjust` answers each adjustment first.
+// A small server. The Member's pool holds `pool` ("card-1:foil" → count) plus what each adjustment adds;
+// `adjust` answers an adjustment first, and `poolReload` answers the pool reads that follow one.
 function fetchMock({
   adjust,
+  pool = {},
+  poolReload,
   roles = ["member"],
   season = {}
 }: {
   adjust?: () => Response | undefined;
+  pool?: Record<string, number>;
+  poolReload?: () => Response | Promise<Response>;
   roles?: string[];
   season?: Record<string, unknown>;
 } = {}) {
-  const pool: Record<string, number> = {};
+  let hasAdjusted = false;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? "GET";
@@ -142,26 +176,25 @@ function fetchMock({
       return participantsResponse();
     }
     if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards")) {
-      return jsonResponse({
-        items: [
-          {
-            ...helpfulHunter,
-            colors: ["W"],
-            color_identity: ["W"],
-            keywords: [],
-            layout: "normal",
-            finishes: ["nonfoil", "foil"]
-          }
-        ],
-        pagination: { limit: 25, offset: 0, has_more: false }
-      });
+      return searchResponse([helpfulHunter]);
+    }
+    if (path.startsWith("/api/v1/cards/search?")) {
+      // The card catalogue: only a sets filter keeps it to the season's sets.
+      const sets = new URL(path, "http://psl.test").searchParams.get("sets")?.split(",");
+      return searchResponse(catalogue.filter((item) => !sets || sets.includes(item.set.code)));
     }
     if (path.startsWith("/api/v1/seasons/season-1/card-pools/") && method === "GET") {
+      if (hasAdjusted && poolReload) {
+        return poolReload();
+      }
       return jsonResponse({
         pool: {
           season_id: "season-1",
           owner: { id: "user-2", username: "member", display_name: "Member" },
-          items: Object.entries(pool).map(([finish, quantity]) => poolEntry(finish, quantity)),
+          items: Object.entries(pool).map(([key, quantity]) => {
+            const [cardId, finish] = key.split(":");
+            return poolEntry(cardId, finish, quantity);
+          }),
           pagination: { limit: 100, offset: 0, has_more: false }
         }
       });
@@ -171,9 +204,18 @@ function fetchMock({
       if (refusal) {
         return refusal;
       }
-      const { finish, quantity_delta } = JSON.parse(String(init?.body)) as { finish: string; quantity_delta: number };
-      pool[finish] = (pool[finish] ?? 0) + quantity_delta;
-      return jsonResponse({ intake: { id: "intake-1" }, entry: poolEntry(finish, pool[finish]) });
+      const body = JSON.parse(String(init?.body)) as {
+        card_printing_id: string;
+        finish: string;
+        quantity_delta: number;
+      };
+      const key = `${body.card_printing_id}:${body.finish}`;
+      pool[key] = (pool[key] ?? 0) + body.quantity_delta;
+      hasAdjusted = true;
+      return jsonResponse({
+        intake: { id: "intake-1" },
+        entry: poolEntry(body.card_printing_id, body.finish, pool[key])
+      });
     }
     throw new Error(`Unexpected request: ${method} ${path}`);
   });
@@ -204,11 +246,32 @@ function visibleLabel(name: string): string {
   return visibleText((screen.getByLabelText(name) as HTMLInputElement | HTMLSelectElement).labels?.[0]);
 }
 
-async function openAdjustForMember(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Browse set" }));
-  expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-  await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
-  await user.click(screen.getByRole("button", { name: "Adjust a Weekly Add" }));
+function modeButton(name: "Correct the pool" | "Adjust a Weekly Add"): HTMLElement {
+  return within(screen.getByRole("group", { name: "Card pool corrections view" })).getByRole("button", { name });
+}
+
+// Adjust mode for an owner, then a browse of the season's sets.
+async function openAdjustFor(user: ReturnType<typeof userEvent.setup>, ownerUserId = "user-2") {
+  await user.selectOptions(await screen.findByLabelText("Season vault owner"), ownerUserId);
+  await user.click(modeButton("Adjust a Weekly Add"));
+  // Either name, so each test fails on its own point; the season-set search test checks the name.
+  await user.click(screen.getByRole("button", { name: /^Browse sets?$/ }));
+  expect(await screen.findByRole("heading", { name: "Helpful Hunter" })).toBeTruthy();
+}
+
+async function adjustHelpfulHunterFoilByTwo(user: ReturnType<typeof userEvent.setup>) {
+  await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+  await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "2");
+  await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
+  await confirmStep(user, "Adjust");
+  expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+}
+
+async function correctionQuantityForFoil(user: ReturnType<typeof userEvent.setup>): Promise<HTMLInputElement> {
+  await user.click(modeButton("Correct the pool"));
+  await user.click(screen.getByRole("button", { name: "Browse set" }));
+  await user.selectOptions(await screen.findByLabelText("Finish for Helpful Hunter"), "foil");
+  return screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement;
 }
 
 describe("Commissioner Adjust a Weekly Add (#731)", () => {
@@ -218,16 +281,13 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     const user = userEvent.setup();
 
     renderManagePage();
-    await openAdjustForMember(user);
+    await openAdjustFor(user);
 
-    const modes = screen.getByRole("group", { name: "Card pool corrections view" });
-    const pressed = (name: string) => within(modes).getByRole("button", { name }).getAttribute("aria-pressed");
-    expect(pressed("Adjust a Weekly Add")).toBe("true");
-    expect(pressed("Correct the pool")).toBe("false");
-    // Adjust mode has no pool quantity box; the opened weeks are offered, the current one first picked.
+    expect(modeButton("Adjust a Weekly Add").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Correct the pool").getAttribute("aria-pressed")).toBe("false");
+    // Adjust mode has no pool quantity box; the calendar's week is picked.
     expect(screen.queryByRole("button", { name: "Save Helpful Hunter quantity" })).toBeNull();
     const week = screen.getByLabelText("Week") as HTMLSelectElement;
-    expect(Array.from(week.options).map((option) => option.textContent)).toEqual(["Pre-Week 1", "Week 1", "Week 2"]);
     expect(week.value).toBe("3");
 
     const adjust = screen.getByRole("button", { name: "Adjust Helpful Hunter" }) as HTMLButtonElement;
@@ -250,11 +310,97 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     ]);
 
     // The owner's pool reloaded, so Correct the pool shows the new total.
-    await user.click(within(modes).getByRole("button", { name: "Correct the pool" }));
-    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
-    await waitFor(() =>
-      expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("2")
-    );
+    const quantity = await correctionQuantityForFoil(user);
+    await waitFor(() => expect(quantity.value).toBe("2"));
+  });
+
+  // Review M1: a bye or an early result opens a later Weekly Add than the calendar's week.
+  it("offers every regular-season week, with the calendar's week only as the default", async () => {
+    const mock = fetchMock({ season: { weekly_add_current_week: 1 } });
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user);
+
+    const week = screen.getByLabelText("Week") as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual([
+      "Pre-Week 1",
+      "Week 1",
+      "Week 2",
+      "Week 3",
+      "Week 4"
+    ]);
+    expect(week.value).toBe("1");
+    await user.selectOptions(week, "2");
+    await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "1");
+    await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
+
+    const dialog = await findStepDialog("Adjust");
+    expect(within(dialog).getByText("Adjust Helpful Hunter (Nonfoil) by +1 in Member's Week 1?")).toBeTruthy();
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+    expect(postedAdjustments(mock)).toEqual([
+      { card_printing_id: "card-1", finish: "nonfoil", owner_user_id: "user-2", quantity_delta: 1, week_number: 2 }
+    ]);
+  });
+
+  // Review M2: Save sets an absolute count, so it must never start from the count before the adjustment.
+  it.each([
+    ["is slow", () => new Promise<Response>(() => undefined)],
+    [
+      "fails",
+      () => jsonResponse({ error: { code: "internal_error", message: "Something broke." } }, { status: 500 })
+    ]
+  ])("shows the adjusted total in Correct the pool when the pool reload %s", async (_case, poolReload) => {
+    globalThis.fetch = fetchMock({ pool: { "card-1:foil": 4 }, poolReload }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user);
+    await adjustHelpfulHunterFoilByTwo(user);
+
+    expect((await correctionQuantityForFoil(user)).value).toBe("6");
+  });
+
+  // Review M3: the Weekly Add takes every season set, so Adjust searches them all, and only them.
+  it("searches the season's sets in Adjust mode and never shows the other mode's results", async () => {
+    const mock = fetchMock();
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await user.selectOptions(await screen.findByLabelText("Season vault owner"), "user-2");
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByRole("heading", { name: "Helpful Hunter" })).toBeTruthy();
+
+    // The selected set's results don't stand in for the season sets'.
+    await user.click(modeButton("Adjust a Weekly Add"));
+    expect(screen.queryByRole("heading", { name: "Helpful Hunter" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Browse sets" })).toBeTruthy();
+    await user.type(screen.getByLabelText("Search season sets"), "hunt");
+    await user.click(screen.getByRole("button", { name: "Search season sets" }));
+
+    expect(await screen.findByRole("heading", { name: "Fear of Being Hunted" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Helpful Hunter" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Lightning Bolt" })).toBeNull();
+    const searches = mock.mock.calls
+      .map(([path]) => String(path))
+      .filter((path) => path.startsWith("/api/v1/cards/search"));
+    expect(searches.map((path) => new URL(path, "http://psl.test").searchParams.get("sets"))).toEqual(["fdn,dsk"]);
+
+    await user.selectOptions(screen.getByLabelText("Finish for Fear of Being Hunted"), "foil");
+    await user.type(screen.getByLabelText("Quantity change for Fear of Being Hunted"), "1");
+    await user.click(screen.getByRole("button", { name: "Adjust Fear of Being Hunted" }));
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+    expect(postedAdjustments(mock)).toEqual([
+      { card_printing_id: "card-3", finish: "foil", owner_user_id: "user-2", quantity_delta: 1, week_number: 3 }
+    ]);
+
+    // And the season sets' results don't stand in for the selected set's.
+    await user.click(modeButton("Correct the pool"));
+    expect(screen.queryByRole("heading", { name: "Fear of Being Hunted" })).toBeNull();
   });
 
   it("signs a negative change and keeps the server's refusal in the confirm step", async () => {
@@ -266,7 +412,7 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     const user = userEvent.setup();
 
     renderManagePage();
-    await openAdjustForMember(user);
+    await openAdjustFor(user);
     await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "-1");
     await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
 
@@ -287,15 +433,15 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     const user = userEvent.setup();
 
     renderManagePage();
-    await user.click(await screen.findByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await user.selectOptions(await screen.findByLabelText("Season vault owner"), "user-2");
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByRole("heading", { name: "Helpful Hunter" })).toBeTruthy();
 
     expect(visibleText(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }))).toBe("Save");
     expect(visibleLabel("Finish for Helpful Hunter")).toBe("Finish");
     expect(visibleLabel("Quantity for Helpful Hunter")).toBe("Quantity");
 
-    await user.click(screen.getByRole("button", { name: "Adjust a Weekly Add" }));
+    await openAdjustFor(user);
     expect(visibleText(screen.getByRole("button", { name: "Adjust Helpful Hunter" }))).toBe("Adjust");
     expect(visibleLabel("Finish for Helpful Hunter")).toBe("Finish");
     expect(visibleLabel("Quantity change for Helpful Hunter")).toBe("Quantity change");
@@ -306,12 +452,41 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     const user = userEvent.setup();
 
     renderManagePage();
-    await user.click(await screen.findByRole("button", { name: "Browse set" }));
-    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
-    // The owner starts as the signed-in commissioner, whose pool changes only through their own Weekly Add.
-    await user.click(screen.getByRole("button", { name: "Adjust a Weekly Add" }));
+    // The signed-in commissioner's pool changes only through their own Weekly Add.
+    await openAdjustFor(user, "user-1");
 
     expect(screen.queryByRole("button", { name: "Adjust Helpful Hunter" })).toBeNull();
+  });
+
+  // Review L1: the server lets only an admin adjust a commissioner's Weekly Add.
+  it("tells a non-admin commissioner why another commissioner's Weekly Add has no Adjust", async () => {
+    globalThis.fetch = fetchMock() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user, "user-3");
+
+    expect(screen.getByText("Only an admin can adjust another commissioner's Weekly Add.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Adjust Helpful Hunter" })).toBeNull();
+    // Correct the pool keeps its controls and the server's own answer.
+    await user.click(modeButton("Correct the pool"));
+    await user.click(screen.getByRole("button", { name: "Browse set" }));
+    expect(await screen.findByRole("button", { name: "Save Helpful Hunter quantity" })).toBeTruthy();
+    expect(screen.queryByText("Only an admin can adjust another commissioner's Weekly Add.")).toBeNull();
+  });
+
+  it("gives an admin Adjust for a commissioner's Weekly Add", async () => {
+    globalThis.fetch = fetchMock({
+      roles: ["member", "admin"],
+      season: { current_user_role: "member" }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user, "user-3");
+
+    expect(screen.getByRole("button", { name: "Adjust Helpful Hunter" })).toBeTruthy();
+    expect(screen.queryByText("Only an admin can adjust another commissioner's Weekly Add.")).toBeNull();
   });
 
   it("shows Adjust a Weekly Add only to users who can manage the season", async () => {
