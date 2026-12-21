@@ -379,44 +379,54 @@ FACE_LIST_FIELDS = ("colors", "color_identity", "keywords")
 
 def _card_image_uris(raw_card: JsonMapping) -> dict[str, object]:
     face_images = _card_face_image_uris(raw_card)
-    image_uris = _as_json_object(raw_card.get("image_uris"))
-    if image_uris:
-        if len(face_images) > 1:
-            image_uris["faces"] = face_images
-        return image_uris
+    image_uris = _as_json_object(raw_card.get("image_uris")) or _first_face_image_uris(raw_card)
+    if len(face_images) > 1:
+        image_uris["faces"] = face_images
+    elif not face_images and len(parts := _card_parts(raw_card)) > 1:
+        # A split, adventure, flip or prepare card: one image, so its halves are kept apart from flippable faces (#838).
+        image_uris["parts"] = parts
+    return image_uris
 
+
+def _first_face_image_uris(raw_card: JsonMapping) -> dict[str, object]:
     faces = raw_card.get("card_faces")
     if not isinstance(faces, list) or not faces:
         return {}
-    first_face = faces[0]
-    if not isinstance(first_face, Mapping):
-        return {}
-    first_face_images = _as_json_object(first_face.get("image_uris"))
-    if len(face_images) > 1:
-        first_face_images["faces"] = face_images
-    return first_face_images
+    return _as_json_object(faces[0].get("image_uris")) if isinstance(faces[0], Mapping) else {}
 
 
-def _card_face_image_uris(raw_card: JsonMapping) -> list[dict[str, object]]:
+def _card_faces(raw_card: JsonMapping) -> list[JsonMapping]:
     faces = raw_card.get("card_faces")
     if not isinstance(faces, list):
         return []
+    return [face for face in faces if isinstance(face, Mapping)]
 
+
+def _card_face_fields(face: JsonMapping) -> dict[str, object]:
+    fields: dict[str, object] = {}
+    for field_name in FACE_TEXT_FIELDS:
+        text_value = _as_str(face.get(field_name))
+        if text_value is not None:
+            fields[field_name] = text_value
+    for field_name in FACE_LIST_FIELDS:
+        list_value = _as_str_list(face.get(field_name))
+        if list_value:
+            fields[field_name] = list_value
+    return fields
+
+
+def _card_parts(raw_card: JsonMapping) -> list[dict[str, object]]:
+    parts = [_card_face_fields(face) for face in _card_faces(raw_card)]
+    # A half with no text at all is bad metadata; it must not hide the card's own text.
+    return [part for part in parts if any(field_name in part for field_name in FACE_TEXT_FIELDS)]
+
+
+def _card_face_image_uris(raw_card: JsonMapping) -> list[dict[str, object]]:
     face_images: list[dict[str, object]] = []
-    for face in faces:
-        if not isinstance(face, Mapping):
-            continue
+    for face in _card_faces(raw_card):
         image_uris = _as_json_object(face.get("image_uris"))
         if image_uris:
-            for field_name in FACE_TEXT_FIELDS:
-                text_value = _as_str(face.get(field_name))
-                if text_value is not None:
-                    image_uris[field_name] = text_value
-            for field_name in FACE_LIST_FIELDS:
-                list_value = _as_str_list(face.get(field_name))
-                if list_value:
-                    image_uris[field_name] = list_value
-            face_images.append(image_uris)
+            face_images.append({**image_uris, **_card_face_fields(face)})
     return face_images
 
 

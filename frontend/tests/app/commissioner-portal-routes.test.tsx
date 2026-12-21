@@ -7793,6 +7793,58 @@ describe("Commissioner Manage Season", () => {
     expect(fallback?.querySelector('[aria-label="Mana cost 1 W"]')).toBeTruthy();
   });
 
+  it("shows the rules text of every half of a split card in the selected-set browser (#838)", async () => {
+    // As the sync saves it: the card's own text is its first half's, every half's is under "parts".
+    const aliveWell = {
+      ...helpfulHunter,
+      id: "card-3",
+      name: "Alive // Well",
+      mana_cost: "{3}{G} // {W}",
+      type_line: "Sorcery // Sorcery",
+      oracle_text: "Create a 3/3 green Centaur creature token.",
+      image_uris: {
+        small: "https://cards.scryfall.io/small/front/alive-well.jpg",
+        parts: [
+          { name: "Alive", oracle_text: "Create a 3/3 green Centaur creature token." },
+          { name: "Well", oracle_text: "You gain 2 life for each creature you control." }
+        ]
+      }
+    };
+    globalThis.fetch = manageFetchMock({
+      extra: (method, path) =>
+        method === "GET" && path.startsWith("/api/v1/seasons/season-1/selected-set/cards")
+          ? selectedSetCardsResponse([aliveWell])
+          : undefined
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Alive // Well")).toBeTruthy();
+    const result = document.querySelector(".psl-card-result") as HTMLElement;
+    expect(within(result).getAllByText("Create a 3/3 green Centaur creature token.")).toHaveLength(1);
+    expect(within(result).getByText("You gain 2 life for each creature you control.")).toBeTruthy();
+  });
+
+  it("shows a card's own rules text in the selected-set browser when its halves carry no text (#838)", async () => {
+    const emptyHalves = { ...helpfulHunter, image_uris: { ...helpfulHunter.image_uris, parts: [{}, {}] } };
+    globalThis.fetch = manageFetchMock({
+      extra: (method, path) =>
+        method === "GET" && path.startsWith("/api/v1/seasons/season-1/selected-set/cards")
+          ? selectedSetCardsResponse([emptyHalves])
+          : undefined
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    const result = document.querySelector(".psl-card-result") as HTMLElement;
+    expect(within(result).getByText("When Helpful Hunter enters, gain 1 life.")).toBeTruthy();
+  });
+
   it("lets commissioners correct another participant's pool, but not their own", async () => {
     const entryResponses = [
       jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }),

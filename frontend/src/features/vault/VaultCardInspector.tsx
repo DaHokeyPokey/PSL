@@ -17,15 +17,46 @@ import {
   VaultCardImage,
   VaultTransformIcon,
   cardDisplayName,
+  cardPartDetails,
   cardTypeTags,
   formatOracleParagraph,
   oracleParagraphs,
   ownedVaultCardFromSeasonCardPoolEntry,
   safeVaultPersistenceError,
   vaultCardFaceDetails,
-  vaultCardFaceImageUri
+  vaultCardFaceImageUri,
+  type VaultCardFaceDetails
 } from "./VaultCardPresentation";
 import type { OwnedVaultCard, VaultCardSummary } from "./vaultDeckBuilderTypes";
+
+// The shown face's, or one half's, cost, type, rules text and stats.
+function CardFaceRules({ details }: { details: VaultCardFaceDetails }) {
+  return (
+    <>
+      {details.manaCost ? <ManaCost manaCost={details.manaCost} /> : null}
+      {details.typeLine ? (
+        <p className="psl-card-inspector-type-line">
+          <CardTypeIcon typeLine={details.typeLine} />
+          {details.typeLine}
+        </p>
+      ) : null}
+      {details.oracleText ? (
+        <div className="psl-card-modal-oracle psl-card-inspector-oracle">
+          {oracleParagraphs(details.oracleText).map((paragraph, index) => (
+            <p className="psl-card-modal-oracle-paragraph" key={`${index}-${paragraph}`}>
+              {formatOracleParagraph(paragraph)}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {details.power || details.toughness ? (
+        <p className="psl-card-modal-power">
+          {details.power ?? "-"} / {details.toughness ?? "-"}
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 export function VaultCardInspector({
   card,
@@ -51,6 +82,7 @@ export function VaultCardInspector({
   const shownOwnedCount =
     ownedPrintings.find((printing) => printing.card.cardId === shownCard.cardId)?.quantity ?? 0;
   const faceDetails = vaultCardFaceDetails(shownCard, shownFaceIndex);
+  const partDetails = cardPartDetails(shownCard.imageUris);
   const canFlip = vaultCardFaceImageUri(shownCard, 1) !== null;
   const isShowingBackFace = shownFaceIndex > 0;
   const typeTags = cardTypeTags(faceDetails.typeLine);
@@ -142,27 +174,21 @@ export function VaultCardInspector({
       </div>
       <div aria-label="Card rules" className="content psl-card-modal-details" role="group">
         <h2 className="psl-card-inspector-name">{displayName}</h2>
-        {faceDetails.manaCost ? <ManaCost manaCost={faceDetails.manaCost} /> : null}
-        {faceDetails.typeLine ? (
-          <p className="psl-card-inspector-type-line">
-            <CardTypeIcon typeLine={faceDetails.typeLine} />
-            {faceDetails.typeLine}
-          </p>
-        ) : null}
-        {faceDetails.oracleText ? (
-          <div className="psl-card-modal-oracle psl-card-inspector-oracle">
-            {oracleParagraphs(faceDetails.oracleText).map((paragraph, index) => (
-              <p className="psl-card-modal-oracle-paragraph" key={`${index}-${paragraph}`}>
-                {formatOracleParagraph(paragraph)}
-              </p>
-            ))}
-          </div>
-        ) : null}
-        {faceDetails.power || faceDetails.toughness ? (
-          <p className="psl-card-modal-power">
-            {faceDetails.power ?? "-"} / {faceDetails.toughness ?? "-"}
-          </p>
-        ) : null}
+        {partDetails.length > 0 ? (
+          partDetails.map((part, index) => (
+            <div
+              aria-label={part.name ?? undefined}
+              className="psl-card-modal-details"
+              key={`${index}-${part.name}`}
+              role="group"
+            >
+              {part.name ? <h3 className="psl-card-inspector-part-name">{part.name}</h3> : null}
+              <CardFaceRules details={part} />
+            </div>
+          ))
+        ) : (
+          <CardFaceRules details={faceDetails} />
+        )}
       </div>
       <div aria-label="Card printing" className="psl-card-modal-details psl-card-modal-tag-stack" role="group">
         <p className="psl-card-modal-set-line">

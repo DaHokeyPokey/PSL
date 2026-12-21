@@ -670,6 +670,150 @@ def test_sync_corrects_a_two_faced_card_saved_as_colorless() -> None:
     assert stored_card.colors == ["W"]
 
 
+ONE_IMAGE = {"normal": "https://cards.scryfall.io/normal/front/halves.jpg"}
+
+# Scryfall gives these cards one image for the whole card and each half's text on its half only.
+ONE_IMAGE_CARDS: dict[str, tuple[str, list[dict[str, object]]]] = {
+    "split": (
+        "Alive // Well",
+        [
+            {
+                "name": "Alive",
+                "mana_cost": "{3}{G}",
+                "type_line": "Sorcery",
+                "oracle_text": "Create a 3/3 green Centaur creature token.",
+                "colors": ["G"],
+            },
+            {
+                "name": "Well",
+                "mana_cost": "{W}",
+                "type_line": "Sorcery",
+                "oracle_text": "You gain 2 life for each creature you control.",
+                "colors": ["W"],
+            },
+        ],
+    ),
+    "adventure": (
+        "Animating Faerie // Bring to Life",
+        [
+            {
+                "name": "Animating Faerie",
+                "mana_cost": "{2}{U}",
+                "type_line": "Creature - Faerie",
+                "oracle_text": "Flying",
+                "power": "2",
+                "toughness": "2",
+                "keywords": ["Flying"],
+            },
+            {
+                "name": "Bring to Life",
+                "mana_cost": "{2}{U}",
+                "type_line": "Sorcery - Adventure",
+                "oracle_text": "Target noncreature artifact you control becomes a 0/0 artifact creature.",
+            },
+        ],
+    ),
+    "flip": (
+        "Akki Lavarunner // Tok-Tok, Volcano Born",
+        [
+            {
+                "name": "Akki Lavarunner",
+                "mana_cost": "{3}{R}",
+                "type_line": "Creature - Goblin Warrior",
+                "oracle_text": "Haste\nWhenever Akki Lavarunner deals damage to an opponent, flip it.",
+                "power": "1",
+                "toughness": "1",
+            },
+            {
+                "name": "Tok-Tok, Volcano Born",
+                "mana_cost": "",
+                "type_line": "Legendary Creature - Goblin Shaman",
+                "oracle_text": "Protection from red",
+                "power": "2",
+                "toughness": "2",
+            },
+        ],
+    ),
+    "prepare": (
+        "Test Preparer // Test Prepared Spell",
+        [
+            {
+                "name": "Test Preparer",
+                "mana_cost": "{1}{B}",
+                "type_line": "Creature - Test",
+                "oracle_text": "Prepare it.",
+                "power": "2",
+                "toughness": "1",
+            },
+            {
+                "name": "Test Prepared Spell",
+                "mana_cost": "{B}",
+                "type_line": "Instant",
+                "oracle_text": "Draw a card.",
+            },
+        ],
+    ),
+}
+
+
+def _one_image_card_payload(layout: str) -> dict[str, object]:
+    name, halves = ONE_IMAGE_CARDS[layout]
+    payload = _card_payload(name=name, layout=layout, image_uris=ONE_IMAGE, card_faces=halves)
+    # As on Scryfall: the halves' rules text and stats are on the halves, not on the card.
+    del payload["oracle_text"], payload["power"], payload["toughness"]
+    return payload
+
+
+@pytest.mark.parametrize("layout", ["split", "adventure", "flip", "prepare"])
+def test_sync_keeps_every_half_of_a_one_image_card_apart_from_its_faces(layout: str) -> None:
+    db = FakeSession()
+
+    _run_sync(
+        db, FakeScryfallClient(sets=[_set_payload()], cards=[_one_image_card_payload(layout)])
+    )
+
+    [card] = [item for item in db.added if isinstance(item, CardPrinting)]
+    _, halves = ONE_IMAGE_CARDS[layout]
+    # Every half's name, cost, type, rules text and stats (a flipped side's too); an empty cost is left out.
+    assert card.image_uris == {
+        **ONE_IMAGE,
+        "parts": [{key: value for key, value in half.items() if value != ""} for half in halves],
+    }
+    # No "faces": the halves share one image, so the card does not flip. The card's own text stays its first half's.
+    assert (card.oracle_text, card.power, card.toughness) == (
+        halves[0]["oracle_text"],
+        halves[0].get("power"),
+        halves[0].get("toughness"),
+    )
+
+
+def test_sync_adds_the_halves_to_a_split_card_saved_without_them() -> None:
+    card_payload = _one_image_card_payload("split")
+    set_payload = _set_payload()
+    stored_set = _stored_set(str(set_payload["id"]))
+    stored_card = _stored_card(str(card_payload["id"]), stored_set)
+    # As the sync before #838 saved it.
+    stored_card.image_uris = dict(ONE_IMAGE)
+    db = FakeSession(existing_sets=[stored_set], existing_cards=[stored_card])
+
+    _run_sync(db, FakeScryfallClient(sets=[set_payload], cards=[card_payload]))
+
+    assert stored_card.image_uris == {**ONE_IMAGE, "parts": ONE_IMAGE_CARDS["split"][1]}
+
+
+def test_sync_saves_no_halves_whose_faces_carry_no_text() -> None:
+    db = FakeSession()
+    # Malformed metadata: faces with no name, cost, type, rules text or stats.
+    faces = [{"object": "card_face", "colors": ["G"]}, {"object": "card_face"}]
+    card_payload = _card_payload(layout="split", image_uris=ONE_IMAGE, card_faces=faces)
+
+    _run_sync(db, FakeScryfallClient(sets=[_set_payload()], cards=[card_payload]))
+
+    [card] = [item for item in db.added if isinstance(item, CardPrinting)]
+    # No empty halves to hide the card's own text behind.
+    assert (card.image_uris, card.oracle_text) == (ONE_IMAGE, "A safe test card.")
+
+
 def test_sync_commits_card_batches_while_importing_stream() -> None:
     db = FakeSession()
     client = StreamingOnlyScryfallClient(
