@@ -31,7 +31,8 @@ import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarn
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
-import { SelectedSetQuantityControls } from "../vault/CardPoolPanel";
+import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
+import { SelectedSetQuantityControls, WeeklyAddAdjustmentControls } from "../vault/CardPoolPanel";
 import { CardImage, cardPartDetails } from "../vault/VaultCardPresentation";
 
 type PackField = "initialPackCount" | "seasonPackCount";
@@ -288,9 +289,9 @@ export function ManageSeasonSection({
     }
   }
 
-  function handlePoolQuantitySaved() {
+  function handlePoolChanged(message: string) {
     setError(null);
-    showSuccess("Quantity saved.");
+    showSuccess(message);
     setPoolReloads((count) => count + 1);
   }
 
@@ -380,10 +381,11 @@ export function ManageSeasonSection({
               canEditPool={canEditSeasonVault}
               isSearching={isSearchingSelectedSet}
               onBrowse={() => void loadSelectedSetCards("")}
-              onPoolQuantitySaved={handlePoolQuantitySaved}
+              onPoolQuantitySaved={() => handlePoolChanged("Quantity saved.")}
               onQueryChange={setSelectedSetQuery}
               onSeasonVaultOwnerChange={setChosenVaultOwnerId}
               onSearch={handleSelectedSetSearch}
+              onWeeklyAddAdjusted={() => handlePoolChanged("Weekly Add adjusted.")}
               query={selectedSetQuery}
               results={selectedSetResults}
               seasonId={season.id}
@@ -391,6 +393,7 @@ export function ManageSeasonSection({
               seasonVaultOwnerPool={seasonVaultOwnerPool}
               seasonVaultOwners={participants}
               selectedSet={season.selectedSet}
+              weeklyAddCurrentWeek={season.weeklyAddCurrentWeek}
             />
           ) : null}
 
@@ -469,13 +472,15 @@ function SelectedSetBrowser({
   onQueryChange,
   onSeasonVaultOwnerChange,
   onSearch,
+  onWeeklyAddAdjusted,
   query,
   results,
   seasonId,
   seasonVaultOwnerId,
   seasonVaultOwnerPool,
   seasonVaultOwners,
-  selectedSet
+  selectedSet,
+  weeklyAddCurrentWeek
 }: {
   canEditPool: boolean;
   isSearching: boolean;
@@ -484,6 +489,7 @@ function SelectedSetBrowser({
   onQueryChange: (query: string) => void;
   onSeasonVaultOwnerChange: (ownerUserId: string) => void;
   onSearch: (event: FormEvent<HTMLFormElement>) => void;
+  onWeeklyAddAdjusted: () => void;
   query: string;
   results: CardSearchResponse | null;
   seasonId: string;
@@ -491,7 +497,11 @@ function SelectedSetBrowser({
   seasonVaultOwnerPool: CardPoolEntry[] | null;
   seasonVaultOwners: SeasonParticipant[];
   selectedSet: NonNullable<SeasonDetail["selectedSet"]>;
+  weeklyAddCurrentWeek: number;
 }) {
+  const [isAdjusting, setIsAdjusting] = useState(false);
+  const [weekNumber, setWeekNumber] = useState(weeklyAddCurrentWeek);
+  const owner = seasonVaultOwners.find((participant) => participant.user.id === seasonVaultOwnerId);
   return (
     <section className="psl-commissioner-panel" aria-labelledby="selected-set-browser-heading">
       <div className="psl-section-header">
@@ -508,6 +518,73 @@ function SelectedSetBrowser({
           <span>{isSearching ? "Loading set" : "Browse set"}</span>
         </button>
       </div>
+
+      <div className="field">
+        <label className="label" htmlFor="season-vault-owner">
+          Season vault owner
+        </label>
+        <div className="control">
+          <div className="select is-fullwidth">
+            <select
+              id="season-vault-owner"
+              onChange={(event) => onSeasonVaultOwnerChange(event.target.value)}
+              value={seasonVaultOwnerId}
+            >
+              {seasonVaultOwners.map((participant) => (
+                <option key={participant.user.id} value={participant.user.id}>
+                  {playerName(participant.user)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* Frame 5 of #721: correct the pool's counts, or change what a player's Weekly Add added for a week (#731). */}
+      <div className="field">
+        <div aria-label="Card pool corrections view" className="psl-season-toggle" role="group">
+          <button
+            aria-pressed={!isAdjusting}
+            className="psl-season-toggle-button"
+            onClick={() => setIsAdjusting(false)}
+            type="button"
+          >
+            Correct the pool
+          </button>
+          <button
+            aria-pressed={isAdjusting}
+            className="psl-season-toggle-button"
+            onClick={() => setIsAdjusting(true)}
+            type="button"
+          >
+            Adjust a Weekly Add
+          </button>
+        </div>
+      </div>
+
+      {isAdjusting ? (
+        <div className="field">
+          <label className="label" htmlFor="weekly-add-adjustment-week">
+            Week
+          </label>
+          <div className="control">
+            <div className="select is-fullwidth">
+              <select
+                id="weekly-add-adjustment-week"
+                onChange={(event) => setWeekNumber(Number(event.target.value))}
+                value={weekNumber}
+              >
+                {/* The weeks that have opened, Pre-Week 1 (stored week 1) through the current one. */}
+                {Array.from({ length: weeklyAddCurrentWeek }, (_, index) => index + 1).map((week) => (
+                  <option key={week} value={week}>
+                    {weeklyAddWeekLabel(week)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <form className="psl-inline-search" onSubmit={onSearch}>
         <div className="field is-flex-grow-1">
@@ -537,34 +614,15 @@ function SelectedSetBrowser({
         </div>
       </form>
 
-      <div className="field">
-        <label className="label" htmlFor="season-vault-owner">
-          Season vault owner
-        </label>
-        <div className="control">
-          <div className="select is-fullwidth">
-            <select
-              id="season-vault-owner"
-              onChange={(event) => onSeasonVaultOwnerChange(event.target.value)}
-              value={seasonVaultOwnerId}
-            >
-              {seasonVaultOwners.map((participant) => (
-                <option key={participant.user.id} value={participant.user.id}>
-                  {playerName(participant.user)}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
       <SelectedSetResults
         canEditPool={canEditPool}
         onPoolQuantitySaved={onPoolQuantitySaved}
+        onWeeklyAddAdjusted={onWeeklyAddAdjusted}
         ownerUserId={seasonVaultOwnerId}
         pool={seasonVaultOwnerPool}
         results={results}
         seasonId={seasonId}
+        weeklyAdd={isAdjusting && owner ? { ownerName: playerName(owner.user), weekNumber } : null}
       />
     </section>
   );
@@ -573,17 +631,22 @@ function SelectedSetBrowser({
 function SelectedSetResults({
   canEditPool,
   onPoolQuantitySaved,
+  onWeeklyAddAdjusted,
   ownerUserId,
   pool,
   results,
-  seasonId
+  seasonId,
+  weeklyAdd
 }: {
   canEditPool: boolean;
   onPoolQuantitySaved: () => void;
+  onWeeklyAddAdjusted: () => void;
   ownerUserId: string;
   pool: CardPoolEntry[] | null;
   results: CardSearchResponse | null;
   seasonId: string;
+  // Set in Adjust a Weekly Add: each row changes that week's Weekly Add instead of the pool's count.
+  weeklyAdd: { ownerName: string; weekNumber: number } | null;
 }) {
   if (results === null) {
     return <p className="has-text-grey">Browse or search the selected set.</p>;
@@ -605,7 +668,16 @@ function SelectedSetResults({
             </span>
           ))}
         >
-          {canEditPool ? (
+          {!canEditPool ? null : weeklyAdd ? (
+            <WeeklyAddAdjustmentControls
+              card={card}
+              onAdjusted={onWeeklyAddAdjusted}
+              ownerName={weeklyAdd.ownerName}
+              ownerUserId={ownerUserId}
+              seasonId={seasonId}
+              weekNumber={weeklyAdd.weekNumber}
+            />
+          ) : (
             <SelectedSetQuantityControls
               card={card}
               onSaved={onPoolQuantitySaved}
@@ -613,7 +685,7 @@ function SelectedSetResults({
               pool={pool}
               seasonId={seasonId}
             />
-          ) : null}
+          )}
         </SelectedSetCard>
       ))}
     </div>
