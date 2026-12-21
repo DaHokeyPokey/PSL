@@ -81,6 +81,17 @@ export interface UpdateCardPoolEntryRequest {
   quantity: number;
 }
 
+export interface CommissionerWeeklyAdjustmentRequest {
+  seasonId: string;
+  ownerUserId: string;
+  // The stored week: 1 is Pre-Week 1, N + 1 is Week N.
+  weekNumber: number;
+  cardPrintingId: string;
+  finish: CardFinish;
+  // Signed: copies added to (or taken from) that week's Weekly Add.
+  quantityDelta: number;
+}
+
 export interface ChangeCardPoolFinishRequest {
   seasonId: string;
   cardPrintingId: string;
@@ -266,6 +277,31 @@ export async function updateCardPoolEntry({
         quantity
       },
       method: "PUT"
+    }
+  );
+  return normalizeCardPoolEntryEnvelope(response);
+}
+
+// A season manager's change to another player's Weekly Add for a week (#731); returns that pool row.
+export async function recordCommissionerWeeklyAdjustment({
+  cardPrintingId,
+  finish,
+  ownerUserId,
+  quantityDelta,
+  seasonId,
+  weekNumber
+}: CommissionerWeeklyAdjustmentRequest): Promise<CardPoolEntry> {
+  const response = await apiFetch<unknown>(
+    `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/weekly-adjustments`,
+    {
+      body: {
+        card_printing_id: cardPrintingId,
+        finish,
+        owner_user_id: ownerUserId,
+        quantity_delta: quantityDelta,
+        week_number: weekNumber
+      },
+      method: "POST"
     }
   );
   return normalizeCardPoolEntryEnvelope(response);
