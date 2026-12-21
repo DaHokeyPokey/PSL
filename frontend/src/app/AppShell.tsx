@@ -76,6 +76,9 @@ export function AppShell() {
   // change of signed-in user, signing out and in again included, so a late 401 ends only its own period (#589).
   const isSignedInRef = useRef(false);
   const sessionPeriodRef = useRef(0);
+  // Bumped by each session check and each session change, so a check's answer is kept only when nothing newer came
+  // since: an older Try again's late failure never replaces a session loaded, signed in or signed out after it (#753).
+  const sessionCheckRef = useRef(0);
   // Paths match as the router matches them: in any case, with or without a trailing slash (#684).
   const isHomePage = matchPath("/home", location.pathname) !== null;
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
@@ -85,6 +88,7 @@ export function AppShell() {
   // when there is none or no one is signed in. Set before the new session renders.
   const setSession = useCallback((nextSession: AuthSessionState) => {
     setViewerTimeZone("user" in nextSession ? (nextSession.user?.timezone ?? null) : null);
+    sessionCheckRef.current += 1;
     isSignedInRef.current = nextSession.status === "authenticated";
     const nextUserId = nextSession.status === "authenticated" ? nextSession.user.id : null;
     if (nextUserId !== menuUserIdRef.current) {
@@ -115,8 +119,11 @@ export function AppShell() {
   }, [setSession]);
 
   const refreshSession = useCallback(async () => {
+    const checkId = ++sessionCheckRef.current;
     const nextSession = await loadCurrentUser();
-    setSession(nextSession);
+    if (sessionCheckRef.current === checkId) {
+      setSession(nextSession);
+    }
     return nextSession;
   }, [setSession]);
 
@@ -164,9 +171,10 @@ export function AppShell() {
 
   useEffect(() => {
     let isMounted = true;
+    const checkId = ++sessionCheckRef.current;
 
     void loadCurrentUser().then((nextSession) => {
-      if (isMounted) {
+      if (isMounted && sessionCheckRef.current === checkId) {
         setSession(nextSession);
       }
     });

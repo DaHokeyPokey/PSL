@@ -1,42 +1,109 @@
-import { CircleCheck, Clock, Mail } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { CircleAlert, CircleCheck, Clock, Lock, Mail, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
+import { isViewerWindowPath, ViewerWindowFrame, viewerWindowTitle } from "../../app/viewerWindows";
 
 const TONE_ICONS = { done: CircleCheck, info: Mail, warn: Clock };
 
 interface AuthResultCardProps {
-  // The next step: one wide button, and under it an optional .psl-auth-result-alt line.
-  children: ReactNode;
+  // The next step: one button, and under it an optional .psl-auth-result-alt line.
+  children?: ReactNode;
+  // In place of the tone's own.
+  icon?: LucideIcon;
   message: ReactNode;
   title: string;
-  tone: keyof typeof TONE_ICONS;
+  // None shows no icon.
+  tone?: keyof typeof TONE_ICONS;
 }
 
-// The page that replaces a finished sign-in form (#752): what happened and the next step. Its heading takes the focus,
-// so a screen reader reads it and no toast is needed.
-export function AuthResultCard({ children, message, title, tone }: AuthResultCardProps) {
+// The page that replaces a finished sign-in form (#752) or a page that can't show (#753): what happened and the next
+// step. Its heading takes the focus, so a screen reader reads it and no toast is needed.
+export function AuthResultCard({ children, icon, message, title, tone }: AuthResultCardProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const Icon = TONE_ICONS[tone];
+  const { pathname } = useLocation();
+  const isInWindow = isViewerWindowPath(pathname);
+  // A window's title is its h1.
+  const Heading = isInWindow ? "h2" : "h1";
+  const Icon = icon ?? (tone && TONE_ICONS[tone]);
 
   useEffect(() => {
     headingRef.current?.focus();
   }, []);
 
-  return (
-    <section className="section psl-page-section psl-auth-page">
-      <div className="psl-auth-result">
+  const card = (
+    <div className="psl-auth-result">
+      {Icon ? (
         <span aria-hidden="true" className={`psl-auth-result-icon is-${tone}`}>
           <Icon size={24} />
         </span>
-        <h1 ref={headingRef} tabIndex={-1}>
-          {title}
-        </h1>
-        <p>{message}</p>
-        {children}
+      ) : null}
+      <Heading ref={headingRef} tabIndex={-1}>
+        {title}
+      </Heading>
+      <p>{message}</p>
+      {children}
+    </div>
+  );
+  return isInWindow ? (
+    <ViewerWindowFrame title={viewerWindowTitle(pathname)}>{card}</ViewerWindowFrame>
+  ) : (
+    <section className="section psl-page-section psl-auth-page">{card}</section>
+  );
+}
+
+// A disabled account (#753). The server ended its session and cleared the cookie before it refused, so logging in as
+// someone else only clears the app's own state, and the page this player was on. A window has no room for Log in.
+export function DisabledSessionCard() {
+  const { setSession } = useAuthSessionActions();
+  const navigate = useNavigate();
+  const isInWindow = isViewerWindowPath(useLocation().pathname);
+
+  function logInAsSomeoneElse() {
+    setSession({ status: "unauthenticated" });
+    navigate("/login", { replace: true });
+  }
+
+  return (
+    <AuthResultCard icon={Lock} message="This account cannot access PSL." title="Can't sign in" tone="warn">
+      {isInWindow ? null : (
+        <button className="button psl-button-wide" onClick={logInAsSomeoneElse} type="button">
+          Log in as someone else
+        </button>
+      )}
+    </AuthResultCard>
+  );
+}
+
+// A session that failed to load (#753).
+export function FailedSessionCard({ message }: { message: string }) {
+  const { refreshSession } = useAuthSessionActions();
+  // One retry at a time from this card; the shell keeps only the latest session check's answer.
+  const [isRetrying, setIsRetrying] = useState(false);
+
+  async function retrySession() {
+    setIsRetrying(true);
+    try {
+      await refreshSession();
+    } finally {
+      setIsRetrying(false);
+    }
+  }
+
+  return (
+    <AuthResultCard icon={CircleAlert} message={message} title="Couldn't load your session" tone="warn">
+      <div className="buttons is-centered">
+        <button
+          className="button is-primary is-medium"
+          disabled={isRetrying}
+          onClick={() => void retrySession()}
+          type="button"
+        >
+          {isRetrying ? "Trying again" : "Try again"}
+        </button>
       </div>
-    </section>
+    </AuthResultCard>
   );
 }
 

@@ -8538,8 +8538,10 @@ html.psl-document-vault {
   color: var(--psl-error-text);
 }
 
+.psl-auth-result h2,
 .psl-auth-result h1 {
   margin: 0;
+  color: var(--psl-text-strong);
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -8547,7 +8549,13 @@ html.psl-document-vault {
   text-align: center;
 }
 
+/* The mockup's .nf-row .nf-card (#753): smaller, so "Couldn't load your session" stays on one line. */
+.psl-auth-result:has(> .buttons) :is(h1, h2) {
+  font-size: 1.25rem;
+}
+
 /* Focused only by the page, to be read out, never by Tab. */
+.psl-auth-result h2:focus,
 .psl-auth-result h1:focus {
   outline: none;
 }
@@ -8555,6 +8563,7 @@ html.psl-document-vault {
 /* A long username or email wraps inside the card. */
 .psl-auth-result p {
   margin: 0;
+  color: var(--psl-text-muted);
   font-size: 0.875rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -8578,6 +8587,10 @@ html.psl-document-vault {
 
 .psl-auth-result-alt a {
   color: var(--accent-gold-hover);
+}
+
+.psl-auth-result-alt .psl-match-link {
+  font-size: inherit;
 }
 
 @media screen and (max-width: 768px) {

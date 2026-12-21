@@ -236,6 +236,8 @@ Implemented frontend routes include:
 - Commissioner: `/commissioner`, `/commissioner/create-season`, `/commissioner/upcoming-seasons`, `/commissioner/seasons/:seasonId/rules` (Season Rules), `/commissioner/seasons/:seasonId/manage` (Manage Season); `/commissioner/seasons/:seasonId` and other sections redirect to `/commissioner`.
 - Admin: `/admin`, `/admin/:section`.
 
+Every guarded page, and any unknown address, shows the same card for a disabled account (`Log in as someone else`) and for a session that failed to load (`Try again`). A viewer's window (`/window/` paths) shows them, and `Page not found`, inside its own frame; its disabled-account card has no account switch (`Log in as someone else`).
+
 The legacy `/seasons` route redirects to `/home`. `/seasons/:seasonId/playoff` and the retired `/seasons/:seasonId/details` redirect to the parent season route.
 
 ## API surface summary
