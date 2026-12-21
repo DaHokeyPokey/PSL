@@ -7,6 +7,14 @@
       "owner": "DaHokeyPokey",
       "justification": "No fixed release: the advisory covers picomatch <= 4.0.7, the latest version. The lockfile marks picomatch dev-only; it reaches us through vite, vitest and typescript-eslint (via tinyglobby and fdir), which match glob patterns from repo config, never user input, and it is not in the production bundle. Remove once a patched picomatch ships.",
       "expires": "2026-12-17"
+    },
+    {
+      "ecosystem": "npm",
+      "advisory": "GHSA-wp8c-jm64-5g84",
+      "package": "parse5",
+      "owner": "DaHokeyPokey",
+      "justification": "Fixed in parse5 8.1.1, but jsdom 25 needs parse5 7, so the fix is a jsdom major upgrade (#845). The only path is jsdom, a dev dependency that runs the Vitest suite and parses the tests' own markup, never user input, and it is not in the production bundle. Remove once #845 merges.",
+      "expires": "2027-01-20"
     }
   ]
 }
