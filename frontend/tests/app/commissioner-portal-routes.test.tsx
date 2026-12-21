@@ -3066,6 +3066,50 @@ describe("Commissioner portal routes", () => {
     );
   });
 
+  // Without the toggle, the column still says which match is the main table (#728).
+  it("shows a commissioner without Schedule write the main table match as text, with no toggle", async () => {
+    const weekTwoMatch = (id: string, players: [string, string, string][], isMainTable: boolean) => ({
+      id,
+      round_number: 2,
+      round_label: "Week 2",
+      round_start_date: "2099-07-11",
+      status: "scheduled",
+      is_bye: false,
+      is_main_table: isMainTable,
+      player_one: { id: players[0][0], username: players[0][1], display_name: players[0][2] },
+      player_two: { id: players[1][0], username: players[1][1], display_name: players[1][2] },
+      bye_player: null,
+      agreed_match_time_at: null,
+      agreed_match_date: null,
+      agreed_match_time_set_by_user_id: null
+    });
+    const unpublished = unpublishedScheduleFetchMock(null);
+    globalThis.fetch = signedInWith(["season_settings.write"], async (input, init) =>
+      String(input).includes("/schedule?view=published")
+        ? scheduleEnvelope(
+            {
+              matches: [
+                weekTwoMatch("match-1", [["user-1", "commish", "Commissioner"], ["user-2", "embermage", "Ember Mage"]], true),
+                weekTwoMatch("match-2", [["user-3", "sentmage", "Sent Mage"], ["user-4", "rootbinder", "Root Binder"]], false)
+              ]
+            },
+            "2099-07-11",
+            "2099-07-18"
+          )
+        : unpublished(input, init)
+    ) as unknown as typeof fetch;
+
+    renderAt("/commissioner");
+
+    const schedule = await screen.findByLabelText("Current season schedule");
+    expect(await within(schedule).findByText("Week 1 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    const row = (name: string) => within(schedule).getByRole("rowheader", { name }).closest("tr") as HTMLElement;
+    expect(within(row("Commissioner vs Ember Mage")).getByText("Main table")).toBeTruthy();
+    expect(within(row("Sent Mage vs Root Binder")).queryByText("Main table")).toBeNull();
+    expect(within(schedule).queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
   // A current season in week one: the backend's can_invite_users answers whether invites are still open.
   function weekOneDashboardFetchMock({
     canInviteUsers = true,

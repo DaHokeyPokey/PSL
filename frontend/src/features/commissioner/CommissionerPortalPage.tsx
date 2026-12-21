@@ -1822,7 +1822,10 @@ function DashboardScheduleSection({
                   <td>
                     {match.isBye ? (
                       <span className="psl-commissioner-schedule-locked">Bye</span>
-                    ) : !canWriteSchedule ? null : (
+                    ) : !canWriteSchedule ? (
+                      // Read-only for users who can't change it (#728).
+                      match.isMainTable ? <span className="psl-commissioner-schedule-locked">Main table</span> : null
+                    ) : (
                       <label className="checkbox psl-commissioner-main-table-checkbox">
                         <input
                           aria-label={`Main table ${matchLabel}`}
