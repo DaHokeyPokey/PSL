@@ -45,6 +45,7 @@ import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../s
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { RowPager } from "../vault/ImportPreviewReview";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
+import { canWriteSeasonSchedule } from "./seasonPermissions";
 
 interface UpcomingSeasonEditState {
   participantLimit: string;
@@ -119,10 +120,6 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const session = useAuthSession();
-  // Matches the backend: the Admin role bypasses permission checks.
-  const canWriteSchedule =
-    session.status === "authenticated" &&
-    (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "schedule.write"));
   // Creating a season needs Season settings write; the portal itself also admits other Commissioner grants.
   const canCreateSeason =
     session.status === "authenticated" &&
@@ -194,6 +191,8 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
   const selectedSeason = useMemo(() => {
     return seasons.find((season) => season.id === selectedSeasonId) ?? null;
   }, [seasons, selectedSeasonId]);
+  // Generate and Shuffle as the server allows them (#728).
+  const canWriteSchedule = selectedSeason !== null && canWriteSeasonSchedule(selectedSeason, session);
   const { confirmAction, confirmElements } = useConfirmAction();
   // Edited but unsaved upcoming season settings warn before leaving (#361).
   const leaveWarning = useUnsavedChangesWarning(
@@ -902,7 +901,7 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
                       </div>
                     </div>
                     {/* A published schedule is read-only here. */}
-                    {!isScheduleCollapsed && schedule?.status !== "published" ? (
+                    {!isScheduleCollapsed && schedule?.status !== "published" && canWriteSchedule ? (
                       <button
                         className="button psl-vault-action-button"
                         disabled={isScheduleLoading || isScheduleMutating || schedule === null}

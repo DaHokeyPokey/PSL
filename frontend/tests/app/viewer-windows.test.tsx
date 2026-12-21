@@ -819,6 +819,46 @@ describe("viewer window routes", () => {
     expect(screen.getByRole("heading", { name: "First rules" })).toBeTruthy();
   });
 
+  // The server gives a season's past rules only to its commissioners and admins (#728).
+  it("say a saved rules version can't be opened, with no text, to a portal user who doesn't run the season", async () => {
+    vi.mocked(loadCurrentUser).mockResolvedValue({
+      status: "authenticated",
+      user: { ...PLAYER, permissions: ["season_settings.write"] }
+    });
+    vi.mocked(loadSeason).mockResolvedValue({ ...SEASON, currentUserRole: "member" });
+    const denied = new ApiClientError(403, { error: { code: "forbidden", message: "Not yours." } });
+    vi.mocked(listSeasonRulesVersions).mockRejectedValue(denied);
+    vi.mocked(loadSeasonRulesVersionText).mockRejectedValue(denied);
+
+    renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
+
+    expect((await screen.findByRole("alert")).textContent).toBe(denied.userMessage);
+    expect(screen.queryByRole("heading", { name: "Season rules" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  });
+
+  // Restore fills an editor only a commissioner with Season settings write or an admin has (#728).
+  it.each([
+    { canRestore: false, permission: "season_invites.write" },
+    { canRestore: true, permission: "season_settings.write" }
+  ])("show a commissioner with $permission a saved rules version, with Restore: $canRestore", async ({ canRestore, permission }) => {
+    vi.mocked(loadCurrentUser).mockResolvedValue({
+      status: "authenticated",
+      user: { ...PLAYER, permissions: [permission] }
+    });
+    vi.mocked(loadSeason).mockResolvedValue({ ...SEASON, currentUserRole: "commissioner" });
+    vi.mocked(listSeasonRulesVersions).mockResolvedValue([
+      { createdAt: "2026-11-20T15:30:00Z", createdByName: "Admin Helper", id: "version-1" }
+    ]);
+    vi.mocked(loadSeasonRulesVersionText).mockResolvedValue("# First rules");
+
+    renderAt("/window/seasons/season-1/rules/versions/version-1?opener=opener-page");
+
+    expect(await screen.findByRole("heading", { name: "First rules" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    expect(screen.queryAllByRole("button", { name: "Restore" })).toHaveLength(canRestore ? 1 : 0);
+  });
+
   // A version whose rules start at "##" keeps that heading an h3, under the window's h2 (#684).
   it('keep a rules version that starts at "##" in heading order', async () => {
     vi.mocked(loadCurrentUser).mockResolvedValue({ status: "authenticated", user: { ...PLAYER, roles: ["admin"] } });

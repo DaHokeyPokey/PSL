@@ -35,6 +35,7 @@ import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../s
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { SelectedSetQuantityControls, WeeklyAddAdjustmentControls } from "../vault/CardPoolPanel";
 import { CardImage, cardPartDetails } from "../vault/VaultCardPresentation";
+import { canManageSeason, isAdminSession } from "./seasonPermissions";
 
 type PackField = "initialPackCount" | "seasonPackCount";
 
@@ -87,11 +88,6 @@ interface SeasonSettingsForm {
   maxCopiesPerCard: string;
 }
 
-// A season's own commissioners and Admins; the server checks every change too.
-function canManageSeason(season: SeasonDetail, isAdmin: boolean): boolean {
-  return isAdmin || season.currentUserRole === "commissioner";
-}
-
 // The regular season's last Weekly Add week: Week N (stored week N + 1) for the last round its dates fit, as the
 // server dates round N, N - 1 weeks after the start and on or before the end date. Without both dates, the calendar's.
 function lastRegularSeasonWeeklyAddWeek(season: SeasonDetail): number {
@@ -128,7 +124,7 @@ export function ManageSeasonSection({
 }) {
   const session = useAuthSession();
   const { refreshMenuProfile } = useAuthSessionActions();
-  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
+  const isAdmin = isAdminSession(session);
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [settingsForm, setSettingsForm] = useState<SeasonSettingsForm | null>(null);
