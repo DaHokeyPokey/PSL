@@ -293,6 +293,18 @@ describe("Vault card inspector", () => {
     }
   });
 
+  it("shows the card's own rules when its halves carry no text (#838)", () => {
+    const card = { ...STANDARD_CARD, imageUris: { ...STANDARD_CARD.imageUris, parts: [{}, {}] } };
+    render(<VaultCardInspector card={card} onClose={() => undefined} />);
+
+    const { rules } = inspectorRegions(screen.getByRole("dialog", { name: "Serra Angel details" }));
+    expect(within(rules).queryByRole("heading", { level: 3 })).toBeNull();
+    expect(within(rules).getByLabelText("Mana cost 3 W W")).toBeTruthy();
+    expect(within(rules).getByText("Creature - Angel")).toBeTruthy();
+    expect(within(rules).getByText("Flying, vigilance")).toBeTruthy();
+    expect(within(rules).getByText("4 / 4")).toBeTruthy();
+  });
+
   it("shows a framed card with the card's name and mana cost when its image fails to load (#683)", () => {
     render(<VaultCardInspector card={STANDARD_CARD} onClose={() => undefined} />);
 

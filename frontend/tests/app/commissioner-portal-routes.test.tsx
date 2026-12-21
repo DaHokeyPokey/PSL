@@ -7511,6 +7511,24 @@ describe("Commissioner Manage Season", () => {
     expect(within(result).getByText("You gain 2 life for each creature you control.")).toBeTruthy();
   });
 
+  it("shows a card's own rules text in the selected-set browser when its halves carry no text (#838)", async () => {
+    const emptyHalves = { ...helpfulHunter, image_uris: { ...helpfulHunter.image_uris, parts: [{}, {}] } };
+    globalThis.fetch = manageFetchMock({
+      extra: (method, path) =>
+        method === "GET" && path.startsWith("/api/v1/seasons/season-1/selected-set/cards")
+          ? selectedSetCardsResponse([emptyHalves])
+          : undefined
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    const result = document.querySelector(".psl-card-result") as HTMLElement;
+    expect(within(result).getByText("When Helpful Hunter enters, gain 1 life.")).toBeTruthy();
+  });
+
   it("lets commissioners correct another participant's pool, but not their own", async () => {
     const entryResponses = [
       jsonResponse({ error: { code: "pool_locked", message: "The season pool is locked." } }, { status: 409 }),

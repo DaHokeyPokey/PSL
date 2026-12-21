@@ -1723,7 +1723,17 @@ export function vaultCardFaceDetails(card: VaultCardSummary, faceIndex: number):
 // A split, adventure, flip or prepare card's halves: they share the card's one image, so they never flip (#838).
 export function cardPartDetails(imageUris: Record<string, unknown>): VaultCardFaceDetails[] {
   const parts = imageUris.parts;
-  return Array.isArray(parts) ? parts.filter(isRecord).map((part) => cardFaceDetails(part, null)) : [];
+  if (!Array.isArray(parts)) {
+    return [];
+  }
+
+  // A half with no text at all is bad metadata; with none left, the card's own fields show.
+  return parts
+    .filter(isRecord)
+    .map((part) => cardFaceDetails(part, null))
+    .filter(({ manaCost, name, oracleText, power, toughness, typeLine }) =>
+      [manaCost, name, oracleText, power, toughness, typeLine].some((value) => value !== null)
+    );
 }
 
 function cardFaceDetails(face: Record<string, unknown> | undefined, card: VaultCardSummary | null): VaultCardFaceDetails {

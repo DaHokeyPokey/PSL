@@ -801,6 +801,19 @@ def test_sync_adds_the_halves_to_a_split_card_saved_without_them() -> None:
     assert stored_card.image_uris == {**ONE_IMAGE, "parts": ONE_IMAGE_CARDS["split"][1]}
 
 
+def test_sync_saves_no_halves_whose_faces_carry_no_text() -> None:
+    db = FakeSession()
+    # Malformed metadata: faces with no name, cost, type, rules text or stats.
+    faces = [{"object": "card_face", "colors": ["G"]}, {"object": "card_face"}]
+    card_payload = _card_payload(layout="split", image_uris=ONE_IMAGE, card_faces=faces)
+
+    _run_sync(db, FakeScryfallClient(sets=[_set_payload()], cards=[card_payload]))
+
+    [card] = [item for item in db.added if isinstance(item, CardPrinting)]
+    # No empty halves to hide the card's own text behind.
+    assert (card.image_uris, card.oracle_text) == (ONE_IMAGE, "A safe test card.")
+
+
 def test_sync_commits_card_batches_while_importing_stream() -> None:
     db = FakeSession()
     client = StreamingOnlyScryfallClient(

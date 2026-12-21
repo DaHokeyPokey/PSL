@@ -416,7 +416,9 @@ def _card_face_fields(face: JsonMapping) -> dict[str, object]:
 
 
 def _card_parts(raw_card: JsonMapping) -> list[dict[str, object]]:
-    return [_card_face_fields(face) for face in _card_faces(raw_card)]
+    parts = [_card_face_fields(face) for face in _card_faces(raw_card)]
+    # A half with no text at all is bad metadata; it must not hide the card's own text.
+    return [part for part in parts if any(field_name in part for field_name in FACE_TEXT_FIELDS)]
 
 
 def _card_face_image_uris(raw_card: JsonMapping) -> list[dict[str, object]]:
