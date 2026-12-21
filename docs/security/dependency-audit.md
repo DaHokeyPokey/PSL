@@ -38,6 +38,7 @@ The export is generated from `backend/uv.lock`; `pip-audit` is an ephemeral audi
 | Package | Advisory | Lockfile path | Exposure | Status |
 | --- | --- | --- | --- | --- |
 | `picomatch` | `GHSA-fc5q-39xc-vjpf` | `vite`, `vitest` and `typescript-eslint` via `tinyglobby` / `fdir` | Dev-only; patterns come from repo config | No fixed release (advisory covers `<= 4.0.7`, the latest); exception expires 2026-12-17 |
+| `parse5` | `GHSA-wp8c-jm64-5g84` | `jsdom` | Dev-only; parses the tests' own markup | Fixed in 8.1.1, which needs a jsdom major upgrade (#845); exception expires 2027-01-20 |
 
 Findings already fixed by upgrades are recorded in [project history](../history/README.md#dependency-audit-remediation).
 
