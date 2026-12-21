@@ -696,6 +696,10 @@ async def sync_scryfall_cards(
             if sync_run.sets_failed_count or sync_run.cards_failed_count:
                 sync_run.status = ScryfallSyncRunStatus.FAILED
                 sync_run.safe_error_summary = "Some Scryfall records could not be imported."
+            elif not sync_run.cards_seen_count:
+                # A success would mark this file as read and skip a corrected one.
+                sync_run.status = ScryfallSyncRunStatus.FAILED
+                sync_run.safe_error_summary = "Scryfall sent a card file with no cards."
             else:
                 sync_run.status = ScryfallSyncRunStatus.SUCCEEDED
                 sync_run.safe_error_summary = None
