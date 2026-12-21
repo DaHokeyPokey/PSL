@@ -660,29 +660,36 @@ describe("Commissioner portal routes", () => {
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
+    // It says it is loading (#725).
+    expect(screen.getByRole("status").textContent).toBe("Loading upcoming seasons…");
     expect(screen.queryByText("No upcoming seasons.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
   });
 
-  it("shows no empty Upcoming Seasons state after the list fails to load, also once the error is dismissed (#701)", async () => {
+  it("keeps a failed Upcoming Seasons load on the page with Try again, never as no upcoming seasons (#701, #725)", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
-      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(upcomingListResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderAt("/commissioner/upcoming-seasons");
 
-    expect(await screen.findByText("Upcoming seasons could not be loaded.")).toBeTruthy();
+    const loadError = await screen.findByRole("alert");
+    expect(loadError.textContent).toContain("Upcoming seasons could not be loaded.");
+    // A strip on the page, not a toast that closes by itself.
+    expect(screen.queryByRole("button", { name: "Dismiss notification" })).toBeNull();
+    expect(screen.queryByText("Loading upcoming seasons…")).toBeNull();
     expect(screen.queryByText("No upcoming seasons.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    await user.click(within(loadError).getByRole("button", { name: "Try again" }));
 
+    expect((await screen.findAllByText("Upcoming Season")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("Upcoming seasons could not be loaded.")).toBeNull();
     expect(screen.queryByText("No upcoming seasons.")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Create a season" })).toBeNull();
   });
 
   it("renders Dashboard as the Commissioner landing action above Create a Season", async () => {
@@ -3769,6 +3776,10 @@ describe("Commissioner portal routes", () => {
     );
   }
 
+  function internalErrorResponse(): Response {
+    return jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 });
+  }
+
   it("shows no schedule message and offers Generate schedule without autogenerating when no schedule exists", async () => {
     const fetchMock = vi
       .fn()
@@ -3804,7 +3815,7 @@ describe("Commissioner portal routes", () => {
     );
   });
 
-  it("does not offer Generate schedule when the season already has a published schedule", async () => {
+  it("shows a published schedule read-only, with no Generate schedule or Shuffle schedule (#725)", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
@@ -3821,9 +3832,40 @@ describe("Commissioner portal routes", () => {
     const schedule = screen.getByLabelText("Upcoming season schedule");
     fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
 
-    expect(await within(schedule).findByText("No schedule available.")).toBeTruthy();
+    const table = await within(schedule).findByRole("table", { name: "Schedule" });
+    expect(within(schedule).getByText("Week 1 of 3")).toBeTruthy();
+    fireEvent.click(within(schedule).getByRole("button", { name: "Next week" }));
+    expect(within(table).getByText("Commissioner vs Ember Mage")).toBeTruthy();
+    expect(within(schedule).queryByText("No schedule available.")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(within(schedule).queryByRole("button", { name: "Generate schedule" })).toBeNull();
+    expect(within(schedule).queryByRole("button", { name: "Shuffle schedule" })).toBeNull();
+  });
+
+  it.each([
+    ["draft", () => [internalErrorResponse()]],
+    ["published", () => [scheduleNotFoundResponse(), internalErrorResponse()]]
+  ])("shows the error, and no Generate schedule, when the %s schedule can't be loaded (#725)", async (_view, scheduleResponses) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "season_invites.write", "schedule.write"]))
+      .mockResolvedValueOnce(upcomingListResponse())
+      .mockResolvedValueOnce(inviteSearchResponse());
+    for (const response of scheduleResponses()) {
+      fetchMock.mockResolvedValueOnce(response);
+    }
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    const schedule = screen.getByLabelText("Upcoming season schedule");
+    fireEvent.click(within(schedule).getByRole("button", { name: "Expand schedule" }));
+
+    expect(await screen.findByText("Schedule could not be loaded.")).toBeTruthy();
+    expect(within(schedule).queryByRole("table")).toBeNull();
+    expect(within(schedule).queryByRole("button", { name: "Generate schedule" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3 + scheduleResponses().length);
   });
 
   it("generates the first draft schedule and opens it for shuffling", async () => {
@@ -4197,6 +4239,436 @@ describe("Commissioner portal routes", () => {
     expect(julyRowName.compareDocumentPosition(augustRowName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("updates a row's pending invite and seat counts from the server after an invite is sent or canceled (#725)", async () => {
+    const counts = { active_participant_count: 1, pending_invite_count: 1 };
+    const upcomingSeason = () =>
+      seasonDetail({ lifecycle_phase: "scheduled", name: "Upcoming Season", status: "scheduled", ...counts });
+    const invite = (id: string, invitee: Record<string, string>, status: string) => ({
+      invite: {
+        id,
+        season_id: "season-1",
+        invitee,
+        invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+        status,
+        expires_at: "2026-07-01T12:00:00Z",
+        sent_at: "2026-06-25T12:00:00Z",
+        resent_at: null,
+        accepted_at: null,
+        declined_at: null,
+        canceled_at: status === "canceled" ? "2026-06-25T13:00:00Z" : null,
+        available_actions: []
+      }
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "season_invites.write"]);
+      }
+      if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse([upcomingSeason()]);
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/invites/search")) {
+        return inviteSearchResponse();
+      }
+      if (url === "/api/v1/seasons/season-1/invites" && init?.method === "POST") {
+        // Another player accepted meanwhile: the seat count is the server's, not worked out here.
+        Object.assign(counts, { active_participant_count: 2, pending_invite_count: 2 });
+        return jsonResponse(invite("invite-1", { id: "user-2", username: "embermage", display_name: "Ember Mage" }, "pending"), {
+          status: 201
+        });
+      }
+      if (url === "/api/v1/seasons/season-1/invites/invite-sent/cancel") {
+        Object.assign(counts, { pending_invite_count: 1 });
+        return jsonResponse(invite("invite-sent", { id: "user-3", username: "sentmage", display_name: "Sent Mage" }, "canceled"));
+      }
+      if (url === "/api/v1/seasons/season-1") {
+        return seasonEnvelope(upcomingSeason());
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    const participants = (await screen.findByText("Participants")).parentElement!;
+    expect(within(participants).getByText("1/8")).toBeTruthy();
+    expect(within(participants).getByText("1 pending invite")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Invite embermage" }));
+    await fireConfirmStep("Send invite");
+
+    expect(await within(participants).findByText("2 pending invites")).toBeTruthy();
+    expect(within(participants).getByText("2/8")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel invite sentmage" }));
+    await fireConfirmStep("Cancel invite");
+
+    expect(await within(participants).findByText("1 pending invite")).toBeTruthy();
+    expect(within(participants).getByText("2/8")).toBeTruthy();
+  });
+
+  it.each([
+    ["answer", () => seasonEnvelope({ active_participant_count: 4, lifecycle_phase: "scheduled", name: "Upcoming Season", pending_invite_count: 2, status: "scheduled" })],
+    ["error", () => jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 })]
+  ])("keeps the saved settings' counts when an older count reload's %s arrives after the save (#725)", async (_kind, lateResponse) => {
+    const countReload = deferredResponse();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "season_invites.write"]);
+      }
+      if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse([
+          seasonDetail({ active_participant_count: 4, lifecycle_phase: "scheduled", name: "Upcoming Season", pending_invite_count: 1, status: "scheduled" })
+        ]);
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/invites/search")) {
+        return inviteSearchResponse();
+      }
+      if (url === "/api/v1/seasons/season-1/invites" && init?.method === "POST") {
+        return jsonResponse(
+          {
+            invite: {
+              id: "invite-1",
+              season_id: "season-1",
+              invitee: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+              invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+              status: "pending",
+              expires_at: "2026-07-01T12:00:00Z",
+              sent_at: "2026-06-25T12:00:00Z",
+              resent_at: null,
+              accepted_at: null,
+              declined_at: null,
+              canceled_at: null,
+              available_actions: []
+            }
+          },
+          { status: 201 }
+        );
+      }
+      if (url === "/api/v1/seasons/season-1") {
+        return countReload.promise;
+      }
+      if (url === "/api/v1/seasons/season-1/settings" && init?.method === "PUT") {
+        // The commissioner no longer takes a seat.
+        return seasonEnvelope({
+          active_participant_count: 3,
+          include_commissioner_as_member: false,
+          lifecycle_phase: "scheduled",
+          name: "Upcoming Season",
+          pending_invite_count: 3,
+          status: "scheduled"
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    const participants = (await screen.findByText("Participants")).parentElement!;
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Expand members" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Invite embermage" }));
+    await fireConfirmStep("Send invite");
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/v1/seasons/season-1")).toBe(true);
+    });
+
+    // The count reload is still out when the save lands.
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include Commissioner as Member" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Save Upcoming Season changes" })).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+    expect(within(participants).getByText("3/8")).toBeTruthy();
+
+    await answerLate(countReload.answer, lateResponse());
+
+    expect(within(participants).getByText("3/8")).toBeTruthy();
+    expect(within(participants).getByText("3 pending invites")).toBeTruthy();
+    expect(within(screen.getByLabelText("Upcoming season queue summary")).getByText("3/8")).toBeTruthy();
+    expect(screen.queryByText("Pending invite and seat counts could not be refreshed.")).toBeNull();
+  });
+
+  it("shows what each row's publish blockers leave to do, and never Ready to publish (#725)", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(
+        upcomingListResponse([
+          // can_publish says nothing on this page, which has no Publish.
+          seasonDetail({ id: "season-a", lifecycle_phase: "scheduled", name: "July League", status: "scheduled" }),
+          seasonDetail({
+            can_publish: false,
+            id: "season-b",
+            lifecycle_phase: "scheduled",
+            name: "August League",
+            publish_blockers: ["season_already_published"],
+            status: "scheduled"
+          }),
+          seasonDetail({
+            can_publish: false,
+            id: "season-c",
+            lifecycle_phase: "published_incomplete",
+            name: "Undated League",
+            playoff_end_date: null,
+            publish_blockers: ["season_start_date_required", "playoff_end_date_required"],
+            season_start_date: null,
+            status: "scheduled"
+          })
+        ])
+      ) as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    const statuses = (await screen.findAllByText("Status")).map((label) => label.parentElement?.textContent);
+    expect(statuses).toEqual([
+      "StatusScheduledUpcoming",
+      "StatusScheduledUpcoming",
+      "StatusPublished IncompleteNeeds a season start date and a playoff end date"
+    ]);
+    expect(screen.queryByText("Ready to publish")).toBeNull();
+    expect(screen.queryByText("Setup in progress")).toBeNull();
+  });
+
+  it("names the earliest dated season in the queue summary, also when an undated season comes first (#725)", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(
+        upcomingListResponse([
+          seasonDetail({
+            id: "season-undated",
+            lifecycle_phase: "published_incomplete",
+            name: "Undated League",
+            season_start_date: null,
+            status: "scheduled"
+          }),
+          seasonDetail({
+            active_participant_count: 3,
+            id: "season-august",
+            lifecycle_phase: "scheduled",
+            name: "August League",
+            season_start_date: "2026-08-01",
+            status: "scheduled"
+          }),
+          seasonDetail({
+            active_participant_count: 2,
+            id: "season-july",
+            lifecycle_phase: "scheduled",
+            name: "July League",
+            season_start_date: "2026-07-04",
+            status: "scheduled"
+          })
+        ])
+      ) as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect((await screen.findByLabelText("Upcoming season queue summary")).textContent).toBe(
+      "Season nameJuly LeagueNext startSat, Jul 4, 2026Seats filled2/8"
+    );
+  });
+
+  it("says in the queue summary when no upcoming season has a start date (#725)", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+      .mockResolvedValueOnce(
+        upcomingListResponse([
+          seasonDetail({
+            lifecycle_phase: "published_incomplete",
+            name: "Undated League",
+            season_start_date: null,
+            status: "scheduled"
+          })
+        ])
+      ) as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect((await screen.findByLabelText("Upcoming season queue summary")).textContent).toBe(
+      "Season nameNo season has a start dateNext startNot setSeats filled—"
+    );
+  });
+
+  it("saves edited settings from Save changes in the editor after its confirm step, and Discard drops them (#725)", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write"]);
+      }
+      if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse();
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/invites/search")) {
+        return inviteSearchResponse();
+      }
+      if (url === "/api/v1/seasons/season-1/settings" && init?.method === "PUT") {
+        return seasonEnvelope({ lifecycle_phase: "scheduled", name: "Upcoming Season", participant_limit: 10, status: "scheduled" });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    // Nothing to save until a setting changes.
+    expect((screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByLabelText("Participant limit")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Save Upcoming Season changes" })).toBeNull();
+    expect(screen.getAllByText("1/8").length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("8");
+    fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/seasons/season-1/settings",
+      expect.objectContaining({ body: expect.stringContaining("\"participant_limit\":10"), method: "PUT" })
+    );
+    expect(screen.queryByLabelText("Participant limit")).toBeNull();
+    expect(screen.getAllByText("1/10").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("names the edited season in the save dialog when another page's season is opened, and Cancel keeps its edits (#725)", async () => {
+    const league = (index: number) =>
+      seasonDetail({
+        id: `season-${index}`,
+        lifecycle_phase: "scheduled",
+        name: `League ${String(index).padStart(3, "0")}`,
+        season_start_date: new Date(Date.UTC(2027, 0, index)).toISOString().slice(0, 10),
+        status: "scheduled"
+      });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write"]);
+      }
+      if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return jsonResponse({
+          items: Array.from({ length: 26 }, (_, index) => league(index + 1)),
+          pagination: { limit: 100, offset: 0, has_more: false }
+        });
+      }
+      if (url.includes("/invites/search")) {
+        return inviteSearchResponse();
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Expand upcoming season" }))[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit upcoming season settings" }));
+    fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next seasons" }));
+    expect(screen.getByText("League 026")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Expand upcoming season" })[0]);
+
+    const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    expect(within(dialog).getByText("Save edited optional settings for League 001?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Save Upcoming Season changes" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous seasons" }));
+    expect((screen.getByLabelText("Participant limit") as HTMLSelectElement).value).toBe("10");
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/settings"), expect.anything());
+  });
+
+  it("searches members on Enter in the member search box (#725)", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "season_invites.write"]);
+      }
+      if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse();
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/invites/search")) {
+        return inviteSearchResponse();
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    await user.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+    await user.click(await screen.findByRole("button", { name: "Expand members" }));
+    expect(await screen.findByText("embermage")).toBeTruthy();
+    await user.type(screen.getByLabelText("Search members"), "ember{Enter}");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/v1/seasons/season-1/invites/search?q=ember&limit=100&offset=0",
+        expect.objectContaining({ credentials: "include" })
+      );
+    });
+  });
+
+  it("loads every page of upcoming seasons and pages the list by 25 (#725)", async () => {
+    const league = (index: number) =>
+      seasonDetail({
+        id: `season-${index}`,
+        lifecycle_phase: "scheduled",
+        name: `League ${String(index).padStart(3, "0")}`,
+        season_start_date: new Date(Date.UTC(2027, 0, index)).toISOString().slice(0, 10),
+        status: "scheduled"
+      });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write"]);
+      }
+      if (url === "/api/v1/seasons/commissioner/upcoming?limit=100&offset=0") {
+        return jsonResponse({
+          items: Array.from({ length: 100 }, (_, index) => league(index + 1)),
+          pagination: { limit: 100, offset: 0, has_more: true }
+        });
+      }
+      if (url === "/api/v1/seasons/commissioner/upcoming?limit=100&offset=100") {
+        return jsonResponse({ items: [league(101)], pagination: { limit: 100, offset: 100, has_more: false } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/upcoming-seasons");
+
+    expect(await screen.findByText("1–25 of 101 seasons")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(25);
+    expect(screen.getAllByText("League 001").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("League 026")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Next seasons" }));
+
+    expect(screen.getByText("26–50 of 101 seasons")).toBeTruthy();
+    expect(screen.getByText("League 026")).toBeTruthy();
+    // The summary still covers every season, not only this page.
+    expect(within(screen.getByLabelText("Upcoming season queue summary")).getByText("League 001")).toBeTruthy();
+
+    // Finding a season starts again from the first page; one page needs no pager.
+    await user.type(screen.getByLabelText("Find season"), "League 101");
+    expect(screen.getByText("League 101")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Expand upcoming season" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Next seasons" })).toBeNull();
+  });
+
   it("cancels an upcoming season from the preseason controls after two confirmations", async () => {
     const fetchMock = vi
       .fn()
@@ -4269,6 +4741,8 @@ describe("Commissioner portal routes", () => {
           available_actions: []
         }
       }))
+      // Each invite change reloads the row's counts (#725).
+      .mockResolvedValueOnce(seasonEnvelope({ lifecycle_phase: "scheduled", name: "Upcoming Season", status: "scheduled" }))
       .mockResolvedValueOnce(jsonResponse({
         invite: {
           id: "invite-1",
@@ -4285,6 +4759,7 @@ describe("Commissioner portal routes", () => {
           available_actions: []
         }
       }, { status: 201 }))
+      .mockResolvedValueOnce(seasonEnvelope({ lifecycle_phase: "scheduled", name: "Upcoming Season", status: "scheduled" }))
       .mockResolvedValueOnce(jsonResponse({
         invite: {
           id: "invite-2",
@@ -4301,7 +4776,8 @@ describe("Commissioner portal routes", () => {
           available_actions: []
         }
       }, { status: 201 }))
-      .mockResolvedValueOnce(jsonResponse({ error: { code: "season_capacity_full", message: "Season is full." } }, { status: 409 }));
+      .mockResolvedValueOnce(jsonResponse({ error: { code: "season_capacity_full", message: "Season is full." } }, { status: 409 }))
+      .mockResolvedValueOnce(seasonEnvelope({ lifecycle_phase: "scheduled", name: "Upcoming Season", status: "scheduled" }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner/upcoming-seasons");
@@ -4364,7 +4840,7 @@ describe("Commissioner portal routes", () => {
     await fireConfirmStep("Send invite");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        7,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-2" }),
@@ -4382,7 +4858,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        7,
+        9,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-5" }),
@@ -4390,7 +4866,7 @@ describe("Commissioner portal routes", () => {
         })
       );
       expect(fetchMock).toHaveBeenNthCalledWith(
-        8,
+        10,
         "/api/v1/seasons/season-1/invites",
         expect.objectContaining({
           body: JSON.stringify({ invitee_user_id: "user-6" }),

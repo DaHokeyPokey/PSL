@@ -21,10 +21,12 @@ type ShowMessage = (message: string | null) => void;
 export type SeasonInvites = ReturnType<typeof useSeasonInvites>;
 
 // The caller owns this state, so it outlives the panel: Upcoming Seasons keeps results while a season is collapsed.
+// onInvitesChanged: told the season after each invite sent or canceled, so the page can reload the counts it shows (#725).
 export function useSeasonInvites(
   season: SeasonDetail | null,
   setNotice: ShowMessage,
-  setError: ShowMessage
+  setError: ShowMessage,
+  onInvitesChanged?: (seasonId: string) => void
 ) {
   const [searchQuery, setSearchQuery] = useState("");
   const [candidates, setCandidates] = useState<SeasonInviteCandidate[]>([]);
@@ -168,6 +170,7 @@ export function useSeasonInvites(
       const invite = await sendSeasonInvite(seasonId, candidate.userId);
       rememberInviteExpiries([invite]);
       markCandidatePending(candidate.userId, invite.id);
+      onInvitesChanged?.(seasonId);
     } catch (caught) {
       throw new Error(safeSeasonError(caught, `Invite could not be sent to ${candidate.username}.`));
     } finally {
@@ -218,6 +221,9 @@ export function useSeasonInvites(
     }
     setIsSendingSelectedInvites(false);
     setSelectedCandidateIds(new Set());
+    if (sentCount > 0) {
+      onInvitesChanged?.(seasonId);
+    }
     if (sentCount === 0) {
       throw new Error(batchInviteMessage(sentCount, failedCount));
     }
@@ -247,6 +253,7 @@ export function useSeasonInvites(
     try {
       await cancelSeasonInvite(seasonId, inviteId);
       markCandidateInviteable(candidate.userId);
+      onInvitesChanged?.(seasonId);
     } catch (caught) {
       throw new Error(safeSeasonError(caught, `Invite could not be canceled for ${candidate.username}.`));
     } finally {
@@ -371,7 +378,14 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
       </div>
       {!isMembersCollapsed ? (
         <div className="psl-upcoming-member-details" id={`upcoming-member-details-${seasonId}`}>
-          <div className="psl-upcoming-member-search">
+          {/* A form, so Enter in the box searches too (#725). */}
+          <form
+            className="psl-upcoming-member-search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleSearchMembers();
+            }}
+          >
             <label className="field psl-create-season-field" htmlFor="upcoming-member-search">
               <span className="label">Search members</span>
               <span className="control">
@@ -387,13 +401,12 @@ export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvite
             <button
               className="button psl-vault-action-button psl-upcoming-search-button"
               disabled={isSearchingMembers}
-              onClick={() => void handleSearchMembers()}
-              type="button"
+              type="submit"
             >
               <Search aria-hidden="true" size={16} />
               <span>Search members</span>
             </button>
-          </div>
+          </form>
           <div className="psl-upcoming-candidate-list">
             {!isSearchingMembers && hasLoadedCandidates && candidates.length === 0 ? (
               <p>No member results.</p>
