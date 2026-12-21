@@ -212,13 +212,17 @@ def result_auto_confirm_at(*, round_start_date: date | None, entered_at: datetim
     return max(week_end, late_deadline)
 
 
-def _validate_score(*, match: SeasonMatch, score: MatchResultScore) -> None:
+def _refuse_bye(match: SeasonMatch) -> None:
     if match.is_bye:
         raise ResultValidationError(
             ("bye_not_result_eligible",),
             code="bye_not_result_eligible",
             message="A bye has no result to enter.",
         )
+
+
+def _validate_score(*, match: SeasonMatch, score: MatchResultScore) -> None:
+    _refuse_bye(match)
     if match.player_one_user_id is None or match.player_two_user_id is None:
         raise ResultValidationError(
             ("match_players_required",),
@@ -1935,6 +1939,7 @@ async def resolve_match_result(
             actor_global_roles=actor_global_roles,
         )
         await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
+        _refuse_bye(match)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
@@ -2068,6 +2073,7 @@ async def reset_match_result(
             actor_global_roles=actor_global_roles,
         )
         await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
+        _refuse_bye(match)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)
@@ -2119,46 +2125,51 @@ async def forfeit_match(
     request_id: str | None = None,
     now: Any | None = None,
 ) -> MatchResultContext:
-    timestamp = now or utc_now()
-    season = await _load_season(db, season_id=season_id, for_update=True)
-    if season is None:
-        raise ResultNotFoundError()
-    match = await _load_match(
-        db,
-        season_id=season.id,
-        match_id=match_id,
-        for_update=True,
-    )
-    if match is None:
-        raise ResultNotFoundError()
-    schedule = await _load_schedule(db, schedule_id=match.schedule_id)
-    if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
-        raise ResultNotFoundError()
-    await _require_manager_or_admin(
-        db,
-        season=season,
-        actor_user_id=actor_user_id,
-        actor_global_roles=actor_global_roles,
-    )
-    await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
-    if winner_user_id == match.player_one_user_id:
-        score = MatchResultScore(
-            winner_user_id=winner_user_id,
-            player_one_game_wins=2,
-            player_two_game_wins=0,
+    try:
+        timestamp = now or utc_now()
+        season = await _load_season(db, season_id=season_id, for_update=True)
+        if season is None:
+            raise ResultNotFoundError()
+        match = await _load_match(
+            db,
+            season_id=season.id,
+            match_id=match_id,
+            for_update=True,
         )
-    elif winner_user_id == match.player_two_user_id:
-        score = MatchResultScore(
-            winner_user_id=winner_user_id,
-            player_one_game_wins=0,
-            player_two_game_wins=2,
+        if match is None:
+            raise ResultNotFoundError()
+        schedule = await _load_schedule(db, schedule_id=match.schedule_id)
+        if schedule is None or schedule.status is not SeasonScheduleStatus.PUBLISHED:
+            raise ResultNotFoundError()
+        await _require_manager_or_admin(
+            db,
+            season=season,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
         )
-    else:
-        raise ResultValidationError(
-            ("winner_must_be_match_participant",),
-            code="winner_must_be_match_participant",
-            message="The winner must be one of the two players in this match.",
-        )
+        await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
+        _refuse_bye(match)
+        if winner_user_id == match.player_one_user_id:
+            score = MatchResultScore(
+                winner_user_id=winner_user_id,
+                player_one_game_wins=2,
+                player_two_game_wins=0,
+            )
+        elif winner_user_id == match.player_two_user_id:
+            score = MatchResultScore(
+                winner_user_id=winner_user_id,
+                player_one_game_wins=0,
+                player_two_game_wins=2,
+            )
+        else:
+            raise ResultValidationError(
+                ("winner_must_be_match_participant",),
+                code="winner_must_be_match_participant",
+                message="The winner must be one of the two players in this match.",
+            )
+    except Exception:
+        await db.rollback()
+        raise
     return await _resolve_without_submission(
         db,
         season=season,
@@ -2207,6 +2218,7 @@ async def cancel_match(
             actor_global_roles=actor_global_roles,
         )
         await _refuse_locked_result(db, season=season, schedule=schedule, match=match)
+        _refuse_bye(match)
         result = await _load_match_result(db, match_id=match.id, for_update=True)
         if result is None:
             result = _create_pending_result(season=season, schedule=schedule, match=match)

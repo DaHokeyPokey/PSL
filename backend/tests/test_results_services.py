@@ -45,6 +45,7 @@ from app.modules.seasons.results import (
     MatchResultScore,
     ResultConflictError,
     ResultForbiddenError,
+    ResultServiceError,
     ResultValidationError,
     SubmittedDeckCardResult,
     cancel_match,
@@ -994,6 +995,161 @@ def test_an_archived_season_refuses_every_result_write(
     )
     assert world.match.status is SeasonMatchStatus.SCHEDULED
     assert (db.added, db.commit_count) == ([], 0)
+
+
+_COMMISSIONER_WRITES = ["resolve", "reset", "forfeit", "cancel"]
+
+
+def _commissioner_write(
+    action: str, world: SimpleNamespace, db: FakeResultsSession, **overrides: object
+) -> Any:
+    write, actor, fields = _RESULT_WRITES[action]
+    return write(
+        db,
+        season_id=world.season.id,
+        match_id=world.match.id,
+        actor_user_id=getattr(world, actor).id,
+        actor_global_roles=(),
+        **{**fields(world), **overrides},
+    )
+
+
+@pytest.mark.parametrize("action", _COMMISSIONER_WRITES)
+@pytest.mark.parametrize(
+    ("refusal", "code"),
+    [
+        ("missing_season", "result_not_found"),
+        ("missing_match", "result_not_found"),
+        ("unpublished_schedule", "result_not_found"),
+        ("not_the_commissioner", "result_permission_denied"),
+        ("locked", "regular_season_result_locked"),
+    ],
+)
+def test_a_commissioner_write_refused_at_its_start_rolls_back(
+    action: str, refusal: str, code: str
+) -> None:
+    # A refused forfeit left its transaction open, unlike the other three (#425).
+    world = _two_players()
+    if refusal == "unpublished_schedule":
+        world.schedule.status = SeasonScheduleStatus.DRAFT
+    elif refusal == "not_the_commissioner":
+        world.commissioner_participant.role = SeasonParticipantRole.MEMBER
+    elif refusal == "locked":
+        world.season.regular_season_finalized_at = ENTERED_AT
+    db = FakeResultsSession(
+        execute_results=[
+            [] if refusal == "missing_season" else [world.season],
+            [] if refusal == "missing_match" else [world.match],
+            [world.schedule],
+            [world.commissioner_participant],
+        ]
+    )
+
+    with pytest.raises(ResultServiceError) as refused:
+        asyncio.run(_commissioner_write(action, world, db))
+
+    assert refused.value.code == code
+    assert world.match.status is SeasonMatchStatus.SCHEDULED
+    assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 1)
+
+
+def test_a_forfeit_won_by_someone_outside_the_match_rolls_back() -> None:
+    world = _two_players()
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.commissioner_participant],
+        ]
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(
+            _commissioner_write("forfeit", world, db, winner_user_id=world.commissioner.id)
+        )
+
+    assert refused.value.code == "winner_must_be_match_participant"
+    assert (db.added, db.commit_count, db.rollback_count) == ([], 0, 1)
+
+
+@pytest.mark.parametrize(
+    ("action", "overrides"),
+    [
+        ("resolve", {}),
+        ("resolve", {"score": None}),
+        ("resolve", {"score": None, "submission_id": uuid.uuid4()}),
+        ("reset", {}),
+        ("forfeit", {}),
+        ("cancel", {}),
+    ],
+    ids=["resolve", "resolve_without_a_score", "resolve_an_entry", "reset", "forfeit", "cancel"],
+)
+def test_a_bye_answers_every_commissioner_write_as_a_bye(
+    action: str, overrides: dict[str, object]
+) -> None:
+    # A bye seats nobody as player one or two, so it read as a playoff match still waiting for a
+    # player, or as a wrong winner (#425).
+    world = _two_players()
+    world.match.is_bye = True
+    world.match.bye_participant_id = world.one_participant.id
+    world.match.bye_user_id = world.one.id
+    world.match.player_one_participant_id = world.match.player_two_participant_id = None
+    world.match.player_one_user_id = world.match.player_two_user_id = None
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.commissioner_participant],
+            [],
+            [],
+        ]
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(_commissioner_write(action, world, db, **overrides))
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        422,
+        "bye_not_result_eligible",
+        "A bye has no result to enter.",
+    )
+    assert world.match.status is SeasonMatchStatus.SCHEDULED
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+
+
+@pytest.mark.parametrize("action", _COMMISSIONER_WRITES)
+def test_a_playoff_match_waiting_for_a_player_says_so(
+    action: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_rewind(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(result_services, "_rewind_playoff_if_needed", no_rewind)
+    world = _two_players(kind=SeasonScheduleKind.PLAYOFF)
+    world.match.player_two_participant_id = world.match.player_two_user_id = None
+    db = FakeResultsSession(
+        execute_results=[
+            [world.season],
+            [world.match],
+            [world.schedule],
+            [world.commissioner_participant],
+            *world.bracket_lookups,
+            [],
+            [],
+        ]
+    )
+
+    with pytest.raises(ResultValidationError) as refused:
+        asyncio.run(_commissioner_write(action, world, db))
+
+    assert (refused.value.code, refused.value.message) == (
+        "match_players_required",
+        "This playoff match is still waiting for a player. "
+        "Enter its result once both players are known.",
+    )
+    assert (db.commit_count, db.rollback_count) == (0, 1)
 
 
 def test_a_one_all_score_names_the_best_of_three_rule() -> None:
