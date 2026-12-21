@@ -38,6 +38,7 @@ from app.modules.seasons.models import (
 from app.modules.seasons.schedules import (
     _load_entered_match_ids,
     _load_match_results_by_match_id,
+    _load_schedule_players,
     _result_summary_for_match,
 )
 from app.modules.seasons.shared import (
@@ -751,19 +752,22 @@ async def _notify_actor(
     body: str,
     resource_id: uuid.UUID,
     metadata: dict[str, object],
+    players: tuple[SeasonParticipant, ...] = (),
 ) -> None:
-    await _notify_user(
-        db,
-        user_id=actor_user_id,
-        season_id=season.id,
-        actor_user_id=actor_user_id,
-        notification_type=notification_type,
-        title=title,
-        body=body,
-        resource_type="season_playoff_bracket",
-        resource_id=resource_id,
-        metadata=metadata,
-    )
+    # A commissioner who also plays hears of it once.
+    for user_id in dict.fromkeys((actor_user_id, *(player.user_id for player in players))):
+        await _notify_user(
+            db,
+            user_id=user_id,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            notification_type=notification_type,
+            title=title,
+            body=body,
+            resource_type="season_playoff_bracket",
+            resource_id=resource_id,
+            metadata=metadata,
+        )
 
 
 async def _require_extended_window_free(
@@ -1488,6 +1492,7 @@ async def publish_playoff_bracket(
             body=f"The regular season for {season.name} was finalized and the playoff bracket was published.",
             resource_id=bracket.id,
             metadata={"status": "published"},
+            players=await _load_schedule_players(db, season=season),
         )
         await write_audit_event(
             db,
@@ -1841,6 +1846,7 @@ async def finalize_playoff_bracket(
             body=f"The playoffs for {season.name} were finalized.",
             resource_id=bracket.id,
             metadata={"status": "finalized", "champion_user_id": str(champion.user_id)},
+            players=await _load_schedule_players(db, season=season),
         )
         await write_audit_event(
             db,
@@ -1951,6 +1957,7 @@ async def reopen_playoff_bracket(
             body=f"The regular-season approval for {season.name} was reopened and the bracket returned to draft review.",
             resource_id=bracket.id,
             metadata={"status": "draft"},
+            players=await _load_schedule_players(db, season=season),
         )
         await write_audit_event(
             db,
