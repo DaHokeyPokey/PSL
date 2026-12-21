@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy.sql.dml import Delete
+from sqlalchemy.sql.selectable import Select
 
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import GlobalRole
@@ -80,9 +81,22 @@ class FakeExecuteResult:
         return FakeScalarResult(self._values)
 
 
+def _season_players_filter(statement: object) -> dict[str, Any] | None:
+    """The filter values of a whole-season participant read, or None for any other statement."""
+    if not isinstance(statement, Select):
+        return None
+    columns = statement.column_descriptions
+    if len(columns) != 1 or columns[0]["expr"] is not SeasonParticipant:
+        return None
+    params = statement.compile().params
+    return None if "user_id_1" in params else params
+
+
 class FakePlayoffSession:
     def __init__(self, execute_results: list[list[object]]) -> None:
         self.execute_results = execute_results
+        # Who is in the season, for the read that finds the players to notify.
+        self.season_participants: list[SeasonParticipant] = []
         self.added: list[object] = []
         self.deleted: list[object] = []
         self.flush_count = 0
@@ -98,6 +112,16 @@ class FakePlayoffSession:
     async def execute(self, statement: object) -> FakeExecuteResult:
         if str(statement).startswith(SEASON_WINDOW_LOCK_SQL):
             return FakeExecuteResult([])
+        players_filter = _season_players_filter(statement)
+        if players_filter is not None:
+            return FakeExecuteResult(
+                [
+                    row
+                    for row in self.season_participants
+                    if row.season_id == players_filter["season_id_1"]
+                    and row.status == players_filter["status_1"]
+                ]
+            )
         return FakeExecuteResult(self.execute_results.pop(0))
 
     async def flush(self) -> None:
@@ -225,6 +249,8 @@ def test_generate_six_player_playoff_bracket_creates_byes_and_placement_placehol
             [],
         ]
     )
+    # A draft stays with the commissioner who made it (#747).
+    db.season_participants = [manager, *(row for row, _ in participant_rows)]
 
     result = asyncio.run(
         generate_playoff_bracket(
@@ -1544,6 +1570,8 @@ def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() 
             [semifinal_one_match, semifinal_two_match],
         ]
     )
+    # A draft stays with the commissioner who changed it (#747).
+    db.season_participants = [manager, *participants]
 
     result = asyncio.run(
         adjust_draft_playoff_seeds(
@@ -2645,6 +2673,130 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
     assert [audit.action for audit in audit_logs] == ["season.playoff_reopen"]
 
+
+
+def _publish_event() -> tuple[User, Season, SeasonPlayoffBracket, FakePlayoffSession]:
+    actor, season, bracket, _, db = publish_after_a_reordering_correction(draft_order_matches=True)
+    return actor, season, bracket, db
+
+
+def _reopen_event() -> tuple[User, Season, SeasonPlayoffBracket, FakePlayoffSession]:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id, user_id=actor.id, role=SeasonParticipantRole.COMMISSIONER
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    db = FakePlayoffSession([[season], [manager], [bracket], [schedule], *([] for _ in range(5))])
+    return actor, season, bracket, db
+
+
+def _finalize_event() -> tuple[User, Season, SeasonPlayoffBracket, FakePlayoffSession]:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id)
+    manager = _participant(
+        season_id=season.id, user_id=actor.id, role=SeasonParticipantRole.COMMISSIONER
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    champion = SeasonPlayoffSeed(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        seed_number=1,
+        season_participant_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+    )
+    championship = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Championship",
+        bracket_stage="championship",
+        winner_user_id=champion.user_id,
+        winner_place=1,
+    )
+    db = FakePlayoffSession(
+        [[season], [manager], [bracket], [championship], [champion], *([] for _ in range(3))]
+    )
+    return actor, season, bracket, db
+
+
+@pytest.mark.parametrize("commissioners_play", [False, True], ids=["not-playing", "playing"])
+@pytest.mark.parametrize(
+    ("make_event", "act", "notification_type", "title", "body"),
+    [
+        (
+            _publish_event,
+            publish_playoff_bracket,
+            NotificationType.PLAYOFFS,
+            "Playoffs approved",
+            "The regular season for Season One was finalized and the playoff bracket was published.",
+        ),
+        (
+            _reopen_event,
+            reopen_playoff_bracket,
+            NotificationType.PLAYOFFS,
+            "Playoff approval reopened",
+            "The regular-season approval for Season One was reopened and the bracket returned to "
+            "draft review.",
+        ),
+        (
+            _finalize_event,
+            finalize_playoff_bracket,
+            NotificationType.SEASON_FINALIZED,
+            "Season finalized",
+            "The playoffs for Season One were finalized.",
+        ),
+    ],
+    ids=["publish", "reopen", "finalize"],
+)
+def test_a_playoff_milestone_notifies_the_actor_and_every_active_player_once(
+    monkeypatch: pytest.MonkeyPatch,
+    make_event: Any,
+    act: Any,
+    notification_type: NotificationType,
+    title: str,
+    body: str,
+    commissioners_play: bool,
+) -> None:
+    _silence_final_snapshot(monkeypatch)
+    actor, season, bracket, db = make_event()
+    season.include_commissioner_as_member = commissioners_play
+    commissioner = SeasonParticipantRole.COMMISSIONER
+    acting = _participant(season_id=season.id, user_id=actor.id, role=commissioner)
+    other_commissioner = _participant(
+        season_id=season.id, user_id=uuid.uuid4(), role=commissioner
+    )
+    players = [_participant(season_id=season.id, user_id=uuid.uuid4()) for _ in range(3)]
+    left = _participant(season_id=season.id, user_id=uuid.uuid4())
+    left.status = SeasonParticipantStatus.REMOVED
+    db.season_participants = [players[0], acting, other_commissioner, left, *players[1:]]
+
+    asyncio.run(
+        act(db, season_id=season.id, actor_user_id=actor.id, actor_global_roles=())
+    )
+
+    expected = [actor.id, *(player.user_id for player in players)]
+    if commissioners_play:
+        expected.append(other_commissioner.user_id)
+    notifications = [item for item in db.added if isinstance(item, Notification)]
+    assert sorted(notification.user_id for notification in notifications) == sorted(expected)
+    for notification in notifications:
+        assert (notification.type, notification.title, notification.body) == (
+            notification_type,
+            title,
+            body,
+        )
+        assert (notification.resource_type, notification.resource_id) == (
+            "season_playoff_bracket",
+            bracket.id,
+        )
+        assert notification.actor_user_id == actor.id
+        assert notification.metadata_json == notifications[0].metadata_json
+    assert db.commit_count == 1
 
 
 def reopen_blocked_by_result_activity() -> tuple[User, Season, FakePlayoffSession]:
