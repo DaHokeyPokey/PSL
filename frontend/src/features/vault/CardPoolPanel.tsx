@@ -103,7 +103,7 @@ export function SelectedSetQuantityControls({
 
       <div className="field">
         <label className="label is-size-7" htmlFor={`quantity-${card.id}`}>
-          Quantity for {card.name}
+          Quantity<span className="is-sr-only"> for {card.name}</span>
         </label>
         <input
           className="input is-small"
@@ -120,7 +120,16 @@ export function SelectedSetQuantityControls({
 
       <button className="button is-small is-primary" disabled={isSaving} type="submit">
         <Save aria-hidden="true" size={16} />
-        <span>{isSaving ? "Saving quantity" : `Save ${card.name} quantity`}</span>
+        {/* The card's name is read out, not shown: a result card is too narrow for it (#731). */}
+        <span>
+          {isSaving ? (
+            "Saving quantity"
+          ) : (
+            <>
+              Save<span className="is-sr-only"> {card.name} quantity</span>
+            </>
+          )}
+        </span>
       </button>
     </form>
   );
@@ -201,7 +210,7 @@ export function WeeklyAddAdjustmentControls({
 
       <div className="field">
         <label className="label is-size-7" htmlFor={`quantity-change-${card.id}`}>
-          Quantity change for {card.name}
+          Quantity change<span className="is-sr-only"> for {card.name}</span>
         </label>
         <input
           className="input is-small"
@@ -216,7 +225,15 @@ export function WeeklyAddAdjustmentControls({
       {localError ? <p className="help is-danger">{localError}</p> : null}
 
       <button className="button is-small is-primary" disabled={isSaving || quantityDelta === 0} type="submit">
-        <span>{isSaving ? "Adjusting" : `Adjust ${card.name}`}</span>
+        <span>
+          {isSaving ? (
+            "Adjusting"
+          ) : (
+            <>
+              Adjust<span className="is-sr-only"> {card.name}</span>
+            </>
+          )}
+        </span>
       </button>
     </form>
   );
@@ -236,7 +253,7 @@ function FinishField({
   return (
     <div className="field">
       <label className="label is-size-7" htmlFor={`finish-${card.id}`}>
-        Finish for {card.name}
+        Finish<span className="is-sr-only"> for {card.name}</span>
       </label>
       <div className="control">
         <div className="select is-small is-fullwidth">

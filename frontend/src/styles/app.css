@@ -1261,9 +1261,11 @@ textarea,
   margin-bottom: 0.35rem;
 }
 
+/* The two fields side by side, a message and the button each on a full line under them, so all of it fits a
+   narrow result card (#731). */
 .psl-card-pool-controls {
   display: grid;
-  grid-template-columns: minmax(7rem, 1fr) minmax(6rem, 8rem) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
   gap: 0.75rem;
   margin-top: 0.75rem;
@@ -1271,7 +1273,8 @@ textarea,
   border-top: 1px solid var(--psl-border-soft);
 }
 
-.psl-card-pool-controls .help {
+.psl-card-pool-controls .help,
+.psl-card-pool-controls .button {
   grid-column: 1 / -1;
   margin-top: 0;
 }

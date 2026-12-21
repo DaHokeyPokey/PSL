@@ -193,6 +193,17 @@ function renderManagePage() {
   );
 }
 
+// What a sighted user reads: the text without the screen-reader-only parts.
+function visibleText(element: HTMLElement | undefined): string {
+  const copy = element?.cloneNode(true) as HTMLElement | undefined;
+  copy?.querySelectorAll(".is-sr-only").forEach((hidden) => hidden.remove());
+  return copy?.textContent?.trim() ?? "";
+}
+
+function visibleLabel(name: string): string {
+  return visibleText((screen.getByLabelText(name) as HTMLInputElement | HTMLSelectElement).labels?.[0]);
+}
+
 async function openAdjustForMember(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Browse set" }));
   expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
@@ -268,6 +279,26 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     expect(postedAdjustments(mock)).toEqual([
       { card_printing_id: "card-1", finish: "nonfoil", owner_user_id: "user-2", quantity_delta: -1, week_number: 3 }
     ]);
+  });
+
+  // A result card is narrow, so its rows show short words; the card's name stays in each accessible name (round 1).
+  it("shows each row's short words and keeps the card's name in every accessible name", async () => {
+    globalThis.fetch = fetchMock() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+
+    expect(visibleText(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }))).toBe("Save");
+    expect(visibleLabel("Finish for Helpful Hunter")).toBe("Finish");
+    expect(visibleLabel("Quantity for Helpful Hunter")).toBe("Quantity");
+
+    await user.click(screen.getByRole("button", { name: "Adjust a Weekly Add" }));
+    expect(visibleText(screen.getByRole("button", { name: "Adjust Helpful Hunter" }))).toBe("Adjust");
+    expect(visibleLabel("Finish for Helpful Hunter")).toBe("Finish");
+    expect(visibleLabel("Quantity change for Helpful Hunter")).toBe("Quantity change");
   });
 
   it("gives no Adjust control for the manager's own pool", async () => {
