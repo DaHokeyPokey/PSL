@@ -7917,6 +7917,18 @@ a.button:where(:hover, :focus-visible) {
   justify-content: flex-end;
 }
 
+/* The Admin mockup's list foot (.tfoot, #714): the count at the left, Load more at the right. */
+.psl-admin-list-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.875rem;
+  padding: 0.625rem 0.875rem;
+  color: var(--text-secondary);
+  font-size: 0.78125rem;
+}
+
 html,
 body,
 #root {

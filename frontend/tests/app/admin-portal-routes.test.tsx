@@ -2,7 +2,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { findStepDialog, fireConfirmStep } from "../confirmStep";
 import { switchLocale } from "../locale";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -1052,5 +1052,197 @@ describe("Admin portal routes", () => {
     });
     expect(screen.queryByText(/ip_hash/i)).toBeNull();
     expect(screen.queryByText(/user_agent_hash/i)).toBeNull();
+  });
+
+  describe("website logs Load more (#714)", () => {
+    // Entries `first` to `last`, newest first, as one page of the server's list.
+    function logPage(first: number, last: number, hasMore: boolean): Response {
+      return jsonResponse({
+        items: Array.from({ length: last - first + 1 }, (_, index) => ({
+          id: `audit-${first + index}`,
+          action: `action.${first + index}`,
+          outcome: "succeeded",
+          actor_user_id: "user-1",
+          resource_type: "user",
+          resource_id: "user-2",
+          season_id: null,
+          request_id: `request-${first + index}`,
+          metadata: {},
+          created_at: "2026-07-04T12:00:00Z"
+        })),
+        pagination: { limit: 25, offset: 0, has_more: hasMore }
+      });
+    }
+
+    // Answers each website logs request in turn; returns the requested query strings.
+    function serveLogs(...answers: Array<Response | Promise<Response>>): string[] {
+      const requests: string[] = [];
+      globalThis.fetch = vi.fn((url: string) => {
+        if (url.includes("/auth/me")) {
+          return Promise.resolve(verifiedUserResponse(["audit.read"]));
+        }
+        if (url.includes("/admin/audit-logs")) {
+          requests.push(url.split("?")[1]);
+          return Promise.resolve(answers.shift() ?? logPage(1, 0, false));
+        }
+        return Promise.resolve(jsonResponse({}));
+      }) as unknown as typeof fetch;
+      return requests;
+    }
+
+    function deferredResponse() {
+      let resolve!: (response: Response) => void;
+      const promise = new Promise<Response>((settle) => {
+        resolve = settle;
+      });
+      return { promise, resolve };
+    }
+
+    const loadMoreButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Load more" });
+    const filterButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Filter logs" });
+    const listedActions = () => screen.queryAllByText(/^action\.\d+$/).map((action) => action.textContent);
+    const actions = (first: number, last: number) =>
+      Array.from({ length: last - first + 1 }, (_, index) => `action.${first + index}`);
+
+    it("appends the next page with the listed filters, not the unsubmitted ones", async () => {
+      const nextPage = deferredResponse();
+      const requests = serveLogs(logPage(1, 25, true), logPage(1, 25, true), nextPage.promise);
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+
+      fireEvent.change(screen.getByLabelText("Log search"), { target: { value: "role" } });
+      fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "succeeded" } });
+      fireEvent.click(filterButton());
+      await waitFor(() => expect(requests).toHaveLength(2));
+      await waitFor(() => expect(loadMoreButton().disabled).toBe(false));
+      fireEvent.change(screen.getByLabelText("Log search"), { target: { value: "not submitted" } });
+      fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "failed" } });
+      fireEvent.click(loadMoreButton());
+
+      expect(requests[2]).toBe("limit=25&offset=25&outcome=succeeded&query=role");
+      expect(loadMoreButton().disabled).toBe(true);
+      expect(filterButton().disabled).toBe(true);
+      expect(listedActions()).toEqual(actions(1, 25));
+      // A line above the list would push it down.
+      expect(screen.queryByText("Loading website logs…")).toBeNull();
+
+      nextPage.resolve(logPage(26, 40, false));
+      const countLine = await screen.findByText("Showing 40 entries, newest first");
+      expect(listedActions()).toEqual(actions(1, 40));
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+      expect(document.activeElement).toBe(countLine);
+    });
+
+    it("continues after the rows the server sent and lists a repeated entry once", async () => {
+      const requests = serveLogs(logPage(1, 25, true), logPage(24, 48, true), logPage(49, 50, false));
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+
+      loadMoreButton().focus();
+      fireEvent.click(loadMoreButton());
+      await screen.findByText("Showing 48 entries, newest first");
+      expect(document.activeElement).toBe(loadMoreButton());
+      fireEvent.click(loadMoreButton());
+      await screen.findByText("Showing 50 entries, newest first");
+
+      expect(requests.map((request) => new URLSearchParams(request).get("offset"))).toEqual(["0", "25", "50"]);
+      expect(listedActions()).toEqual(actions(1, 50));
+    });
+
+    it("starts again from the newest entries when the filters change", async () => {
+      const requests = serveLogs(logPage(1, 25, true), logPage(26, 50, true), logPage(3, 3, false));
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+      fireEvent.click(loadMoreButton());
+      await screen.findByText("Showing 50 entries, newest first");
+
+      fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "failed" } });
+      fireEvent.click(filterButton());
+
+      expect(await screen.findByText("Showing 1 entry, newest first")).toBeTruthy();
+      expect(requests[2]).toBe("limit=25&offset=0&outcome=failed");
+      expect(listedActions()).toEqual(["action.3"]);
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    });
+
+    it("shows no count line for an empty list", async () => {
+      serveLogs(logPage(1, 0, false));
+      renderAt("/admin/audit");
+
+      expect(await screen.findByText("No log entries match the current filters.")).toBeTruthy();
+      expect(screen.queryByText(/^Showing/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    });
+
+    it("keeps the rows and the button when a page fails, until a load succeeds", async () => {
+      const failure = () => jsonResponse({ detail: "nope" }, { status: 500 });
+      const retry = deferredResponse();
+      const requests = serveLogs(logPage(1, 25, true), failure(), retry.promise);
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+
+      fireEvent.click(loadMoreButton());
+      const error = await screen.findByRole("alert");
+      expect(listedActions()).toEqual(actions(1, 25));
+      // Where the admin just clicked (AID-814): after the rows, before the count and the button.
+      const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+      expect(screen.getByText("action.25").compareDocumentPosition(error) & follows).toBeTruthy();
+      expect(error.compareDocumentPosition(screen.getByText(/^Showing 25/)) & follows).toBeTruthy();
+      expect(error.compareDocumentPosition(loadMoreButton()) & follows).toBeTruthy();
+      await waitFor(() => expect(loadMoreButton().disabled).toBe(false));
+
+      fireEvent.click(loadMoreButton());
+      expect(requests[2]).toBe("limit=25&offset=25");
+      expect(error.isConnected).toBe(true);
+      retry.resolve(logPage(26, 30, false));
+      await screen.findByText("Showing 30 entries, newest first");
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("shows a failed filter's error at the top, in place of a failed page's", async () => {
+      const failure = () => jsonResponse({ detail: "nope" }, { status: 500 });
+      serveLogs(logPage(1, 25, true), failure(), failure(), failure());
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+      const isAboveRows = () =>
+        Boolean(
+          screen.getByRole("alert").compareDocumentPosition(screen.getByText("action.1")) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        );
+
+      fireEvent.click(loadMoreButton());
+      await screen.findByRole("alert");
+      expect(isAboveRows()).toBe(false);
+
+      fireEvent.click(filterButton());
+      expect(screen.queryByRole("alert")).toBeNull();
+      await screen.findByRole("alert");
+      expect(isAboveRows()).toBe(true);
+
+      fireEvent.click(loadMoreButton());
+      await waitFor(() => expect(isAboveRows()).toBe(false));
+    });
+
+    it.each([
+      ["rows", () => logPage(26, 50, true)],
+      ["error", () => jsonResponse({ detail: "nope" }, { status: 500 })]
+    ])("drops a late answer's %s once newer filters were asked for", async (_kind, lateAnswer) => {
+      const late = deferredResponse();
+      serveLogs(logPage(1, 25, true), late.promise, logPage(60, 61, false));
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+      fireEvent.click(loadMoreButton());
+
+      fireEvent.submit(filterButton().closest("form")!);
+      await screen.findByText("Showing 2 entries, newest first");
+      await act(async () => {
+        late.resolve(lateAnswer());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(listedActions()).toEqual(actions(60, 61));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    });
   });
 });

@@ -9,7 +9,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -725,23 +725,57 @@ function AuditSection() {
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [outcome, setOutcome] = useState<AdminAuditOutcome | "">("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<"list" | "more" | null>(null);
+  // Shown where the admin asked: a failed Load more at the list's foot, a failed list at the top.
+  const [error, setError] = useState<{ from: "list" | "more"; message: string } | null>(null);
+  // The filters of the list on screen, and where its next page starts: after every row the server sent, listed or not.
+  const [listed, setListed] = useState<{
+    hasMore: boolean;
+    nextOffset: number;
+    outcome: AdminAuditOutcome | "";
+    query: string;
+  }>({ hasMore: false, nextOffset: 0, outcome: "", query: "" });
+  // Only the latest request's answer counts.
+  const latestRequestRef = useRef(0);
+  const countRef = useRef<HTMLParagraphElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const wasLoadingMoreRef = useRef(false);
 
   const loadAuditLogs = useCallback(
-    async (requestedQuery: string, requestedOutcome: AdminAuditOutcome | "") => {
-      setIsLoading(true);
-      setError(null);
+    async (query: string, requestedOutcome: AdminAuditOutcome | "", offset = 0) => {
+      const request = ++latestRequestRef.current;
+      const isLatest = () => request === latestRequestRef.current;
+      const from = offset > 0 ? "more" : "list";
+      setLoading(from);
+      if (offset === 0) {
+        setError(null);
+      }
       try {
-        const response = await listAdminAuditLogs({
+        const response = await listAdminAuditLogs({ offset, outcome: requestedOutcome, query });
+        if (!isLatest()) {
+          return;
+        }
+        setError(null);
+        setAuditLogs((current) =>
+          offset === 0
+            ? response.items
+            : // New entries at the top push listed ones into the next page.
+              [...current, ...response.items.filter((item) => !current.some((log) => log.id === item.id))]
+        );
+        setListed({
+          hasMore: response.pagination.hasMore,
+          nextOffset: offset + response.items.length,
           outcome: requestedOutcome,
-          query: requestedQuery
+          query
         });
-        setAuditLogs(response.items);
       } catch (caught) {
-        setError(safeAdminPortalError(caught));
+        if (isLatest()) {
+          setError({ from, message: safeAdminPortalError(caught) });
+        }
       } finally {
-        setIsLoading(false);
+        if (isLatest()) {
+          setLoading(null);
+        }
       }
     },
     []
@@ -751,15 +785,27 @@ function AuditSection() {
     void loadAuditLogs("", "");
   }, [loadAuditLogs]);
 
+  // The button drops focus while it is disabled or once it goes away: give it back, or hand it to the count line.
+  useLayoutEffect(() => {
+    if (wasLoadingMoreRef.current && loading === null && document.activeElement === document.body) {
+      (loadMoreRef.current ?? countRef.current)?.focus({ preventScroll: true });
+    }
+    wasLoadingMoreRef.current = loading === "more";
+  }, [loading]);
+
   function filterLogs(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void loadAuditLogs(searchQuery, outcome);
   }
 
+  const errorStrip = error ? (
+    <div className="notification is-warning is-light" role="alert">{error.message}</div>
+  ) : null;
+
   return (
     <div className="psl-admin-section-stack">
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
-      {isLoading ? (
+      {error?.from === "list" ? errorStrip : null}
+      {loading === "list" ? (
         <p aria-live="polite" className="psl-admin-status" role="status">Loading website logs…</p>
       ) : null}
       <article className="psl-admin-panel">
@@ -796,12 +842,12 @@ function AuditSection() {
               </select>
             </span>
           </label>
-          <button className="button psl-vault-action-button" disabled={isLoading} type="submit">
+          <button className="button psl-vault-action-button" disabled={loading !== null} type="submit">
             Filter logs
           </button>
         </form>
 
-        {!isLoading && auditLogs.length === 0 ? (
+        {loading === null && auditLogs.length === 0 ? (
           <p className="psl-admin-empty">No log entries match the current filters.</p>
         ) : null}
         <div className="psl-admin-audit-list">
@@ -822,6 +868,25 @@ function AuditSection() {
             </div>
           ))}
         </div>
+        {error?.from === "more" ? errorStrip : null}
+        {auditLogs.length > 0 ? (
+          <div className="psl-admin-list-foot">
+            <p aria-live="polite" ref={countRef} tabIndex={-1}>
+              {`Showing ${countLabel(auditLogs.length, "entry", "entries")}, newest first`}
+            </p>
+            {listed.hasMore ? (
+              <button
+                className="button psl-vault-action-button"
+                disabled={loading !== null}
+                onClick={() => void loadAuditLogs(listed.query, listed.outcome, listed.nextOffset)}
+                ref={loadMoreRef}
+                type="button"
+              >
+                Load more
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </article>
     </div>
   );
