@@ -60,7 +60,8 @@ function profileEnvelope({
         opponent: {
           user_id: "user-2",
           username: "embermage",
-          display_name: "Ember Mage"
+          display_name: "Ember Mage",
+          match_id: "match-1"
         },
         message: null
       },
@@ -166,6 +167,7 @@ describe("profile API", () => {
         deckSize: 45,
         opponent: {
           displayName: "Ember Mage",
+          matchId: "match-1",
           username: "embermage"
         },
         seasonName: "League Season Alpha",

@@ -4,10 +4,11 @@ import type { ReactNode } from "react";
 import { MemoryDataRouter } from "../../dataRouter";
 import { switchLocale } from "../../locale";
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 
 import type {
+  ProfileCurrentSeason,
   ProfileDeckSpotlight,
   ProfileLeagueInsights,
   ProfileRecentMatch,
@@ -26,6 +27,7 @@ import {
   DashboardVaultSummaryPanel,
   DashboardWinRateTrend
 } from "../../../src/features/profile/ProfileDashboardPanels";
+import { DashboardSeasonPanel } from "../../../src/features/profile/ProfilePage";
 
 const EMPTY_INSIGHTS: ProfileLeagueInsights = {
   mostPlayedColor: null,
@@ -144,7 +146,58 @@ const WEEK_ONE_PROGRESS: ProfileSeasonProgress = {
   poolProgress: { ownedCardNames: 0, totalCardNames: 281 }
 };
 
+const CURRENT_SEASON: ProfileCurrentSeason = {
+  state: "current",
+  seasonId: "season-1",
+  seasonName: "Spring League",
+  allowedSet: null,
+  allowedSetDisplay: "Foundations (FDN)",
+  startDate: "2026-06-06",
+  deckSize: 40,
+  participantLimit: 8,
+  currentRecord: "0-0",
+  currentStanding: null,
+  currentWinRate: "0%",
+  packsRemaining: null,
+  opponent: { userId: "user-2", username: "ember", displayName: "Ember Mage", matchId: "match-1" },
+  hasBye: false,
+  message: null,
+  seasonProgress: WEEK_ONE_PROGRESS,
+  runningSeasonName: null
+};
+
+function thisWeekText(overrides: Partial<ProfileCurrentSeason>): string | null | undefined {
+  render(<DashboardSeasonPanel summary={{ ...CURRENT_SEASON, ...overrides }} />);
+  expect(screen.queryByText("Next Opponent")).toBeNull();
+  return screen.getByText("This week").nextElementSibling?.textContent;
+}
+
 describe("profile dashboard panels", () => {
+  it.each([
+    ["no result yet", UPCOMING, "vs Ember Mage · No result yet"],
+    ["a win", {}, "vs Ember Mage · W 2-1"],
+    ["a loss", { result: "L", gameWins: 0, gameLosses: 2 }, "vs Ember Mage · L 0-2"],
+    ["a forfeit win", { isForfeit: true, gameWins: 2, gameLosses: 0 }, "vs Ember Mage · W Forfeit"],
+    ["a forfeit loss", { result: "L", isForfeit: true, gameWins: 0, gameLosses: 2 }, "vs Ember Mage · L Forfeit"]
+  ] satisfies [string, Partial<ProfileSeasonMatch>, string][])(
+    "shows this week's opponent with %s (#708)",
+    (_state, match, text) => {
+      // Another week's result never shows here.
+      const matches = [seasonMatch({ matchId: "match-0", result: "L", gameWins: 1, gameLosses: 2 }), seasonMatch(match)];
+      expect(thisWeekText({ seasonProgress: { ...WEEK_ONE_PROGRESS, matches } })).toBe(text);
+    }
+  );
+
+  it("shows this week's opponent alone when the season's matches don't list the match (#708)", () => {
+    expect(thisWeekText({ seasonProgress: { ...WEEK_ONE_PROGRESS, matches: [] } })).toBe("vs Ember Mage");
+  });
+
+  it("shows a bye, or no match, under This week (#708)", () => {
+    expect(thisWeekText({ opponent: null, hasBye: true })).toBe("Bye this week");
+    cleanup();
+    expect(thisWeekText({ opponent: null })).toBe("Not available");
+  });
+
   it("shows the vault summary from the profile's vault_summary and hides an unknown value", () => {
     switchLocale("en-US");
     const { unmount } = render(

@@ -27,6 +27,7 @@ from app.modules.seasons.models import (
     Season,
     SeasonMatch,
     SeasonMatchResult,
+    SeasonMatchStatus,
     SeasonParticipant,
     SeasonParticipantStatus,
     SeasonPlayoffBracket,
@@ -93,6 +94,7 @@ class ProfileOpponentSummary:
     user_id: uuid.UUID
     username: str
     display_name: str | None
+    match_id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -417,22 +419,41 @@ async def _load_upcoming_season(db: ProfileDbSession, *, today: date) -> Season 
     return cast(Season | None, result.scalars().first())
 
 
-async def _load_regular_schedule(
+async def _load_published_schedule(
     db: ProfileDbSession,
     *,
     season_id: uuid.UUID,
+    kind: SeasonScheduleKind = SeasonScheduleKind.REGULAR_SEASON,
 ) -> SeasonSchedule | None:
     result = await db.execute(
         select(SeasonSchedule).where(
             SeasonSchedule.season_id == season_id,
-            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.kind == kind,
             SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
         )
     )
     return cast(SeasonSchedule | None, result.scalars().first())
 
 
-async def _load_regular_schedule_context(
+async def _load_schedule_rounds(
+    db: ProfileDbSession, *, schedule_id: uuid.UUID
+) -> tuple[SeasonScheduleRound, ...]:
+    result = await db.execute(
+        select(SeasonScheduleRound)
+        .where(SeasonScheduleRound.schedule_id == schedule_id)
+        .order_by(SeasonScheduleRound.round_number.asc())
+    )
+    return tuple(cast(list[SeasonScheduleRound], result.scalars().all()))
+
+
+async def _load_schedule_matches(
+    db: ProfileDbSession, *, schedule_id: uuid.UUID
+) -> tuple[SeasonMatch, ...]:
+    result = await db.execute(select(SeasonMatch).where(SeasonMatch.schedule_id == schedule_id))
+    return tuple(cast(list[SeasonMatch], result.scalars().all()))
+
+
+async def _load_schedule_context(
     db: ProfileDbSession,
     *,
     schedule_id: uuid.UUID,
@@ -443,11 +464,7 @@ async def _load_regular_schedule_context(
     tuple[SeasonMatch, ...],
     tuple[SeasonMatchResult, ...],
 ]:
-    round_result = await db.execute(
-        select(SeasonScheduleRound)
-        .where(SeasonScheduleRound.schedule_id == schedule_id)
-        .order_by(SeasonScheduleRound.round_number.asc())
-    )
+    rounds = await _load_schedule_rounds(db, schedule_id=schedule_id)
     participant_result = await db.execute(
         select(SeasonParticipant, User)
         .join(User, SeasonParticipant.user_id == User.id)
@@ -457,16 +474,14 @@ async def _load_regular_schedule_context(
         )
         .order_by(User.username.asc())
     )
-    match_result = await db.execute(
-        select(SeasonMatch).where(SeasonMatch.schedule_id == schedule_id)
-    )
+    matches = await _load_schedule_matches(db, schedule_id=schedule_id)
     outcome_result = await db.execute(
         select(SeasonMatchResult).where(SeasonMatchResult.schedule_id == schedule_id)
     )
     return (
-        tuple(cast(list[SeasonScheduleRound], round_result.scalars().all())),
+        rounds,
         tuple(cast(list[tuple[SeasonParticipant, User]], participant_result.all())),
-        tuple(cast(list[SeasonMatch], match_result.scalars().all())),
+        matches,
         tuple(cast(list[SeasonMatchResult], outcome_result.scalars().all())),
     )
 
@@ -481,7 +496,12 @@ def _find_opponent(
     if current_round is None:
         return None
     for match in matches:
-        if match.round_id != current_round.id or match.is_bye:
+        if (
+            match.round_id != current_round.id
+            or match.is_bye
+            # A cancelled match will not be played.
+            or match.status is SeasonMatchStatus.CANCELLED
+        ):
             continue
         if match.player_one_user_id == user_id and match.player_two_user_id is not None:
             opponent = users_by_id.get(match.player_two_user_id)
@@ -490,6 +510,7 @@ def _find_opponent(
                     user_id=opponent.id,
                     username=opponent.username,
                     display_name=opponent.display_name,
+                    match_id=match.id,
                 )
         if match.player_two_user_id == user_id and match.player_one_user_id is not None:
             opponent = users_by_id.get(match.player_one_user_id)
@@ -498,6 +519,7 @@ def _find_opponent(
                     user_id=opponent.id,
                     username=opponent.username,
                     display_name=opponent.display_name,
+                    match_id=match.id,
                 )
     return None
 
@@ -627,13 +649,13 @@ async def _build_current_season(
             return await _upcoming_season_summary(db, upcoming, running_season_name=season.name)
         return CurrentSeasonSummary(state="not_participating", message="Not participating.")
 
-    schedule = await _load_regular_schedule(db, season_id=season.id)
+    schedule = await _load_published_schedule(db, season_id=season.id)
     standings: tuple[StandingRow, ...] = ()
     current_round: SeasonScheduleRound | None = None
     opponent: ProfileOpponentSummary | None = None
     has_bye = False
     if schedule is not None:
-        rounds, participants, matches, results = await _load_regular_schedule_context(
+        rounds, participants, matches, results = await _load_schedule_context(
             db,
             schedule_id=schedule.id,
             season_id=season.id,
@@ -643,6 +665,16 @@ async def _build_current_season(
             matches=matches,
             results=results,
         )
+        playoff_schedule: SeasonSchedule | None = None
+        if season.season_end_date is not None and today > season.season_end_date:
+            # The regular season is over, so this week is the published bracket's round.
+            rounds, matches = (), ()
+            playoff_schedule = await _load_published_schedule(
+                db, season_id=season.id, kind=SeasonScheduleKind.PLAYOFF
+            )
+            if playoff_schedule is not None:
+                rounds = await _load_schedule_rounds(db, schedule_id=playoff_schedule.id)
+                matches = await _load_schedule_matches(db, schedule_id=playoff_schedule.id)
         current_round = _current_round(rounds, now=now)
         users_by_id = {user.id: user for _participant, user in participants}
         opponent = _find_opponent(
@@ -655,6 +687,19 @@ async def _build_current_season(
             match.round_id == current_round.id and match.is_bye and match.bye_user_id == user_id
             for match in matches
         )
+        if playoff_schedule is not None and current_round is not None and opponent is None:
+            # The playoffs store no bye: a seed with one has its first bracket match in a later round.
+            first_round_result = await db.execute(
+                select(func.min(SeasonPlayoffMatch.round_number)).where(
+                    SeasonPlayoffMatch.schedule_id == playoff_schedule.id,
+                    or_(
+                        SeasonPlayoffMatch.player_one_user_id == user_id,
+                        SeasonPlayoffMatch.player_two_user_id == user_id,
+                    ),
+                )
+            )
+            first_round = cast(int | None, first_round_result.scalar_one())
+            has_bye = first_round is not None and first_round > current_round.round_number
 
     current_row = next((row for row in standings if row.user.id == user_id), None)
     standing_display = (
@@ -711,13 +756,13 @@ async def _build_league_stats(
         ]
     ] = []
     for season in seasons:
-        schedule = await _load_regular_schedule(db, season_id=season.id)
+        schedule = await _load_published_schedule(db, season_id=season.id)
         if schedule is None:
             continue
         season_contexts.append(
             (
                 season,
-                *await _load_regular_schedule_context(
+                *await _load_schedule_context(
                     db,
                     schedule_id=schedule.id,
                     season_id=season.id,

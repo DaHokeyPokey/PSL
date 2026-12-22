@@ -4678,6 +4678,12 @@
             ],
             "title": "Display Name"
           },
+          "match_id": {
+            "description": "This week's match, listed in season_progress.",
+            "format": "uuid",
+            "title": "Match Id",
+            "type": "string"
+          },
           "user_id": {
             "format": "uuid",
             "title": "User Id",
@@ -4691,7 +4697,8 @@
         "required": [
           "user_id",
           "username",
-          "display_name"
+          "display_name",
+          "match_id"
         ],
         "title": "ProfileOpponentResponse",
         "type": "object"

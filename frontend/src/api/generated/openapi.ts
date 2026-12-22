@@ -3688,6 +3688,12 @@ export interface components {
             /** Display Name */
             display_name: string | null;
             /**
+             * Match Id
+             * Format: uuid
+             * @description This week's match, listed in season_progress.
+             */
+            match_id: string;
+            /**
              * User Id
              * Format: uuid
              */

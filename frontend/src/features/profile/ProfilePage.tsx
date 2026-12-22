@@ -50,7 +50,8 @@ import {
   DashboardStreakPanel,
   DashboardVaultSummaryPanel,
   DashboardWinRateTrend,
-  LeagueStat
+  LeagueStat,
+  seasonMatchResult
 } from "./ProfileDashboardPanels";
 
 const PROFILE_TITLE_PLACEHOLDER = "Title";
@@ -1305,7 +1306,16 @@ function ProfileNotificationsPanel({
   );
 }
 
-function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
+function thisWeekText({ hasBye, opponent, seasonProgress }: ProfileCurrentSeason): string {
+  if (!opponent) {
+    return hasBye ? "Bye this week" : "Not available";
+  }
+  const versus = `vs ${playerName(opponent)}`;
+  const match = seasonProgress?.matches.find((candidate) => candidate.matchId === opponent.matchId);
+  return match ? `${versus} · ${seasonMatchResult(match)}` : versus;
+}
+
+export function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
   if (summary.state === "none" || summary.state === "not_participating") {
     return (
       <article className="psl-profile-season-panel psl-profile-season-panel-empty">
@@ -1372,12 +1382,7 @@ function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
             />
           ) : null}
           <LeagueStat label="Standing" value={summary.currentStanding ?? "Not available"} />
-          <LeagueStat
-            label="Next Opponent"
-            value={
-              summary.opponent ? playerName(summary.opponent) : summary.hasBye ? "Bye this week" : "Not available"
-            }
-          />
+          <LeagueStat label="This week" value={thisWeekText(summary)} />
           <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
           <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
           <LeagueStat label="Packs Remaining" value={summary.packsRemaining ?? "Not available"} />

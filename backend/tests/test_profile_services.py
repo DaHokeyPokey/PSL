@@ -42,6 +42,7 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffMatch,
     SeasonResultSubmission,
     SeasonSchedule,
     SeasonScheduleKind,
@@ -714,6 +715,7 @@ def test_profile_current_season_marks_this_rounds_bye_and_keeps_the_opponent() -
     assert playing.opponent is not None
     assert playing.opponent.user_id == rival.id
     assert playing.opponent.display_name == "Rival"
+    assert playing.opponent.match_id == matches[0].id
 
 
 def test_admin_profile_current_season_links_upcoming_without_participation() -> None:
@@ -2692,6 +2694,7 @@ _SEASON_PROGRESS_MODELS: tuple[Any, ...] = (
     SeasonSchedule,
     SeasonScheduleRound,
     SeasonMatch,
+    SeasonPlayoffMatch,
     SeasonMatchResult,
     SeasonResultSubmission,
     SeasonDeck,
@@ -2856,7 +2859,9 @@ def _season_progress_world(
         dana=dana,
         seats=seats,
         weeks=weeks,
+        playoff=playoff,
         semifinal=semifinal,
+        final=final,
         old_week=old_week,
     )
 
@@ -3376,6 +3381,157 @@ def test_current_season_progress_in_week_one_lists_the_upcoming_weeks_with_no_re
     assert progress.pool_progress == profile_dashboard.ProfilePoolProgress(
         owned_card_names=2, total_card_names=4
     )
+
+
+@pytest.mark.parametrize(
+    "result_status",
+    [None, SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT],
+)
+def test_this_weeks_opponent_names_the_match_the_page_reads_the_result_from(
+    result_status: SeasonMatchResultStatus | None,
+) -> None:
+    world = _season_progress_world()
+    week_one = _world_match(world, world.weeks[0], world.ash)
+    week_two = _world_match(world, world.weeks[1], world.bree)
+    _store_rows(world, week_one, week_two)
+    if result_status is not None:
+        _store_rows(
+            world,
+            _world_result(world, week_one, winner=world.me, games=(2, 1), status=result_status),
+        )
+
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 8, 12, 0, tzinfo=UTC))
+
+    assert summary.opponent == profile_services.ProfileOpponentSummary(
+        user_id=world.ash.id, username="ash", display_name="Ash", match_id=week_one.id
+    )
+    assert summary.season_progress is not None
+    [this_week] = [
+        row for row in summary.season_progress.matches if row.match_id == summary.opponent.match_id
+    ]
+    assert (this_week.record is not None) is (result_status is not None)
+
+
+def _world_this_week(
+    world: SimpleNamespace, now: datetime, player: User | None = None
+) -> tuple[uuid.UUID | None, bool]:
+    summary = _build_world_current_season(world, now=now, user_id=(player or world.me).id)
+    return (summary.opponent.match_id if summary.opponent else None, summary.has_bye)
+
+
+def test_this_week_starts_with_week_one_at_new_yorks_midnight_on_the_season_start_date() -> None:
+    # Round one starts on the season start date, as generated schedules set it.
+    world = _season_progress_world()
+    week_one = _world_match(world, world.weeks[0], world.ash)
+    _store_rows(world, week_one)
+    last_minute = datetime(2026, 6, 6, 3, 59, tzinfo=UTC)
+
+    before = _build_world_current_season(world, now=last_minute)
+    assert (before.state, before.opponent, before.has_bye) == ("upcoming", None, False)
+
+    started = _build_world_current_season(world, now=last_minute + timedelta(minutes=1))
+    assert started.state == "current"
+    assert started.opponent is not None
+    assert (started.opponent.user_id, started.opponent.match_id) == (world.ash.id, week_one.id)
+    assert started.has_bye is False
+
+
+def test_a_cancelled_match_is_not_this_weeks_match() -> None:
+    world = _season_progress_world()
+    cancelled = _world_match(world, world.weeks[0], world.ash)
+    cancelled.status = SeasonMatchStatus.CANCELLED
+    _store_rows(world, cancelled)
+
+    assert _world_this_week(world, datetime(2026, 6, 8, 12, 0, tzinfo=UTC)) == (None, False)
+
+
+def test_this_week_after_the_season_end_date_is_the_current_playoff_round() -> None:
+    world = _season_progress_world()
+    # The playoffs start on July 11.
+    world.season.season_end_date = date(2026, 7, 8)
+    last_week = _world_match(world, world.weeks[4], world.ash)
+    semifinal = _world_match(world, world.semifinal, world.dana)
+    _store_rows(
+        world,
+        last_week,
+        semifinal,
+        _world_result(world, last_week, winner=world.me, games=(2, 0)),
+        _world_result(world, semifinal, winner=world.dana, games=(0, 2)),
+    )
+    # New York's midnight ends the season end date.
+    last_minute = datetime(2026, 7, 9, 3, 59, tzinfo=UTC)
+    final_week = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)
+
+    assert _world_this_week(world, last_minute) == (last_week.id, False)
+    assert _world_this_week(world, last_minute + timedelta(minutes=1)) == (semifinal.id, False)
+    # The Final has no match for the player yet.
+    assert _world_this_week(world, final_week) == (None, False)
+
+    final = _world_match(world, world.final, world.cole)
+    _store_rows(world, final)
+    assert _world_this_week(world, final_week) == (final.id, False)
+    # The Standing still reads the regular season only (D-131).
+    summary = _build_world_current_season(world, now=final_week)
+    assert (summary.current_standing, summary.current_record) == ("1st of 5", "1-1")
+
+    # A bracket reopened to draft is not published.
+    world.playoff.status = SeasonScheduleStatus.DRAFT
+    _store_rows(world)
+    assert _world_this_week(world, final_week) == (None, False)
+
+
+def test_a_seed_waiting_for_a_later_playoff_round_has_a_bye_this_week() -> None:
+    world = _season_progress_world()
+    world.season.season_end_date = date(2026, 7, 8)
+    third_round = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=world.playoff.id,
+        round_number=3,
+        label="Placement",
+        round_start_date=date(2026, 7, 25),
+    )
+
+    def bracket_match(
+        number: int, round_record: SeasonScheduleRound, one: User, two: User | None = None
+    ) -> SeasonPlayoffMatch:
+        return SeasonPlayoffMatch(
+            id=uuid.uuid4(),
+            bracket_id=uuid.uuid4(),
+            schedule_id=world.playoff.id,
+            round_id=round_record.id,
+            round_number=round_record.round_number,
+            match_number=number,
+            label=round_record.label,
+            bracket_stage="championship",
+            player_one_user_id=one.id,
+            player_two_user_id=two.id if two is not None else None,
+        )
+
+    # Bree and Cole play the first round; the top seed waits in the second for the winner.
+    waiting = bracket_match(2, world.final, world.me)
+    _store_rows(world, third_round, bracket_match(1, world.semifinal, world.bree, world.cole))
+    _store_rows(world, waiting)
+    round_one = datetime(2026, 7, 13, 12, 0, tzinfo=UTC)
+    round_two = datetime(2026, 7, 20, 12, 0, tzinfo=UTC)
+
+    assert _world_this_week(world, round_one) == (None, True)
+    # Dana is not in the bracket.
+    assert _world_this_week(world, round_one, world.dana) == (None, False)
+    # Cole is out, and the top seed's own round has begun without an opponent.
+    assert _world_this_week(world, round_two, world.cole) == (None, False)
+    assert _world_this_week(world, round_two) == (None, False)
+
+    # Bree won. Cole sits out this round and plays for a place in the next: no bye.
+    waiting.player_two_user_id = world.bree.id
+    second_match = _world_match(world, world.final, world.bree)
+    _store_rows(world, second_match, bracket_match(3, third_round, world.cole))
+    assert _world_this_week(world, round_two) == (second_match.id, False)
+    assert _world_this_week(world, round_two, world.cole) == (None, False)
+
+    # A bracket reopened to draft is not published.
+    world.playoff.status = SeasonScheduleStatus.DRAFT
+    _store_rows(world)
+    assert _world_this_week(world, round_one) == (None, False)
 
 
 def _season_progress_statement_count(world: SimpleNamespace) -> int:

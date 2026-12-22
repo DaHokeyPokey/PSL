@@ -55,6 +55,7 @@ class ProfileOpponentResponse(BaseModel):
     user_id: uuid.UUID
     username: str
     display_name: str | None
+    match_id: uuid.UUID = Field(description="This week's match, listed in season_progress.")
 
     @classmethod
     def from_summary(cls, summary: ProfileOpponentSummary) -> Self:
@@ -62,6 +63,7 @@ class ProfileOpponentResponse(BaseModel):
             user_id=summary.user_id,
             username=summary.username,
             display_name=summary.display_name,
+            match_id=summary.match_id,
         )
 
 

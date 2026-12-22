@@ -21,6 +21,8 @@ export interface ProfileOpponentSummary {
   userId: string;
   username: string;
   displayName: string | null;
+  // This week's match, listed in seasonProgress.matches.
+  matchId: string;
 }
 
 export interface ProfileCurrentSeason {
@@ -562,7 +564,8 @@ function normalizeOpponent(value: unknown): ProfileOpponentSummary {
   return {
     userId: readString(opponent, "user_id", INVALID_PROFILE_RESPONSE),
     username: readString(opponent, "username", INVALID_PROFILE_RESPONSE),
-    displayName: readNullableString(opponent, "display_name")
+    displayName: readNullableString(opponent, "display_name"),
+    matchId: readString(opponent, "match_id", INVALID_PROFILE_RESPONSE)
   };
 }
 
