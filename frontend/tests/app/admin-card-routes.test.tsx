@@ -262,12 +262,16 @@ describe("Admin sync routes", () => {
     expect(screen.queryByText("The request could not be completed. Please try again.")).toBeNull();
   });
 
-  it("loads Scryfall status but disables manual sync for users with read-only permission", async () => {
+  it.each([
+    // Idle: only the missing permission can disable the button.
+    { statusResponse: syncStatusResponse, title: "Ready" },
+    // Running: the permission reason wins over the "already running" one.
+    { statusResponse: runningSyncStatusResponse, title: "Sync running" }
+  ])("disables manual sync for read-only users when the title is $title", async ({ statusResponse, title }) => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["member"], ["scryfall_sync.read"]))
-      // A running sync: the permission reason still wins over the "already running" one.
-      .mockResolvedValueOnce(runningSyncStatusResponse());
+      .mockResolvedValueOnce(statusResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/admin/scryfall-sync");
@@ -277,6 +281,7 @@ describe("Admin sync routes", () => {
     });
     expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
     expect(screen.getByText("Started May 25, 2026, 8:00 AM EDT - Finished May 25, 2026, 8:02 AM EDT")).toBeTruthy();
+    expect(screen.getByText(title)).toBeTruthy();
     const button = screen.getByRole("button", {
       description: "You can view sync status but not start a sync.",
       name: "Run sync"
