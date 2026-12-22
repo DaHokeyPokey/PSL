@@ -38,6 +38,7 @@ import { playerName } from "../../app/playerName";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useDialogFocus } from "../../components/useDialogFocus";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import {
   DashboardDeckSpotlightPanel,
@@ -112,6 +113,11 @@ export function ProfilePage() {
   const [profilePictureFileName, setProfilePictureFileName] = useState("");
   const [isUploadingProfilePicture, setIsUploadingProfilePicture] = useState(false);
   const [isRemovingProfilePicture, setIsRemovingProfilePicture] = useState(false);
+  const pictureDialog = useDialogFocus({
+    isOpen: isProfilePictureDialogOpen,
+    isPending: isUploadingProfilePicture || isRemovingProfilePicture,
+    onClose: closeProfilePictureDialog
+  });
   const navigate = useNavigate();
   const [activeView, setActiveView] = useState<ProfileView>("dashboard");
   const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
@@ -569,6 +575,12 @@ export function ProfilePage() {
     setProfilePictureFileName(file?.name ?? "");
   }
 
+  function closeProfilePictureDialog() {
+    setProfilePictureFile(null);
+    setProfilePictureFileName("");
+    setIsProfilePictureDialogOpen(false);
+  }
+
   function handleUploadProfilePicture() {
     const file = profilePictureFile;
     if (!file) {
@@ -627,9 +639,7 @@ export function ProfilePage() {
       return null;
     }
     setProfile(updatedProfile);
-    setProfilePictureFile(null);
-    setProfilePictureFileName("");
-    setIsProfilePictureDialogOpen(false);
+    closeProfilePictureDialog();
     syncSessionUser(updatedProfile);
     return undefined;
   }
@@ -864,23 +874,30 @@ export function ProfilePage() {
         </div>
       </div>
       {isProfilePictureDialogOpen ? (
-        <div className="psl-profile-picture-modal-backdrop">
+        <div
+          className="psl-profile-picture-modal-backdrop"
+          // A stray click on the backdrop would drop focus to the page, out of reach of Escape and Tab.
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              event.preventDefault();
+            }
+          }}
+        >
           <section
             aria-labelledby="profile-picture-dialog-heading"
             aria-modal="true"
             className="psl-profile-picture-modal"
+            onKeyDown={pictureDialog.handleKeyDown}
+            ref={pictureDialog.dialogRef}
             role="dialog"
+            tabIndex={-1}
           >
             <div className="psl-profile-picture-modal-header">
               <h2 id="profile-picture-dialog-heading">Edit Profile Picture</h2>
               <button
                 aria-label="Close profile picture editor"
                 className="psl-profile-picture-modal-close"
-                onClick={() => {
-                  setProfilePictureFile(null);
-                  setProfilePictureFileName("");
-                  setIsProfilePictureDialogOpen(false);
-                }}
+                onClick={closeProfilePictureDialog}
                 type="button"
               >
                 X
