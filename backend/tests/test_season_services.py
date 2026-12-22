@@ -30,6 +30,7 @@ def test_season_service_facade_reexports_domain_functions() -> None:
                 "decline_current_user_season_invite",
                 "decline_season_invite",
                 "list_season_participants",
+                "lookup_season_invite",
                 "remove_season_participant",
                 "search_season_invite_candidates",
                 "send_season_invite",

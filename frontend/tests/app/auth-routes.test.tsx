@@ -2053,6 +2053,31 @@ function sessionAwareFetch({ loggedIn }: { loggedIn: boolean }): typeof fetch {
       return notificationsResponse();
     }
 
+    // The season invite page reads its link's invite first (#754).
+    if (url === "/api/v1/seasons/invites/lookup" && method === "POST") {
+      return jsonResponse({
+        invite: {
+          status: "pending",
+          expires_at: "2099-06-08T12:00:00Z",
+          invited_by_display_name: "Commander",
+          season: {
+            id: "season-1",
+            name: "Friday Sealed",
+            set_code: "tst",
+            season_start_date: null,
+            season_end_date: null,
+            playoff_start_date: null,
+            playoff_end_date: null,
+            active_player_count: 1,
+            participant_limit: 8,
+            initial_pack_count: 6,
+            joining_open: true,
+            is_full: false
+          }
+        }
+      });
+    }
+
     throw new Error(`Unexpected request: ${method} ${url}`);
   }) as unknown as typeof fetch;
 }

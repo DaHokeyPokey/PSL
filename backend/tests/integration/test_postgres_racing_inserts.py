@@ -16,6 +16,9 @@ the same new Vault row never fail with a server error (#639): the pool write and
 put their copies on the row that is there, and the Vault save or import that comes second gets
 the stale-Vault refusal.
 
+Two Accepts of one invite in a full season queue on the season row, and the later one finds the
+earlier one's capacity notices, so each commissioner is told once (#843).
+
 test_postgres.py drops the schema when its module finishes, so this module migrates it again
 first, then drops it the same way when it finishes.
 """
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -35,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import Settings
 from app.core.security import utc_now
 from app.db import session as db_session
-from app.modules.audit.models import AuditOutcome
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting
@@ -44,15 +48,21 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, SeasonDeck
 from app.modules.imports.domain import SourceSection
 from app.modules.profile import services as profile_services
+from app.modules.seasons import membership as season_membership
 from app.modules.seasons import results as result_services
 from app.modules.seasons.models import (
+    Notification,
+    NotificationType,
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
     SeasonStatus,
 )
+from app.modules.seasons.shared import SeasonInviteCapacityError, season_invite_token_hash
 from app.modules.users.models import User
 from app.modules.vault import profile_vault
 from app.modules.vault import services as vault_services
@@ -856,5 +866,107 @@ def test_a_season_end_adding_a_card_a_vault_save_just_added_puts_its_copies_on_t
             world.card: (5, 0),
             world.other: (1, 0),
         }
+
+    integration_loop.run_until_complete(scenario())
+
+
+async def _full_season_invite_world() -> SimpleNamespace:
+    """A season held full by one member, two active commissioners, and a pending invite (#843)."""
+    commissioner, co_commissioner, member, invitee = _user(), _user(), _user(), _user()
+    season = Season(
+        id=uuid4(),
+        name=f"Full Season {uuid4().hex[:12]}",
+        status=SeasonStatus.SCHEDULED,
+        created_by_user_id=commissioner.id,
+        season_start_date=date(2099, 6, 6),
+        season_end_date=date(2099, 8, 29),
+        playoff_start_date=date(2099, 9, 5),
+        playoff_end_date=date(2099, 9, 12),
+        participant_limit=1,
+        include_commissioner_as_member=False,
+    )
+    seats = [
+        SeasonParticipant(
+            id=uuid4(),
+            season_id=season.id,
+            user_id=user.id,
+            role=role,
+            status=SeasonParticipantStatus.ACTIVE,
+        )
+        for user, role in (
+            (commissioner, SeasonParticipantRole.COMMISSIONER),
+            (co_commissioner, SeasonParticipantRole.COMMISSIONER),
+            (member, SeasonParticipantRole.MEMBER),
+        )
+    ]
+    raw_token = f"capacity-{uuid4().hex}"
+    invite = SeasonInvite(
+        id=uuid4(),
+        season_id=season.id,
+        invitee_user_id=invitee.id,
+        invited_by_user_id=commissioner.id,
+        token_hash=season_invite_token_hash(raw_token),
+        status=SeasonInviteStatus.PENDING,
+        expires_at=utc_now() + timedelta(days=7),
+        sent_at=utc_now(),
+    )
+    await _seed(commissioner, co_commissioner, member, invitee, season, *seats, invite)
+    return SimpleNamespace(
+        commissioner_ids=sorted([commissioner.id, co_commissioner.id]),
+        invite=invite,
+        invitee=invitee,
+        raw_token=raw_token,
+    )
+
+
+def test_two_accepts_of_one_invite_in_a_full_season_tell_each_commissioner_once(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        world = await _full_season_invite_world()
+        held = _hold_the_first(monkeypatch, season_membership, "invite.accept")
+
+        # The email link's Accept, and Profile's while the first still holds the season.
+        first, second = await _race(
+            _run(
+                season_membership.accept_season_invite,
+                actor_user_id=world.invitee.id,
+                raw_invite_token=world.raw_token,
+            ),
+            _run(
+                season_membership.accept_current_user_season_invite,
+                actor_user_id=world.invitee.id,
+                invite_id=world.invite.id,
+            ),
+            held,
+        )
+
+        assert isinstance(first, SeasonInviteCapacityError), first
+        assert isinstance(second, SeasonInviteCapacityError), second
+        async with db_session.get_sessionmaker()() as db:
+            told = await db.scalars(
+                select(Notification.user_id).where(
+                    Notification.type == NotificationType.INVITE_CAPACITY_FAILED,
+                    Notification.resource_id == world.invite.id,
+                )
+            )
+            assert sorted(told) == world.commissioner_ids
+            # Each attempt keeps its refusal.
+            refusals = await db.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.action == "invite.accept",
+                    AuditLog.resource_id == world.invite.id,
+                    AuditLog.outcome == AuditOutcome.DENIED,
+                )
+            )
+            assert refusals == 2
+            status = await db.scalar(
+                select(SeasonInvite.status).where(SeasonInvite.id == world.invite.id)
+            )
+            assert status is SeasonInviteStatus.PENDING
 
     integration_loop.run_until_complete(scenario())

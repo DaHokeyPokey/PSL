@@ -13,6 +13,8 @@ interface AuthResultCardProps {
   // In place of the tone's own.
   icon?: LucideIcon;
   message: ReactNode;
+  // Under the app navbar, whose page title is the h1 (#684), as on the season invite page (#754).
+  pageTitled?: boolean;
   title: string;
   // None shows no icon.
   tone?: keyof typeof TONE_ICONS;
@@ -20,12 +22,12 @@ interface AuthResultCardProps {
 
 // The page that replaces a finished sign-in form (#752) or a page that can't show (#753): what happened and the next
 // step. Its heading takes the focus, so a screen reader reads it and no toast is needed.
-export function AuthResultCard({ children, icon, message, title, tone }: AuthResultCardProps) {
+export function AuthResultCard({ children, icon, message, pageTitled, title, tone }: AuthResultCardProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const { pathname } = useLocation();
   const isInWindow = isViewerWindowPath(pathname);
   // A window's title is its h1.
-  const Heading = isInWindow ? "h2" : "h1";
+  const Heading = isInWindow || pageTitled ? "h2" : "h1";
   const Icon = icon ?? (tone && TONE_ICONS[tone]);
 
   useEffect(() => {

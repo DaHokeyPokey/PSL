@@ -1973,6 +1973,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/seasons/invites/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lookup Season Invite */
+        post: operations["lookup_season_invite_api_v1_seasons_invites_lookup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/seasons/notifications": {
         parameters: {
             query?: never;
@@ -4992,6 +5009,58 @@ export interface components {
         /** SeasonInviteEnvelope */
         SeasonInviteEnvelope: {
             invite: components["schemas"]["SeasonInviteResponse"];
+        };
+        /** SeasonInviteLookupEnvelope */
+        SeasonInviteLookupEnvelope: {
+            /** @description Null when the invite is for another account, which learns nothing else about it. */
+            invite: components["schemas"]["SeasonInviteLookupResponse"] | null;
+        };
+        /** SeasonInviteLookupResponse */
+        SeasonInviteLookupResponse: {
+            /**
+             * Canceled By Display Name
+             * @description Who cancelled a cancelled invite; null for any other, or when unknown.
+             */
+            canceled_by_display_name: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Invited By Display Name */
+            invited_by_display_name: string;
+            season: components["schemas"]["SeasonInviteLookupSeasonResponse"];
+            status: components["schemas"]["SeasonInviteStatus"];
+        };
+        /** SeasonInviteLookupSeasonResponse */
+        SeasonInviteLookupSeasonResponse: {
+            /** Active Player Count */
+            active_player_count: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Initial Pack Count */
+            initial_pack_count: number;
+            /** Is Full */
+            is_full: boolean;
+            /** Joining Open */
+            joining_open: boolean;
+            /** Name */
+            name: string;
+            /** Participant Limit */
+            participant_limit: number;
+            /** Playoff End Date */
+            playoff_end_date: string | null;
+            /** Playoff Start Date */
+            playoff_start_date: string | null;
+            /** Season End Date */
+            season_end_date: string | null;
+            /** Season Start Date */
+            season_start_date: string | null;
+            /** Set Code */
+            set_code: string | null;
         };
         /** SeasonInviteResponse */
         SeasonInviteResponse: {
@@ -21166,6 +21235,129 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeasonInviteEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    lookup_season_invite_api_v1_seasons_invites_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeasonInviteTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonInviteLookupEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

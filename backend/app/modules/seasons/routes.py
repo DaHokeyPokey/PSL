@@ -76,6 +76,7 @@ from app.modules.seasons.schemas import (
     SeasonInviteCandidateSearchResponse,
     SeasonInviteCreateRequest,
     SeasonInviteEnvelope,
+    SeasonInviteLookupEnvelope,
     SeasonInviteTokenRequest,
     SeasonListResponse,
     SeasonParticipantsResponse,
@@ -326,6 +327,24 @@ async def search_selected_set_cards(
     except card_services.SelectedSetBrowseServiceError as exc:
         _raise_card_api_error(exc)
     return CardSearchResponse.from_page(page)
+
+
+@router.post("/invites/lookup", response_model=SeasonInviteLookupEnvelope)
+async def lookup_season_invite(
+    payload: SeasonInviteTokenRequest,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: season_services.SeasonDbSession = Depends(get_db_session),
+) -> SeasonInviteLookupEnvelope:
+    # The token stays in the body, as for accept and decline. Read-only (#751, #754).
+    try:
+        result = await season_services.lookup_season_invite(
+            db,
+            actor_user_id=context.user.id,
+            raw_invite_token=payload.token,
+        )
+    except season_services.SeasonServiceError as exc:
+        _raise_api_error(exc)
+    return SeasonInviteLookupEnvelope.from_result(result)
 
 
 @router.post("/invites/accept", response_model=SeasonInviteEnvelope)

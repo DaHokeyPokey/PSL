@@ -3,13 +3,18 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import Select
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 from app.db.session import get_db_session
 from app.main import app
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
 from app.modules.auth.email import LocalEmailPreviewSender
 from app.modules.cards.models import ScryfallSet
@@ -17,8 +22,11 @@ from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
     Notification,
+    NotificationStatus,
+    NotificationType,
     Season,
     SeasonInvite,
+    SeasonInviteStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
@@ -260,3 +268,422 @@ def test_invite_to_an_active_account_is_sent() -> None:
         type(item) for item in db.added if isinstance(item, SeasonInvite | Notification)
     ] == [SeasonInvite, Notification]
     assert db.commit_count == 1
+
+
+ANSWERED_AT = datetime(2099, 1, 2, 12, 0, tzinfo=UTC)
+
+
+def _open_season(commissioner: User, **overrides: object) -> Season:
+    """A season that starts in 2099, so joining is open in these tests."""
+    values: dict[str, object] = {
+        "name": "Season 5",
+        "status": SeasonStatus.SCHEDULED,
+        "season_start_date": date(2099, 6, 1),
+        "season_end_date": date(2099, 8, 31),
+        "playoff_start_date": date(2099, 9, 7),
+        "playoff_end_date": date(2099, 9, 14),
+        "include_commissioner_as_member": False,
+        "initial_pack_count": 6,
+        "season_pack_count": 15,
+        "secondary_season_pack_count": 0,
+    }
+    values.update(overrides)
+    return _season(_set_record().id, commissioner.id, **values)
+
+
+def _invite(season: Season, invitee: User, inviter: User, **overrides: object) -> SeasonInvite:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "season_id": season.id,
+        "invitee_user_id": invitee.id,
+        "invited_by_user_id": inviter.id,
+        "token_hash": season_shared.season_invite_token_hash("raw-token"),
+        "status": SeasonInviteStatus.PENDING,
+        "expires_at": datetime(2099, 1, 8, 12, 0, tzinfo=UTC),
+        "sent_at": datetime(2099, 1, 1, 12, 0, tzinfo=UTC),
+    }
+    values.update(overrides)
+    return SeasonInvite(**values)
+
+
+def _invite_notification(invite: SeasonInvite) -> Notification:
+    return Notification(
+        id=uuid.uuid4(),
+        user_id=invite.invitee_user_id,
+        season_id=invite.season_id,
+        actor_user_id=invite.invited_by_user_id,
+        type=NotificationType.SEASON_INVITE,
+        status=NotificationStatus.UNREAD,
+        title="Season invite: Season 5",
+        body="You were invited to Season 5.",
+        resource_type="season_invite",
+        resource_id=invite.id,
+        metadata_json={},
+    )
+
+
+def test_answering_by_email_link_marks_the_invites_notification_read() -> None:
+    # The Profile notification stayed unread after an answer from the email (#754).
+    commissioner = _user(username="commish")
+    invitee = _user(username="member")
+    season = _open_season(commissioner)
+    commissioner_row = _participant(
+        season_id=season.id, user_id=commissioner.id, role=SeasonParticipantRole.COMMISSIONER
+    )
+    accepted = _invite(season, invitee, commissioner)
+    accepted_notice = _invite_notification(accepted)
+    # Invite, season lock, status re-read, published schedule, active members, invitee, inviter,
+    # earlier membership, the invite's notification.
+    accept_db = FakeSeasonSession(
+        execute_results=[
+            [accepted],
+            [season],
+            [SeasonInviteStatus.PENDING],
+            [],
+            [commissioner_row],
+            [invitee],
+            [commissioner],
+            [],
+            [accepted_notice],
+        ]
+    )
+    declined = _invite(season, invitee, commissioner)
+    declined_notice = _invite_notification(declined)
+    # Invite, season lock, status re-read, invitee, inviter, commissioners to tell, the notification.
+    decline_db = FakeSeasonSession(
+        execute_results=[
+            [declined],
+            [season],
+            [SeasonInviteStatus.PENDING],
+            [invitee],
+            [commissioner],
+            [commissioner_row],
+            [declined_notice],
+        ]
+    )
+
+    asyncio.run(
+        season_services.accept_season_invite(
+            accept_db, actor_user_id=invitee.id, raw_invite_token="raw-token", now=ANSWERED_AT
+        )
+    )
+    asyncio.run(
+        season_services.decline_season_invite(
+            decline_db, actor_user_id=invitee.id, raw_invite_token="raw-token", now=ANSWERED_AT
+        )
+    )
+
+    for notice, db in ((accepted_notice, accept_db), (declined_notice, decline_db)):
+        assert (notice.status, notice.read_at) == (NotificationStatus.READ, ANSWERED_AT)
+        assert db.commit_count == 1
+
+
+class CapacityNoticeSession(FakeSeasonSession):
+    """One accept attempt in a full season. It answers the season's active members and which users
+    already have an invite's capacity notice from `world`, which keeps the notices every attempt
+    added, as the database would (#843). Other queries come from the queue."""
+
+    def __init__(self, world: SimpleNamespace, execute_results: list[list[object]]) -> None:
+        super().__init__(execute_results=execute_results)
+        self.world = world
+
+    def add(self, value: object) -> None:
+        super().add(value)
+        if isinstance(value, Notification):
+            self.world.notices.append(value)
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        sql = str(statement)
+        if sql.startswith("SELECT season_participants."):
+            return FakeExecuteResult(list(self.world.active_rows))
+        if sql.startswith("SELECT notifications.user_id"):
+            # The statement's own WHERE, so a filter added to the query changes the answer.
+            where = cast(Select[Any], statement).whereclause
+            matches = cast(Any, _EvaluatorCompiler)(Notification).process(where)
+            return FakeExecuteResult(
+                [notice.user_id for notice in self.world.notices if matches(notice)]
+            )
+        return await super().execute(statement)
+
+
+def _full_season_world() -> SimpleNamespace:
+    commissioner = _user(username="commish")
+    co_commissioner = _user(username="cocommish")
+    member = _user(username="member")
+    season = _open_season(commissioner, participant_limit=1)
+    return SimpleNamespace(
+        commissioner_ids={commissioner.id, co_commissioner.id},
+        member=member,
+        season=season,
+        inviter=commissioner,
+        active_rows=[
+            _participant(
+                season_id=season.id,
+                user_id=commissioner.id,
+                role=SeasonParticipantRole.COMMISSIONER,
+            ),
+            _participant(
+                season_id=season.id,
+                user_id=co_commissioner.id,
+                role=SeasonParticipantRole.COMMISSIONER,
+            ),
+            _participant(season_id=season.id, user_id=member.id),
+        ],
+        notices=[],
+    )
+
+
+def _refused_accept(
+    world: SimpleNamespace, invite: SeasonInvite, *, path: str, raw_token: str = "raw-token"
+) -> CapacityNoticeSession:
+    """One Accept of `invite` that the full season refuses: a 409 and a kept audit event."""
+    # Invite, season lock, status re-read, published schedule.
+    db = CapacityNoticeSession(
+        world, execute_results=[[invite], [world.season], [SeasonInviteStatus.PENDING], []]
+    )
+    accept = (
+        season_services.accept_current_user_season_invite(
+            db, actor_user_id=invite.invitee_user_id, invite_id=invite.id, now=ANSWERED_AT
+        )
+        if path == "by_id"
+        else season_services.accept_season_invite(
+            db, actor_user_id=invite.invitee_user_id, raw_invite_token=raw_token, now=ANSWERED_AT
+        )
+    )
+    with pytest.raises(season_services.SeasonInviteCapacityError):
+        asyncio.run(accept)
+    refusals = [item for item in db.added if isinstance(item, AuditLog)]
+    assert [(log.action, log.outcome) for log in refusals] == [
+        ("invite.accept", AuditOutcome.DENIED)
+    ]
+    # Kept although the accept is refused.
+    assert (db.commit_count, db.rollback_count) == (1, 0)
+    return db
+
+
+def _capacity_notices(world: SimpleNamespace) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
+    return sorted(
+        (notice.user_id, notice.resource_id)
+        for notice in world.notices
+        if notice.type is NotificationType.INVITE_CAPACITY_FAILED
+    )
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [("by_token",), ("by_id",), ("by_token", "by_token"), ("by_token", "by_id"), ("by_id", "by_token")],
+)
+def test_a_full_season_tells_each_active_commissioner_once_per_invite_however_often_it_refuses(
+    paths: tuple[str, ...],
+) -> None:
+    # A retry after a lost answer, or Profile's Accept after the email's, tells nobody twice (#843).
+    world = _full_season_world()
+    invite = _invite(world.season, _user(username="invitee"), world.inviter)
+
+    for path in paths:
+        _refused_accept(world, invite, path=path)
+
+    assert _capacity_notices(world) == sorted(
+        (user_id, invite.id) for user_id in world.commissioner_ids
+    )
+    assert world.member.id not in {notice.user_id for notice in world.notices}
+    assert invite.status is SeasonInviteStatus.PENDING
+
+
+def test_a_full_season_does_not_tell_a_commissioner_who_archived_the_notice_again() -> None:
+    world = _full_season_world()
+    invite = _invite(world.season, _user(username="invitee"), world.inviter)
+    _refused_accept(world, invite, path="by_token")
+    told = _capacity_notices(world)
+    assert len(told) == len(world.commissioner_ids)
+    archived = next(notice for notice in world.notices if notice.user_id == world.inviter.id)
+    archived.status = NotificationStatus.ARCHIVED
+    archived.archived_at = ANSWERED_AT
+
+    _refused_accept(world, invite, path="by_token")
+
+    assert _capacity_notices(world) == told
+
+
+def test_a_full_season_still_tells_its_commissioners_about_another_invite() -> None:
+    world = _full_season_world()
+    first = _invite(world.season, _user(username="invitee"), world.inviter)
+    second = _invite(
+        world.season,
+        _user(username="other"),
+        world.inviter,
+        token_hash=season_shared.season_invite_token_hash("other-token"),
+    )
+
+    _refused_accept(world, first, path="by_token")
+    _refused_accept(world, second, path="by_token", raw_token="other-token")
+
+    assert _capacity_notices(world) == sorted(
+        (user_id, invite.id)
+        for user_id in world.commissioner_ids
+        for invite in (first, second)
+    )
+
+
+def _lookup(
+    token: str, *, viewer: User, execute_results: list[list[object]]
+) -> tuple[httpx.Response, FakeSeasonSession]:
+    db = FakeSeasonSession(execute_results=execute_results)
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=viewer)
+    response = TestClient(app).post("/api/v1/seasons/invites/lookup", json={"token": token})
+    return response, db
+
+
+def _lookup_rows(
+    invite: SeasonInvite,
+    season: Season,
+    inviter: User,
+    active_rows: list[object],
+    published_schedule: list[object] | None = None,
+) -> list[list[object]]:
+    # Invite, season, inviter, set code, active members, published schedule.
+    return [[invite], [season], [inviter], ["dsk"], active_rows, published_schedule or []]
+
+
+@pytest.mark.parametrize(
+    ("stored_status", "expires_at", "status"),
+    [
+        (SeasonInviteStatus.PENDING, datetime(2099, 1, 8, 12, 0, tzinfo=UTC), "pending"),
+        (SeasonInviteStatus.ACCEPTED, datetime(2099, 1, 8, 12, 0, tzinfo=UTC), "accepted"),
+        (SeasonInviteStatus.DECLINED, datetime(2099, 1, 8, 12, 0, tzinfo=UTC), "declined"),
+        (SeasonInviteStatus.CANCELED, datetime(2099, 1, 8, 12, 0, tzinfo=UTC), "canceled"),
+        (SeasonInviteStatus.EXPIRED, datetime(2026, 1, 8, 12, 0, tzinfo=UTC), "expired"),
+        # A pending invite past its 7 days is expired, though nothing has retired it yet.
+        (SeasonInviteStatus.PENDING, datetime(2026, 1, 8, 12, 0, tzinfo=UTC), "expired"),
+    ],
+)
+def test_invite_lookup_tells_the_invitee_the_invite_and_its_season(
+    stored_status: SeasonInviteStatus, expires_at: datetime, status: str
+) -> None:
+    commissioner = _user(username="riker", display_name="Riker")
+    invitee = _user(username="data")
+    season = _open_season(commissioner, participant_limit=10)
+    commissioner_row = _participant(
+        season_id=season.id, user_id=commissioner.id, role=SeasonParticipantRole.COMMISSIONER
+    )
+    member_row = _participant(season_id=season.id, user_id=uuid.uuid4())
+    invite = _invite(season, invitee, commissioner, status=stored_status, expires_at=expires_at)
+
+    response, db = _lookup(
+        "raw-token",
+        viewer=invitee,
+        execute_results=_lookup_rows(invite, season, commissioner, [commissioner_row, member_row]),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "invite": {
+            "status": status,
+            "expires_at": expires_at.isoformat().replace("+00:00", "Z"),
+            "invited_by_display_name": "Riker",
+            # Only a cancelled invite whose canceller loads names one; this one has none.
+            "canceled_by_display_name": None,
+            "season": {
+                "id": str(season.id),
+                "name": "Season 5",
+                "set_code": "dsk",
+                "season_start_date": "2099-06-01",
+                "season_end_date": "2099-08-31",
+                "playoff_start_date": "2099-09-07",
+                "playoff_end_date": "2099-09-14",
+                "active_player_count": 1,
+                "participant_limit": 10,
+                "initial_pack_count": 6,
+                "joining_open": True,
+                "is_full": False,
+            },
+        }
+    }
+    # Read-only.
+    assert (db.added, db.flush_count, db.commit_count) == ([], 0, 0)
+
+
+def test_invite_lookup_names_who_cancelled_the_invite_not_the_inviter() -> None:
+    # A co-commissioner, or the commissioner publishing the schedule, can cancel (#754, AID-784).
+    commissioner = _user(username="riker", display_name="Riker")
+    co_commissioner = _user(username="worf", display_name="Worf")
+    invitee = _user(username="data")
+    season = _open_season(commissioner)
+    invite = _invite(
+        season,
+        invitee,
+        commissioner,
+        status=SeasonInviteStatus.CANCELED,
+        canceled_by_user_id=co_commissioner.id,
+    )
+
+    response, _ = _lookup(
+        "raw-token",
+        viewer=invitee,
+        # Invite, season, inviter, canceller, set code, active members, published schedule.
+        execute_results=[[invite], [season], [commissioner], [co_commissioner], ["dsk"], [], []],
+    )
+
+    assert response.status_code == 200
+    body = response.json()["invite"]
+    assert (body["invited_by_display_name"], body["canceled_by_display_name"]) == ("Riker", "Worf")
+
+
+def test_invite_lookup_says_when_joining_is_closed_or_the_season_is_full() -> None:
+    commissioner = _user(username="riker", display_name="Riker")
+    invitee = _user(username="data")
+    season = _open_season(commissioner, participant_limit=1)
+    member_row = _participant(season_id=season.id, user_id=uuid.uuid4())
+    invite = _invite(season, invitee, commissioner)
+
+    response, _ = _lookup(
+        "raw-token",
+        viewer=invitee,
+        execute_results=_lookup_rows(
+            invite, season, commissioner, [member_row], published_schedule=[uuid.uuid4()]
+        ),
+    )
+
+    assert response.status_code == 200
+    season_body = response.json()["invite"]["season"]
+    assert (season_body["joining_open"], season_body["is_full"]) == (False, True)
+    assert (season_body["active_player_count"], season_body["participant_limit"]) == (1, 1)
+
+
+def test_invite_lookup_tells_another_account_only_that_the_invite_is_not_theirs() -> None:
+    commissioner = _user(username="riker", display_name="Riker")
+    invitee = _user(username="data")
+    other = _user(username="worf")
+    season = _open_season(commissioner)
+    invite = _invite(season, invitee, commissioner)
+
+    response, db = _lookup(
+        "raw-token",
+        viewer=other,
+        execute_results=_lookup_rows(invite, season, commissioner, []),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"invite": None}
+    assert "Season 5" not in response.text and "Riker" not in response.text
+    assert db.commit_count == 0
+
+
+def test_invite_lookup_refuses_an_unknown_token_as_accept_does() -> None:
+    response, _ = _lookup("unknown-token", viewer=_user(), execute_results=[[]])
+
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == (
+        "invalid_or_expired_invite",
+        "Invalid or expired invite.",
+    )
+
+
+def test_invite_lookup_refuses_a_token_over_512_characters_before_any_query() -> None:
+    response, db = _lookup("x" * 513, viewer=_user(), execute_results=[[]])
+
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["loc"][-1] == "token"
+    assert db.execute_results == [[]]
