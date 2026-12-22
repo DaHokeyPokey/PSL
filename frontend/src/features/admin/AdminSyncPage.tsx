@@ -212,7 +212,7 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
       <article className="box psl-result-item psl-admin-sync-empty">
         <Clock3 aria-hidden="true" size={22} />
         <div>
-          <h2 className="title is-5">No recorded sync runs</h2>
+          <h3 className="title is-5">No recorded sync runs</h3>
           <p className="subtitle is-6">Run a manual sync to populate Scryfall-backed card data.</p>
         </div>
       </article>
@@ -227,7 +227,7 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
       <div>
         <div className="psl-admin-sync-run-title">
           <StatusIcon aria-hidden="true" size={22} />
-          <h2 className="title is-5">{formatSyncStatus(run.status)}</h2>
+          <h3 className="title is-5">{formatSyncStatus(run.status)}</h3>
           <span className={`psl-admin-status-badge ${statusBadgeClass(run.status)}`}>
             {formatSyncStatus(run.status)}
           </span>

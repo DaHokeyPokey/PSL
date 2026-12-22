@@ -375,6 +375,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
                           <MemberPermissionTree
                             groups={permissionTree}
                             isOpen={isPermissionTreeOpen}
+                            memberName={member.username}
                             onToggle={() =>
                               setOpenPermissionTreeByUserId((current) => ({
                                 ...current,
@@ -463,10 +464,12 @@ function isPermissionNodeChecked(node: PermissionTreeNode): boolean {
 function MemberPermissionTree({
   groups,
   isOpen,
+  memberName,
   onToggle
 }: {
   groups: PermissionTreeGroup[];
   isOpen: boolean;
+  memberName: string;
   onToggle: () => void;
 }) {
   const visibleGroups = groups.filter((group) => group.nodes.length > 0);
@@ -475,6 +478,7 @@ function MemberPermissionTree({
   if (visibleGroups.length === 0) {
     return <p className="psl-admin-empty">No effective permissions.</p>;
   }
+  const toggleLabel = isOpen ? "Hide access" : "Show access";
 
   return (
     <div className="psl-admin-permission-tree-shell">
@@ -485,12 +489,12 @@ function MemberPermissionTree({
       </div>
       <button
         aria-expanded={isOpen}
-        aria-label="Show permission tree"
-        className="button psl-button-icon psl-admin-permission-tree-toggle"
+        aria-label={`${toggleLabel} for ${memberName}`}
+        className="button is-small psl-button-wrap psl-admin-permission-tree-toggle"
         onClick={onToggle}
         type="button"
       >
-        {isOpen ? "-" : "+"}
+        {toggleLabel}
       </button>
       {isOpen ? (
         <div className="psl-admin-permission-tree-menu">

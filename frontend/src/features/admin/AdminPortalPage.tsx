@@ -154,14 +154,18 @@ function AdminSectionNavItem({
   canView: boolean;
   item: AdminSectionConfig;
 }) {
+  const lockedReasonId = useId();
   const Icon = item.icon;
 
   if (!canView) {
     return (
-      <button className="psl-admin-sidebar-item" disabled type="button">
-        <Icon aria-hidden="true" size={18} />
-        <span>{item.title}</span>
-      </button>
+      <div className="psl-admin-sidebar-locked">
+        <button aria-describedby={lockedReasonId} className="psl-admin-sidebar-item" disabled type="button">
+          <Icon aria-hidden="true" size={18} />
+          <span>{item.title}</span>
+        </button>
+        <DisabledReason id={lockedReasonId} reason={`You need the ${item.title} permission.`} />
+      </div>
     );
   }
 
@@ -550,6 +554,8 @@ function RoleDetail({
   readOnlyProps: ReadOnlyProps;
   role: AdminRole | null;
 }) {
+  const lockedReasonId = useId();
+
   if (role === null) {
     return (
       <article className="psl-admin-panel">
@@ -559,6 +565,11 @@ function RoleDetail({
   }
 
   const roleIsLocked = role.isProtected || role.isAdminRole || role.deletedAt !== null;
+  // Without write access, the section's read-only reason is the one that counts.
+  const lockedReason =
+    roleIsLocked && !readOnlyProps.disabled
+      ? `This role is ${role.deletedAt === null ? "protected" : "deleted"} and can't be changed.`
+      : null;
 
   return (
     <article className="psl-admin-panel psl-admin-role-detail-panel">
@@ -577,6 +588,7 @@ function RoleDetail({
           <span className="psl-admin-status-badge is-success">Editable</span>
         )}
       </div>
+      {lockedReason ? <DisabledReason id={lockedReasonId} reason={lockedReason} /> : null}
 
       <dl className="psl-admin-role-summary">
         <div>
@@ -653,6 +665,7 @@ function RoleDetail({
                         <span className="psl-admin-status-badge is-warning">Not assignable</span>
                       ) : assigned ? (
                         <button
+                          aria-describedby={lockedReason ? lockedReasonId : undefined}
                           className="button psl-vault-action-button"
                           disabled={!canChange || isMutating}
                           onClick={() => onRevokePermission(role, permission.permissionKey)}
@@ -663,6 +676,7 @@ function RoleDetail({
                         </button>
                       ) : (
                         <button
+                          aria-describedby={lockedReason ? lockedReasonId : undefined}
                           className="button psl-vault-action-button"
                           disabled={!canChange || isMutating}
                           onClick={() => onGrantPermission(role, permission.permissionKey)}

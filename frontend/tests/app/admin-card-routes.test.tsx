@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findStepDialog } from "../confirmStep";
+import { headingProblems } from "../headings";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
@@ -289,6 +290,23 @@ describe("Admin sync routes", () => {
     expect(button.disabled).toBe(true);
     expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { heading: "Succeeded", latestRun: syncStatusBody().latest_run },
+    { heading: "No recorded sync runs", latestRun: null }
+  ])("puts the $heading heading under the section's (#719)", async ({ heading, latestRun }) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(verifiedUserResponse(["admin"]))
+      .mockResolvedValueOnce(jsonResponse({ ...syncStatusBody(), latest_run: latestRun }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/admin/scryfall-sync");
+
+    expect(await screen.findByRole("heading", { level: 3, name: heading })).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent)).toEqual(["Scryfall sync"]);
+    expect(headingProblems()).toEqual([]);
   });
 
   it("does not load Admin sync data for users without Scryfall sync permission", async () => {

@@ -2336,6 +2336,12 @@ a.button:where(:hover, :focus-visible) {
   font-size: 0.75rem;
 }
 
+/* A label that takes a second line where its column is narrower, like the member table's on a phone (#719). */
+.button.psl-button-wrap {
+  height: auto;
+  white-space: normal;
+}
+
 /* Square; a pager's small ones are 30px. */
 .button.psl-button-icon {
   flex-shrink: 0;
@@ -7153,6 +7159,13 @@ a.button:where(:hover, :focus-visible) {
   color: var(--psl-text-muted);
   cursor: not-allowed;
   opacity: 0.65;
+}
+
+/* Why a section is off, lined up under its name past the 18px icon. */
+.psl-admin-sidebar-locked .psl-admin-sync-help {
+  margin: 0;
+  padding: 0 0.6rem 0.35rem 2.3rem;
+  font-size: var(--psl-label-size);
 }
 
 .psl-admin-content,
@@ -14863,6 +14876,10 @@ html:has(.psl-viewer-window.has-own-header) {
   .psl-admin-sidebar {
     position: static;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-admin-sidebar-locked {
+    grid-column: 1 / -1;
   }
 
   .psl-admin-sidebar-item {
