@@ -8051,6 +8051,125 @@ describe("Commissioner Manage Season", () => {
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
+  it("searches sets on Enter in the set search, once at a time, and never opens Save settings (#726)", async () => {
+    const search = deferredResponse();
+    const fetchMock = manageFetchMock({
+      season: { lifecycle_phase: "scheduled", status: "scheduled" },
+      extra: (_method, path) => (path.startsWith("/api/v1/cards/sets/search") ? search.promise : undefined)
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const searches = () =>
+      fetchMock.mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith("/api/v1/cards/sets/search"));
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const setSearch = await screen.findByLabelText("Magic set");
+    await user.clear(setSearch);
+    await user.type(setSearch, "aether{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(searches()).toHaveLength(1);
+    expect(new URL(searches()[0], "http://localhost").searchParams.get("q")).toBe("aether");
+
+    // Another Enter while it searches does nothing, as the Search button is off.
+    await user.type(setSearch, "{Enter}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(searches()).toHaveLength(1);
+
+    search.answer(setSearchResponse("aether"));
+    expect(await screen.findByRole("button", { name: "Aetherdrift (DFT)" })).toBeTruthy();
+
+    // Enter in the other settings still saves.
+    await user.type(screen.getByLabelText("Deck minimum size"), "{Enter}");
+    expect(await findStepDialog("Save settings")).toBeTruthy();
+  });
+
+  // The server's rule: after the playoff end date, and never in catch-up. Finalizing the final alone doesn't open it.
+  it.each([
+    {
+      name: "before the playoffs end",
+      season: { auto_archive_due_at: "2026-09-19" },
+      reason: "Opens after the playoffs end on Sat, Sep 12, 2026."
+    },
+    {
+      name: "with the final finalized before the playoff end date",
+      season: { lifecycle_phase: "playoffs", status: "completed" },
+      reason: "Opens after the playoffs end on Sat, Sep 12, 2026."
+    },
+    {
+      name: "in catch-up",
+      season: { catch_up: true, in_catch_up: true, lifecycle_phase: "archive_ready", status: "completed" },
+      reason: "Finish catch-up first."
+    },
+    {
+      name: "without a playoff end date",
+      season: { playoff_end_date: null, playoff_start_date: null },
+      reason: "Opens after the season's last day."
+    }
+  ])("says why Archive is off $name (#726)", async ({ reason, season }) => {
+    globalThis.fetch = manageFetchMock({ season }) as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const lifecycle = await screen.findByRole("region", { name: "Lifecycle" });
+    const archive = within(lifecycle).getByRole("button", { name: "Archive" }) as HTMLButtonElement;
+    expect(archive.disabled).toBe(true);
+    expect(document.getElementById(archive.getAttribute("aria-describedby") ?? "")?.textContent).toBe(reason);
+    expect(within(lifecycle).queryByText("Archive due Sat, Sep 19, 2026") !== null).toBe(
+      "auto_archive_due_at" in season
+    );
+  });
+
+  it("gives no reason while Archive is on, while it archives, or once the season is archived (#726)", async () => {
+    const archived = deferredResponse();
+    globalThis.fetch = manageFetchMock({
+      season: { can_archive: true, lifecycle_phase: "archive_ready", status: "completed" },
+      extra: (method) => (method === "POST" ? archived.promise : undefined)
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const lifecycle = await screen.findByRole("region", { name: "Lifecycle" });
+    const reasons = () => within(lifecycle).queryByText(/^(Opens after|Finish catch-up first)/);
+    const archive = within(lifecycle).getByRole("button", { name: "Archive" });
+    expect(archive.getAttribute("aria-describedby")).toBeNull();
+    expect(reasons()).toBeNull();
+
+    await user.click(archive);
+    await confirmStep(user, "Archive season");
+    expect((await within(lifecycle).findByText("Archiving")).closest("button")?.disabled).toBe(true);
+    expect(reasons()).toBeNull();
+
+    archived.answer(seasonEnvelope({ lifecycle_phase: "archived", status: "archived" }));
+    await waitFor(() => expect(within(lifecycle).queryByRole("button")).toBeNull());
+    expect(reasons()).toBeNull();
+  });
+
+  it("says in both modes why your own pool has no controls, until another player is picked (#726)", async () => {
+    globalThis.fetch = manageFetchMock() as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const owner = (await screen.findByLabelText("Season vault owner")) as HTMLSelectElement;
+    const ownerHelp = () => document.getElementById(owner.getAttribute("aria-describedby") ?? "")?.textContent;
+    const ownPoolHelp = "Your own pool changes only through your Weekly Add. Pick another player to correct theirs.";
+    expect(owner.value).toBe("user-1");
+    expect(ownerHelp()).toBe(ownPoolHelp);
+    await user.click(screen.getByRole("button", { name: "Adjust a Weekly Add" }));
+    expect(ownerHelp()).toBe(ownPoolHelp);
+
+    await user.selectOptions(owner, "user-2");
+    expect(owner.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByText(ownPoolHelp)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Correct the pool" }));
+    expect(screen.queryByText(ownPoolHelp)).toBeNull();
+
+    await user.selectOptions(owner, "user-1");
+    expect(ownerHelp()).toBe(ownPoolHelp);
+  });
+
   it("lets commissioners change a running season's pack totals down to what the pools allow", async () => {
     // #459: Season 4 goes from 15 to 16 season packs.
     const draftFavorites = { id: "set-2", code: "dft", name: "Draft Favorites" };
