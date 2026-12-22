@@ -548,6 +548,14 @@ function publishChecklistRows(checklist: HTMLElement): string[] {
     });
 }
 
+// The help and error texts a field is described by, in order.
+function describedByText(field: HTMLElement): string {
+  return (field.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+}
+
 // The body of the app.css rule with exactly this selector, or "".
 function cssRuleBody(selector: string): string {
   const start = normalizedAppStyles.indexOf(`\n${selector} {\n`);
@@ -5429,9 +5437,11 @@ describe("Commissioner portal routes", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
 
-    expect(
-      screen.getByText("Playoff start date must be after regular season end date.")
-    ).toBeTruthy();
+    // Next to its field, not in the banner at the top (#727).
+    const reason = screen.getByText("Playoff start date must be after regular season end date.");
+    expect(screen.getByLabelText("Playoff start date").getAttribute("aria-describedby")).toBe(reason.id);
+    expect(reason.closest(".notification")).toBeNull();
+    expect((screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
@@ -5584,14 +5594,14 @@ describe("Commissioner portal routes", () => {
     await fireConfirmStep("Save draft");
     expect(await screen.findByText("Draft saved.")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(5);
-    expect(seasonName()).toBe("");
+    expect(seasonName()).toBe("Sunday Sealed");
 
     // Saved, so leaving no longer asks.
     fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
     expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
   });
 
-  it("cleans the Create a Season form controls and clears after saving drafts", async () => {
+  it("cleans the Create a Season form controls and keeps a saved draft open", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
@@ -5666,9 +5676,11 @@ describe("Commissioner portal routes", () => {
       );
     });
     expect(screen.getByText("Draft saved.")).toBeTruthy();
-    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("");
-    expect((screen.getByLabelText("Season start date") as HTMLInputElement).value).toBe("2026-09-26");
-    expect(screen.queryByText("Editing draft: Saturday Sealed")).toBeNull();
+    // The form holds what the server returned, as after Load (#727).
+    expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Saturday Sealed");
+    expect((screen.getByLabelText("Season start date") as HTMLInputElement).value).toBe("2026-06-06");
+    expect((screen.getByLabelText("Season packs") as HTMLInputElement).value).toBe("15");
+    expect(screen.getByText("Editing draft: Saturday Sealed")).toBeTruthy();
   });
 
   it("uses a Create a Season command band, draft rail, set dropdowns, and shared row-grid alignment", async () => {
@@ -6191,7 +6203,9 @@ describe("Commissioner portal routes", () => {
       "Needed: Regular season end date",
       "Needed: Playoff start date",
       "Needed: Playoff end date",
-      "Rule: Playoffs start after the regular season ends."
+      "Rule: The season ends on or after its start date.",
+      "Rule: Playoffs start after the regular season ends.",
+      "Rule: Playoffs end on or after their start date."
     ]);
 
     fireEvent.click(within(checklist).getByRole("button", { name: "Go to Regular season end date" }));
@@ -6215,7 +6229,9 @@ describe("Commissioner portal routes", () => {
       "Done: Regular season end date",
       "Done: Playoff start date",
       "Needed: Playoff end date",
-      "Needed: Playoffs start after the regular season ends."
+      "Rule: The season ends on or after its start date.",
+      "Needed: Playoffs start after the regular season ends.",
+      "Rule: Playoffs end on or after their start date."
     ]);
     fireEvent.click(within(checklist).getByRole("button", { name: "Go to Season start date" }));
     expect(document.activeElement).toBe(seasonStartDate);
@@ -6478,6 +6494,276 @@ describe("Commissioner portal routes", () => {
     expect(within(checklist).getByText("You need the Season lifecycle permission to publish.")).toBeTruthy();
     expect(within(checklist).queryAllByRole("listitem")).toEqual([]);
     expect((screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  describe("Create a Season's saved drafts and date order (#727)", () => {
+    // Answers by path; a save answers with the settings it was sent, as the server does.
+    function createPageFetchMock(draftPage: (path: string) => Promise<Response>) {
+      return vi.fn((path: string, init?: RequestInit) => {
+        if (path === "/api/v1/auth/me") {
+          return Promise.resolve(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]));
+        }
+        if (path === "/api/v1/seasons/defaults/create") {
+          return Promise.resolve(createSeasonDefaultsResponse());
+        }
+        if (path.startsWith("/api/v1/seasons/drafts")) {
+          return draftPage(path);
+        }
+        if (path.startsWith("/api/v1/cards/sets/search")) {
+          return Promise.resolve(setSearchResponse());
+        }
+        if (init?.method === "POST" || init?.method === "PUT") {
+          return Promise.resolve(seasonEnvelope({ selected_set: null, ...JSON.parse(String(init.body)) }));
+        }
+        return Promise.resolve(jsonResponse({ detail: "Not found" }, { status: 404 }));
+      });
+    }
+
+    function writes(fetchMock: ReturnType<typeof createPageFetchMock>): string[] {
+      return fetchMock.mock.calls
+        .filter(([, init]) => init?.method && init.method !== "GET")
+        .map(([path, init]) => `${init?.method} ${path}`);
+    }
+
+    function field(label: string): HTMLInputElement {
+      return screen.getByLabelText(label) as HTMLInputElement;
+    }
+
+    function setField(label: string, value: string) {
+      fireEvent.change(field(label), { target: { value } });
+    }
+
+    async function saveDraft() {
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await fireConfirmStep("Save draft");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+
+    async function loadDraft(id: string) {
+      await waitFor(() => expect(field("Saved drafts").disabled).toBe(false));
+      setField("Saved drafts", id);
+      fireEvent.click(screen.getByRole("button", { name: "Load" }));
+      await fireConfirmStep("Load draft");
+    }
+
+    async function openNewForm(fetchMock: ReturnType<typeof createPageFetchMock>) {
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      renderAt("/commissioner/create-season");
+      await waitFor(() => expect(field("Season start date").value).toBe("2026-09-26"));
+    }
+
+    it("keeps a saved draft open, so the next Save draft updates it and leaving doesn't warn", async () => {
+      const fetchMock = createPageFetchMock(() => Promise.resolve(draftListResponse()));
+      await openNewForm(fetchMock);
+      expect(screen.getByText("New season draft")).toBeTruthy();
+
+      setField("Season name", " Friday Sealed ");
+      setField("Regular season end date", "2026-12-05");
+      await saveDraft();
+
+      expect(await screen.findByText("Draft saved.")).toBeTruthy();
+      // What the server returned: the name without its spaces.
+      expect(field("Season name").value).toBe("Friday Sealed");
+      expect(field("Regular season end date").value).toBe("2026-12-05");
+      expect(screen.getByText("Editing a saved draft")).toBeTruthy();
+      expect(screen.getByText("Editing draft: Friday Sealed")).toBeTruthy();
+      expect(field("Saved drafts").value).toBe("");
+      expect(within(field("Saved drafts")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+        "---",
+        "Friday Sealed"
+      ]);
+
+      setField("Season packs", "14");
+      await saveDraft();
+      expect(field("Season packs").value).toBe("14");
+      expect(writes(fetchMock)).toEqual(["POST /api/v1/seasons", "PUT /api/v1/seasons/season-1/settings"]);
+
+      fireEvent.click(screen.getByRole("button", { name: "Clear draft" }));
+      await fireConfirmStep("Clear draft");
+      expect(field("Season name").value).toBe("");
+      expect(screen.getByText("New season draft")).toBeTruthy();
+
+      await loadDraft("season-1");
+      setField("Season packs", "13");
+      await saveDraft();
+      fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+      expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+      await waitFor(() => expect(screen.queryByLabelText("Season name")).toBeNull());
+    });
+
+    it("keeps a playoff start date set by hand through a save, until a draft is loaded", async () => {
+      await openNewForm(createPageFetchMock(() => Promise.resolve(draftListResponse())));
+      setField("Season name", "Friday Sealed");
+      setField("Regular season end date", "2026-12-05");
+      await saveDraft();
+      // Filled in by the form, so it still follows the season's end.
+      setField("Regular season end date", "2026-12-08");
+      expect(field("Playoff start date").value).toBe("2026-12-09");
+
+      setField("Playoff start date", "2026-12-12");
+      await saveDraft();
+      expect(field("Playoff start date").value).toBe("2026-12-12");
+      setField("Regular season end date", "2026-12-10");
+      expect(field("Playoff start date").value).toBe("2026-12-12");
+
+      await loadDraft("season-1");
+      setField("Regular season end date", "2026-12-15");
+      expect(field("Playoff start date").value).toBe("2026-12-16");
+    });
+
+    it.each([
+      {
+        blanked: "Season start date",
+        label: "Regular season end date",
+        message: "Season end date must be on or after season start date.",
+        row: "The season ends on or after its start date.",
+        valid: "2026-08-29",
+        wrong: "2026-06-05"
+      },
+      {
+        blanked: "Regular season end date",
+        label: "Playoff start date",
+        message: "Playoff start date must be after regular season end date.",
+        row: "Playoffs start after the regular season ends.",
+        valid: "2026-09-05",
+        wrong: "2026-08-29"
+      },
+      {
+        blanked: "Playoff start date",
+        label: "Playoff end date",
+        message: "Playoff end date must be on or after playoff start date.",
+        row: "Playoffs end on or after their start date.",
+        valid: "2026-09-12",
+        wrong: "2026-09-04"
+      }
+    ])("shows a wrong $label next to it and refuses Save draft with focus there", async (rule) => {
+      const fetchMock = createPageFetchMock(() => Promise.resolve(draftListResponse([seasonDetail()])));
+      await openNewForm(fetchMock);
+      await loadDraft("season-1");
+      const checklist = screen.getByRole("region", { name: "Before you can publish" });
+      const saveAndPublish = screen.getByRole("button", { name: "Save and publish" }) as HTMLButtonElement;
+      expect(saveAndPublish.disabled).toBe(false);
+      expect(field(rule.label).getAttribute("aria-invalid")).toBeNull();
+
+      setField(rule.label, rule.wrong);
+      expect(field(rule.label).getAttribute("aria-invalid")).toBe("true");
+      expect(describedByText(field(rule.label))).toBe(rule.message);
+      expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(1);
+      expect(saveAndPublish.disabled).toBe(true);
+      expect(within(checklist).getByText("1 left")).toBeTruthy();
+      expect(publishChecklistRows(checklist)).toContain(`Needed: ${rule.row}`);
+      fireEvent.click(within(checklist).getByRole("button", { name: `Go to ${rule.label}` }));
+      expect(document.activeElement).toBe(field(rule.label));
+
+      const saveDraftButton = screen.getByRole("button", { name: "Save draft" });
+      saveDraftButton.focus();
+      fireEvent.click(saveDraftButton);
+      expect(document.activeElement).toBe(field(rule.label));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector(".notification")).toBeNull();
+      expect(writes(fetchMock)).toEqual([]);
+
+      setField(rule.label, rule.valid);
+      expect(screen.queryByText(rule.message)).toBeNull();
+      expect(field(rule.label).getAttribute("aria-invalid")).toBeNull();
+      expect(field(rule.label).getAttribute("aria-describedby")).toBeNull();
+      expect(publishChecklistRows(checklist)).toContain(`Rule: ${rule.row}`);
+
+      // With one date of the pair blank there is nothing to compare.
+      setField(rule.label, rule.wrong);
+      setField(rule.blanked, "");
+      expect(screen.queryByText(rule.message)).toBeNull();
+      setField(rule.label, rule.valid);
+      await saveDraft();
+      expect(writes(fetchMock)).toEqual(["PUT /api/v1/seasons/season-1/settings"]);
+    });
+
+    it("colors field errors with the danger text token, which reads on both themes", () => {
+      expect(cssRuleBody(".help.is-danger,\n.has-text-danger")).toContain("color: var(--danger-text) !important;");
+    });
+
+    it("moves to the first wrong date on the page, after the other checks' message at the top", async () => {
+      const fetchMock = createPageFetchMock(() => Promise.resolve(draftListResponse([seasonDetail()])));
+      await openNewForm(fetchMock);
+      await loadDraft("season-1");
+      setField("Playoff end date", "2026-06-01");
+      setField("Playoff start date", "2026-06-02");
+      setField("Regular season end date", "2026-06-03");
+      setField("Season packs", "3");
+      expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(3);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(document.querySelector(".notification")?.textContent).toBe("Initial pack count cannot exceed season packs.");
+
+      setField("Season packs", "15");
+      // An open set menu would cover the date, so it closes first, as for the checklist's Go (#688).
+      const primarySetPicker = screen.getByLabelText("Primary deck set");
+      fireEvent.click(primarySetPicker);
+      await screen.findByRole("button", { name: "Expand Foundations sets" });
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      expect(primarySetPicker.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(field("Regular season end date"));
+      expect(document.querySelector(".notification")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(writes(fetchMock)).toEqual([]);
+    });
+
+    it("lists every draft once all pages are in", async () => {
+      const lastPage = deferredResponse();
+      const page = (items: Record<string, unknown>[], hasMore: boolean) =>
+        jsonResponse({ items, pagination: { limit: 100, offset: 0, has_more: hasMore } });
+      const firstDrafts = Array.from({ length: 100 }, (_, index) =>
+        seasonDetail({ id: `season-${index + 1}`, name: `Draft ${index + 1}` })
+      );
+      await openNewForm(
+        createPageFetchMock((path) =>
+          path.endsWith("offset=0") ? Promise.resolve(page(firstDrafts, true)) : lastPage.promise
+        )
+      );
+      expect(field("Saved drafts").disabled).toBe(true);
+      expect(within(field("Saved drafts")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+        "Loading drafts"
+      ]);
+
+      await answerLate(lastPage.answer, page([seasonDetail({ id: "season-101", name: "Draft 101" })], false));
+      expect(within(field("Saved drafts")).getAllByRole("option")).toHaveLength(102);
+      await loadDraft("season-101");
+      expect(field("Season name").value).toBe("Draft 101");
+    });
+
+    it("says the drafts could not be loaded when a later page fails", async () => {
+      await openNewForm(
+        createPageFetchMock((path) =>
+          Promise.resolve(
+            path.endsWith("offset=0")
+              ? jsonResponse({ items: [seasonDetail()], pagination: { limit: 100, offset: 0, has_more: true } })
+              : jsonResponse({ detail: "Server error" }, { status: 500 })
+          )
+        )
+      );
+      expect(await screen.findByText("Saved drafts could not be loaded.")).toBeTruthy();
+      expect(field("Saved drafts").disabled).toBe(true);
+    });
+
+    it("keeps a draft saved while the list was still loading", async () => {
+      const list = deferredResponse();
+      await openNewForm(createPageFetchMock(() => list.promise));
+      setField("Season name", "Friday Sealed");
+      await saveDraft();
+
+      await answerLate(
+        list.answer,
+        draftListResponse([seasonDetail({ id: "season-2", name: "Sunday Sealed" })])
+      );
+      expect(within(field("Saved drafts")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+        "---",
+        "Friday Sealed",
+        "Sunday Sealed"
+      ]);
+      // Still the open draft, with nothing unsaved.
+      fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+      await waitFor(() => expect(screen.queryByLabelText("Season name")).toBeNull());
+    });
   });
 });
 
@@ -8342,6 +8628,83 @@ describe("Commissioner Manage Season", () => {
       week_start_day: "saturday"
     });
     expect(screen.queryByText("Season settings saved.")).toBeNull();
+  });
+
+  it.each([
+    {
+      blanked: "Season start date",
+      label: "Season end date",
+      message: "Season end date must be on or after season start date.",
+      valid: "2026-08-29",
+      wrong: "2026-06-05"
+    },
+    {
+      blanked: "Season end date",
+      label: "Playoff start date",
+      message: "Playoff start date must be after regular season end date.",
+      valid: "2026-09-05",
+      wrong: "2026-08-29"
+    },
+    {
+      blanked: "Playoff start date",
+      label: "Playoff end date",
+      message: "Playoff end date must be on or after playoff start date.",
+      valid: "2026-09-12",
+      wrong: "2026-09-04"
+    }
+  ])("shows a wrong $label next to it and refuses Save settings with focus there (#727)", async (rule) => {
+    const fetchMock = manageFetchMock({ season: { lifecycle_phase: "scheduled", status: "scheduled" } });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const date = (await screen.findByLabelText(rule.label)) as HTMLInputElement;
+    const saveSettings = screen.getByRole("button", { name: "Save settings" });
+    expect(date.getAttribute("aria-invalid")).toBeNull();
+
+    fireEvent.change(date, { target: { value: rule.wrong } });
+    expect(date.getAttribute("aria-invalid")).toBe("true");
+    expect(describedByText(date)).toBe(rule.message);
+    expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(1);
+
+    fireEvent.click(saveSettings);
+    expect(document.activeElement).toBe(date);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(requestBodies(fetchMock, "PUT", "/settings")).toEqual([]);
+
+    // With one date of the pair blank there is nothing to compare.
+    const blanked = screen.getByLabelText(rule.blanked) as HTMLInputElement;
+    const storedDate = blanked.value;
+    fireEvent.change(blanked, { target: { value: "" } });
+    expect(screen.queryByText(rule.message)).toBeNull();
+    fireEvent.change(blanked, { target: { value: storedDate } });
+    expect(screen.getByText(rule.message)).toBeTruthy();
+
+    fireEvent.change(date, { target: { value: rule.valid } });
+    expect(screen.queryByText(rule.message)).toBeNull();
+    expect(date.getAttribute("aria-invalid")).toBeNull();
+    expect(date.getAttribute("aria-describedby")).toBeNull();
+    fireEvent.click(saveSettings);
+    expect(await findStepDialog("Save settings")).toBeTruthy();
+  });
+
+  it("moves a refused Save settings to the first wrong date on the page (#727)", async () => {
+    const fetchMock = manageFetchMock({ season: { lifecycle_phase: "scheduled", status: "scheduled" } });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const seasonEnd = await screen.findByLabelText("Season end date");
+    fireEvent.change(screen.getByLabelText("Playoff end date"), { target: { value: "2026-06-01" } });
+    fireEvent.change(screen.getByLabelText("Playoff start date"), { target: { value: "2026-06-02" } });
+    fireEvent.change(seasonEnd, { target: { value: "2026-06-03" } });
+    expect(document.querySelectorAll('[aria-invalid="true"]')).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(document.activeElement).toBe(seasonEnd);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requestBodies(fetchMock, "PUT", "/settings")).toEqual([]);
   });
 
   it("shows a framed card with the card's name and mana cost when a selected-set card image fails to load (#683)", async () => {

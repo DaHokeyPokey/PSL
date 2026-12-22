@@ -32,7 +32,12 @@ import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
+import {
+  formatLifecyclePhase,
+  numberField,
+  SEASON_SETTING_DEFAULTS,
+  seasonDateErrors
+} from "../seasons/seasonSettings";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { SelectedSetQuantityControls, WeeklyAddAdjustmentControls } from "../vault/CardPoolPanel";
 import { CardImage, cardPartDetails } from "../vault/VaultCardPresentation";
@@ -227,6 +232,12 @@ export function ManageSeasonSection({
     }
 
     setError(null);
+    // A wrong date says why next to its field, so a refused save only moves there (#727).
+    const wrongDate = event.currentTarget.querySelector<HTMLElement>('[type="date"][aria-invalid="true"]');
+    if (wrongDate) {
+      wrongDate.focus();
+      return;
+    }
     setPackError(null);
     const currentSeason = season;
     const currentForm = settingsForm;
@@ -972,6 +983,7 @@ function SeasonSettingsFields({
   }`;
   const initialPackError = packError?.field === "initialPackCount" ? packError.message : null;
   const seasonPackError = packError?.field === "seasonPackCount" ? packError.message : null;
+  const dateErrors = seasonDateErrors(form);
 
   return (
     <>
@@ -1046,12 +1058,19 @@ function SeasonSettingsFields({
             Season end date
           </label>
           <input
+            aria-describedby={dateErrors.seasonEndDate ? "season-end-date-error" : undefined}
+            aria-invalid={dateErrors.seasonEndDate ? true : undefined}
             className="input"
             id="season-end-date"
             onChange={(event) => update("seasonEndDate", event.target.value)}
             type="date"
             value={form.seasonEndDate}
           />
+          {dateErrors.seasonEndDate ? (
+            <p className="help is-danger" id="season-end-date-error">
+              {dateErrors.seasonEndDate}
+            </p>
+          ) : null}
         </div>
         <div className="column">
           <label className="label" htmlFor="week-start-day">
@@ -1190,24 +1209,38 @@ function SeasonSettingsFields({
             Playoff start date
           </label>
           <input
+            aria-describedby={dateErrors.playoffStartDate ? "playoff-start-date-error" : undefined}
+            aria-invalid={dateErrors.playoffStartDate ? true : undefined}
             className="input"
             id="playoff-start-date"
             onChange={(event) => update("playoffStartDate", event.target.value)}
             type="date"
             value={form.playoffStartDate}
           />
+          {dateErrors.playoffStartDate ? (
+            <p className="help is-danger" id="playoff-start-date-error">
+              {dateErrors.playoffStartDate}
+            </p>
+          ) : null}
         </div>
         <div className="column">
           <label className="label" htmlFor="playoff-end-date">
             Playoff end date
           </label>
           <input
+            aria-describedby={dateErrors.playoffEndDate ? "playoff-end-date-error" : undefined}
+            aria-invalid={dateErrors.playoffEndDate ? true : undefined}
             className="input"
             id="playoff-end-date"
             onChange={(event) => update("playoffEndDate", event.target.value)}
             type="date"
             value={form.playoffEndDate}
           />
+          {dateErrors.playoffEndDate ? (
+            <p className="help is-danger" id="playoff-end-date-error">
+              {dateErrors.playoffEndDate}
+            </p>
+          ) : null}
         </div>
         <div className="column">
           <span className="label">Playoff format</span>

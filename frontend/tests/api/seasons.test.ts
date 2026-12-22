@@ -32,6 +32,7 @@ import {
   loadSeasonSchedule,
   loadSeason,
   listCommissionerDraftSeasons,
+  loadAllCommissionerDraftSeasons,
   loadSeasonParticipants,
   loadSeasonStandings,
   loadWeeklySeasonStandings,
@@ -803,6 +804,40 @@ describe("season API", () => {
       "/api/v1/seasons/drafts?limit=25&offset=0",
       expect.objectContaining({ credentials: "include" })
     );
+  });
+
+  it("loads every page of the Commissioner's season drafts, 100 at a time (#727)", async () => {
+    const draft = (number: number) => (seasonEnvelope({ id: `season-${number}` }) as { season: unknown }).season;
+    const page = (items: unknown[], offset: number, hasMore: boolean) =>
+      jsonResponse({ items, pagination: { limit: 100, offset, has_more: hasMore } });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(page(Array.from({ length: 100 }, (_, index) => draft(index + 1)), 0, true))
+      .mockResolvedValueOnce(page([draft(101)], 100, false));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const drafts = await loadAllCommissionerDraftSeasons();
+
+    expect(drafts).toHaveLength(101);
+    expect([drafts[0].id, drafts[100].id]).toEqual(["season-1", "season-101"]);
+    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
+      "/api/v1/seasons/drafts?limit=100&offset=0",
+      "/api/v1/seasons/drafts?limit=100&offset=100"
+    ]);
+  });
+
+  it("fails the whole list of season drafts when a later page fails (#727)", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          items: [(seasonEnvelope() as { season: unknown }).season],
+          pagination: { limit: 100, offset: 0, has_more: true }
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse({ detail: "Server error" }, { status: 500 })) as unknown as typeof fetch;
+
+    await expect(loadAllCommissionerDraftSeasons()).rejects.toThrow();
   });
 
   it("loads backend-backed Create Season defaults", async () => {

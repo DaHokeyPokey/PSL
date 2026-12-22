@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../../../src/features/seasons/seasonSettings";
+import {
+  formatLifecyclePhase,
+  numberField,
+  SEASON_SETTING_DEFAULTS,
+  seasonDateErrors
+} from "../../../src/features/seasons/seasonSettings";
 
 describe("season phase label", () => {
   it("reads the same on every season panel", () => {
@@ -32,5 +37,68 @@ describe("season settings defaults", () => {
     expect(numberField("  ", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(15);
     expect(numberField("abc", SEASON_SETTING_DEFAULTS.seasonPackCount, 0)).toBe(15);
     expect(numberField("0", SEASON_SETTING_DEFAULTS.deckMinimumSize)).toBe(40);
+  });
+});
+
+// The server's three date-order rules, in its words (_validate_settings, backend/app/modules/seasons/shared.py; #727).
+describe("season date order", () => {
+  const dates = {
+    seasonStartDate: "2026-06-06",
+    seasonEndDate: "2026-08-29",
+    playoffStartDate: "2026-08-30",
+    playoffEndDate: "2026-09-12"
+  };
+
+  it("allows a season and playoffs of one day each, with the playoffs the day after the season", () => {
+    expect(seasonDateErrors(dates)).toEqual({});
+    expect(
+      seasonDateErrors({
+        seasonStartDate: "2026-06-06",
+        seasonEndDate: "2026-06-06",
+        playoffStartDate: "2026-06-07",
+        playoffEndDate: "2026-06-07"
+      })
+    ).toEqual({});
+  });
+
+  it("puts each broken rule on the later date of its pair", () => {
+    expect(seasonDateErrors({ ...dates, seasonEndDate: "2026-06-05" })).toEqual({
+      seasonEndDate: "Season end date must be on or after season start date."
+    });
+    expect(seasonDateErrors({ ...dates, playoffStartDate: "2026-08-29" })).toEqual({
+      playoffStartDate: "Playoff start date must be after regular season end date."
+    });
+    expect(seasonDateErrors({ ...dates, playoffEndDate: "2026-08-29" })).toEqual({
+      playoffEndDate: "Playoff end date must be on or after playoff start date."
+    });
+    expect(
+      Object.keys(
+        seasonDateErrors({
+          seasonStartDate: "2026-06-06",
+          seasonEndDate: "2026-06-05",
+          playoffStartDate: "2026-06-04",
+          playoffEndDate: "2026-06-03"
+        })
+      )
+    ).toEqual(["seasonEndDate", "playoffStartDate", "playoffEndDate"]);
+  });
+
+  it("checks a rule only when both of its dates are filled in", () => {
+    const broken = {
+      seasonStartDate: "2026-06-06",
+      seasonEndDate: "2026-06-05",
+      playoffStartDate: "2026-06-04",
+      playoffEndDate: "2026-06-03"
+    };
+    expect(Object.keys(seasonDateErrors({ ...broken, seasonStartDate: "" }))).toEqual([
+      "playoffStartDate",
+      "playoffEndDate"
+    ]);
+    expect(Object.keys(seasonDateErrors({ ...broken, seasonEndDate: "" }))).toEqual(["playoffEndDate"]);
+    expect(Object.keys(seasonDateErrors({ ...broken, playoffStartDate: "" }))).toEqual(["seasonEndDate"]);
+    expect(Object.keys(seasonDateErrors({ ...broken, playoffEndDate: "" }))).toEqual([
+      "seasonEndDate",
+      "playoffStartDate"
+    ]);
   });
 });
