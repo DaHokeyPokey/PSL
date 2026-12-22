@@ -442,6 +442,7 @@ def test_generating_again_replaces_a_draft_bracket_with_seeds_from_the_current_s
     ]
     assert result.bracket.id != old_bracket.id
     assert result.bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert result.result_activity_started is False
     assert result.schedule.id != old_bracket.schedule_id
     assert [seed.user_id for seed in result.seeds] == [user.id for user in users]
     audit_logs = [item for item in db.added if isinstance(item, AuditLog)]
@@ -1116,6 +1117,7 @@ def test_publish_with_keep_seed_order_publishes_the_drafts_order(
     )
 
     assert bracket.status is SeasonPlayoffBracketStatus.PUBLISHED
+    assert result.result_activity_started is False
     assert result.seeds == tuple(seeds)
     # Player 1 stays seed 1, though the standings now rank player 2 first.
     assert snapshot_calls[0]["seed_number_by_user_id"] == {
@@ -1187,6 +1189,8 @@ def test_get_playoff_bracket_allows_global_admin_without_season_participation() 
                 return FakeExecuteResult([match])
             if "FROM season_matches" in statement_text:
                 return FakeExecuteResult([])
+            if "FROM season_match_results" in statement_text:
+                return FakeExecuteResult([])
             raise AssertionError(statement_text)
 
     db = TableMappedPlayoffSession()
@@ -1249,8 +1253,18 @@ def test_playoff_bracket_response_carries_linked_match_agreed_time(by_id: bool) 
         bracket_stage="placement",
     )
     db = FakePlayoffSession(
-        # The last read is the linked match's result (none): its status is "tbd".
-        execute_results=[[season], [bracket], [schedule], [], [linked, unlinked], [season_match], []]
+        # The last reads are the linked match's result (none), so its status is "tbd", and the
+        # playoff results for the admin's result_activity_started.
+        execute_results=[
+            [season],
+            [bracket],
+            [schedule],
+            [],
+            [linked, unlinked],
+            [season_match],
+            [],
+            [],
+        ]
     )
     kwargs: dict[str, Any] = {
         "season_id": season.id,
@@ -1326,7 +1340,16 @@ def test_playoff_bracket_response_says_where_each_matchs_winner_and_loser_go() -
         loser_to_slot="player_two",
     )
     db = FakePlayoffSession(
-        execute_results=[[season], [bracket], [schedule], [], [semifinal, final, third_place], [season_match], []]
+        execute_results=[
+            [season],
+            [bracket],
+            [schedule],
+            [],
+            [semifinal, final, third_place],
+            [season_match],
+            [],
+            [],
+        ]
     )
 
     result = asyncio.run(
@@ -1406,6 +1429,7 @@ def test_playoff_bracket_response_carries_each_linked_matchs_result_status(by_id
             list(results),
             # The entry rows of the pending results: match id and attempt.
             [(entered.id, 1)],
+            list(results),
         ]
     )
     kwargs: dict[str, Any] = {
@@ -1422,6 +1446,104 @@ def test_playoff_bracket_response_carries_each_linked_matchs_result_status(by_id
 
     matches = PlayoffBracketResponse.from_result(result).matches
     assert [match.result_status for match in matches] == ["entered", "dispute", "tbd", None]
+    assert db.execute_results == []
+
+
+@pytest.mark.parametrize("by_id", [False, True], ids=["current", "by-id"])
+@pytest.mark.parametrize(
+    ("activity", "started"),
+    [("none", False), ("recorded", True), ("withdrawn", True), ("reset", True), ("time-only", True)],
+)
+@pytest.mark.parametrize("viewer", ["member", "commissioner", "admin"])
+def test_only_a_bracket_manager_learns_that_a_playoff_result_was_started(
+    by_id: bool, activity: str, started: bool, viewer: str
+) -> None:
+    # The rule reopening uses (#748). A withdrawn or reset entry reads "tbd" on its match, so
+    # only this field says why approval can't be reopened, and no member learns of the entry.
+    actor = _user(0)
+    season = _season(_user(3).id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    season_match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=uuid.uuid4(),
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        player_one_user_id=_user(1).id,
+        player_two_user_id=_user(2).id,
+        result_activity_started_at=(
+            datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
+            if activity in {"reset", "time-only"}
+            else None
+        ),
+    )
+    linked = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Final",
+        bracket_stage="championship",
+        match_id=season_match.id,
+    )
+    results: list[object] = []
+    if activity in {"recorded", "withdrawn", "reset"}:
+        results.append(
+            SeasonMatchResult(
+                id=uuid.uuid4(),
+                season_id=season.id,
+                schedule_id=schedule.id,
+                match_id=season_match.id,
+                status=(
+                    SeasonMatchResultStatus.DISPUTED
+                    if activity == "recorded"
+                    else SeasonMatchResultStatus.PENDING
+                ),
+                attempt_number=2 if activity == "reset" else 1,
+            )
+        )
+    participants: list[list[object]] = []
+    if viewer != "admin":
+        role = (
+            SeasonParticipantRole.COMMISSIONER
+            if viewer == "commissioner"
+            else SeasonParticipantRole.MEMBER
+        )
+        participants.append([_participant(season_id=season.id, user_id=actor.id, role=role)])
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            *participants,
+            [bracket],
+            [schedule],
+            [],
+            [linked],
+            [season_match],
+            list(results),
+            # A pending result's entry rows: none is left.
+            *([[]] if activity in {"withdrawn", "reset"} else []),
+            # Read again only for whoever may reopen.
+            *([] if viewer == "member" else [list(results)]),
+        ]
+    )
+    kwargs: dict[str, Any] = {
+        "season_id": season.id,
+        "actor_user_id": actor.id,
+        "actor_global_roles": (GlobalRole.ADMIN,) if viewer == "admin" else (),
+    }
+
+    result = asyncio.run(
+        get_playoff_bracket_by_id(db, playoff_id=bracket.id, **kwargs)
+        if by_id
+        else get_playoff_bracket(db, **kwargs)
+    )
+
+    response = PlayoffBracketResponse.from_result(result)
+    assert response.result_activity_started is (None if viewer == "member" else started)
+    assert response.matches[0].result_status == ("dispute" if activity == "recorded" else "tbd")
     assert db.execute_results == []
 
 
@@ -1452,7 +1574,7 @@ def test_a_draft_playoff_bracket_gives_no_result_status() -> None:
     )
     # No result is read for a draft.
     db = FakePlayoffSession(
-        execute_results=[[season], [bracket], [schedule], [], [linked], [season_match]]
+        execute_results=[[season], [bracket], [schedule], [], [linked], [season_match], []]
     )
 
     result = asyncio.run(
@@ -1599,6 +1721,7 @@ def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() 
     assert schedule_participants[1].display_order == 1
     assert schedule_participants[0].display_order == 2
     assert result.season_matches == (semifinal_one_match, semifinal_two_match)
+    assert result.result_activity_started is False
     # The new pairing never agreed to the old pairing's time.
     assert semifinal_one_match.agreed_match_time_at is None
     assert semifinal_one_match.agreed_match_time_set_by_user_id is None
@@ -2512,6 +2635,17 @@ def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits(
             [championship_match],
             # Its result, for the card's result status (not the point here).
             [],
+            # The playoff results, for whether approval could be reopened.
+            [
+                SeasonMatchResult(
+                    id=uuid.uuid4(),
+                    season_id=season.id,
+                    schedule_id=schedule.id,
+                    match_id=championship.match_id,
+                    status=SeasonMatchResultStatus.CONFIRMED,
+                    attempt_number=1,
+                )
+            ],
         ]
     )
     timestamp = datetime(2099, 9, 10, 12, 0, tzinfo=UTC)
@@ -2529,6 +2663,7 @@ def test_finalize_playoff_bracket_records_playoff_completion_outputs_and_audits(
 
     assert finalized.bracket.status is SeasonPlayoffBracketStatus.FINALIZED
     assert finalized.bracket.champion_user_id == champion.id
+    assert finalized.result_activity_started is True
     assert season.regular_season_finalized_at == existing_regular_season_finalize
     assert season.playoffs_finalized_at == timestamp
     assert season.status is SeasonStatus.COMPLETED
@@ -2658,6 +2793,7 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
     )
 
     assert reopened.bracket.status is SeasonPlayoffBracketStatus.DRAFT
+    assert reopened.result_activity_started is False
     assert schedule.status is SeasonScheduleStatus.DRAFT
     assert schedule.published_at is None
     assert schedule.published_by_user_id is None
@@ -2719,7 +2855,7 @@ def _finalize_event() -> tuple[User, Season, SeasonPlayoffBracket, FakePlayoffSe
         winner_place=1,
     )
     db = FakePlayoffSession(
-        [[season], [manager], [bracket], [championship], [champion], *([] for _ in range(3))]
+        [[season], [manager], [bracket], [championship], [champion], *([] for _ in range(4))]
     )
     return actor, season, bracket, db
 
@@ -3503,7 +3639,8 @@ def test_finalize_playoff_bracket_places_the_play_in_loser_last() -> None:
             list(seeds),
             # The season's card pool: no cards to move into the Vaults.
             [],
-            # The playoff schedule's matches.
+            # The playoff schedule's matches, then its results.
+            [],
             [],
         ]
     )

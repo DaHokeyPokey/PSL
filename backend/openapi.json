@@ -3242,6 +3242,17 @@
             ],
             "title": "Reopened By User Id"
           },
+          "result_activity_started": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Activity Started"
+          },
           "schedule": {
             "$ref": "#/components/schemas/PlayoffScheduleResponse"
           },
@@ -3287,6 +3298,7 @@
           "reopened_at",
           "reopened_by_user_id",
           "champion_user_id",
+          "result_activity_started",
           "seeds",
           "matches"
         ],

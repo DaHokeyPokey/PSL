@@ -4466,6 +4466,14 @@ a.button:where(:hover, :focus-visible) {
   align-content: start;
 }
 
+/* The bracket's space while it loads (#748). */
+.psl-playoff-loading {
+  display: grid;
+  gap: 0.875rem;
+  align-content: start;
+  min-height: 24rem;
+}
+
 .psl-playoff-leader-sidebar,
 .psl-playoff-bracket-panel {
   min-width: 0;

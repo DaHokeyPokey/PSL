@@ -11,6 +11,7 @@ import { loadSignInProfile } from "../../src/api/profile";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { useTimerAt } from "../../src/components/useTimerAt";
 import { currentUnsavedChanges } from "../../src/components/useUnsavedChangesWarning";
+import { PlayoffBracketPage, RegularSeasonSnapshotPage } from "../../src/features/playoffs/PlayoffViews";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import {
   browserCascadedValue,
@@ -3823,7 +3824,7 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
-    expect(await screen.findByText("Playoff bracket is not published yet.")).toBeTruthy();
+    expect(await screen.findByText("The bracket isn't out yet")).toBeTruthy();
     expect(screen.queryByText("Draft review")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
@@ -14188,5 +14189,302 @@ describe("match page redesign (#733)", () => {
       expect(text(part(document.body, ".psl-match-band .psl-match-meta"))).not.toContain("Dec 19");
       expect(text(within(card).getByText("Week ends").nextElementSibling)).toBe("Sat, Dec 19, 10:59 PM");
     });
+  });
+});
+
+describe("playoff page states (#748)", () => {
+  type Answer = () => Promise<Response> | Response;
+  const LOAD_FAILED = "We couldn't load the playoffs.";
+  const bracketPath = "/seasons/season-1/playoffs/bracket-1";
+
+  function refusal(code: string, message: string, status = 404): Answer {
+    return () => jsonResponse({ error: { code, message } }, { status });
+  }
+
+  const notPublished = refusal("playoff_not_published", "The playoff bracket isn't published yet.");
+  const notFound = refusal("playoff_not_found", "Playoff not found.");
+
+  type BracketMatch = Record<string, unknown>;
+
+  function bracketWith(
+    status: "draft" | "finalized" | "published",
+    {
+      id = "bracket-1",
+      matches,
+      resultActivityStarted = null
+    }: {
+      id?: string;
+      matches?: (match: BracketMatch) => BracketMatch[];
+      resultActivityStarted?: boolean | null;
+    } = {}
+  ): Answer {
+    const envelope = playoffBracketEnvelope(status) as {
+      playoff_bracket: { id: string; matches: BracketMatch[]; result_activity_started?: boolean | null };
+    };
+    envelope.playoff_bracket.id = id;
+    envelope.playoff_bracket.result_activity_started = resultActivityStarted;
+    if (matches) {
+      envelope.playoff_bracket.matches = matches(envelope.playoff_bracket.matches[0]);
+    }
+    return () => jsonResponse(envelope);
+  }
+
+  // Answers by the end of the address; the playoff reads differ from test to test.
+  function playoffFetch(
+    playoffs: Record<string, Answer>,
+    {
+      role = "member",
+      season = {},
+      status = "active"
+    }: { role?: "commissioner" | "member"; season?: Record<string, unknown>; status?: string } = {}
+  ) {
+    const envelope = seasonEnvelope(role, status) as { season: Record<string, unknown> };
+    Object.assign(envelope.season, season);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return verifiedUserResponse();
+      }
+      if (url.endsWith("/seasons/season-1")) {
+        return jsonResponse(envelope);
+      }
+      if (url.includes("/participants")) {
+        return jsonResponse(participantsResponse(role === "commissioner"));
+      }
+      const read = Object.keys(playoffs).find((path) => url.endsWith(`/seasons/season-1${path}`));
+      if (read) {
+        return playoffs[read]();
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  function readsOf(fetchMock: ReturnType<typeof playoffFetch>, path: string): number {
+    return fetchMock.mock.calls.filter(([input]) => String(input).endsWith(`/seasons/season-1${path}`)).length;
+  }
+
+  function descriptionOf(button: HTMLElement): string | null | undefined {
+    return document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent;
+  }
+
+  it.each([
+    ["bracket", bracketPath, "/playoffs/bracket-1"],
+    ["regular season", `${bracketPath}/regular-season`, "/playoffs/bracket-1/regular-season"]
+  ])("tells a member the bracket isn't out yet, with the format, on the %s view", async (_view, path, read) => {
+    playoffFetch({ [read]: notPublished }, { season: { active_participant_count: 9 } });
+
+    renderAt(path);
+
+    expect(await screen.findByRole("heading", { name: "The bracket isn't out yet" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket."
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("You'll get a notification when it's published.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Bracket" })).toBeNull();
+    expect(headingProblems()).toEqual([]);
+  });
+
+  it("says how many placement matches keep Finalize season off", async () => {
+    playoffFetch(
+      {
+        "/playoffs/bracket-1": bracketWith("published", {
+          matches: (match) => [
+            match,
+            { ...match, id: "playoff-match-2", label: "3rd Place", match_id: "match-6", winner_place: 3, loser_place: 4 },
+            { ...match, id: "playoff-match-3", label: "Semifinal 1", match_id: "match-7", winner_place: null, loser_place: null }
+          ]
+        })
+      },
+      { role: "commissioner" }
+    );
+
+    renderAt(bracketPath);
+
+    const finalize = await screen.findByRole<HTMLButtonElement>("button", { name: "Finalize season" });
+    expect(finalize.disabled).toBe(true);
+    expect(descriptionOf(finalize)).toBe("Opens when every place is decided: 2 placement matches left.");
+    // No result yet, so approval can still be reopened.
+    const reopen = screen.getByRole<HTMLButtonElement>("button", { name: "Reopen playoff approval" });
+    expect(reopen.disabled).toBe(false);
+    expect(reopen.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("counts one placement match left in the singular", async () => {
+    playoffFetch({ "/playoffs/bracket-1": bracketWith("published") }, { role: "commissioner" });
+
+    renderAt(bracketPath);
+
+    expect(
+      descriptionOf(await screen.findByRole("button", { name: "Finalize season" }))
+    ).toBe("Opens when every place is decided: 1 placement match left.");
+  });
+
+  it("opens Finalize season with no reason once every place is decided", async () => {
+    playoffFetch(
+      {
+        "/playoffs/bracket-1": bracketWith("published", {
+          matches: (match) => [
+            { ...match, loser_user_id: "user-2", result_status: "confirmed", winner_user_id: "user-1" }
+          ]
+        })
+      },
+      { role: "commissioner" }
+    );
+
+    renderAt(bracketPath);
+
+    const finalize = await screen.findByRole<HTMLButtonElement>("button", { name: "Finalize season" });
+    expect(finalize.disabled).toBe(false);
+    expect(finalize.hasAttribute("aria-describedby")).toBe(false);
+    expect(screen.queryByText(/Opens when every place is decided/)).toBeNull();
+  });
+
+  it.each([
+    // A withdrawn or reset entry leaves its match "tbd": only the server's own answer turns Reopen off.
+    ["tbd", true, true],
+    ["entered", true, true],
+    ["tbd", false, false],
+    // Read as a member would: the server's check still decides.
+    ["tbd", null, false]
+  ])("with match status %s and result activity %s, Reopen playoff approval off is %s", async (resultStatus, activity, off) => {
+    playoffFetch(
+      {
+        "/playoffs/bracket-1": bracketWith("published", {
+          matches: (match) => [{ ...match, result_status: resultStatus }],
+          resultActivityStarted: activity
+        })
+      },
+      { role: "commissioner" }
+    );
+
+    renderAt(bracketPath);
+
+    const reopen = await screen.findByRole<HTMLButtonElement>("button", { name: "Reopen playoff approval" });
+    expect(reopen.disabled).toBe(off);
+    expect(descriptionOf(reopen)).toBe(
+      off ? "A playoff result is recorded, so approval can't be reopened." : undefined
+    );
+  });
+
+  it.each([
+    ["member", "completed", false],
+    ["commissioner", "completed", true],
+    // Nothing is left to archive.
+    ["commissioner", "archived", false]
+  ] as const)("a finalized bracket's archive line for a %s of a %s season shows: %s", async (role, status, shows) => {
+    playoffFetch({ "/playoffs/bracket-1": bracketWith("finalized") }, { role, status });
+
+    renderAt(bracketPath);
+
+    expect(await screen.findByText("Champion: Commissioner")).toBeTruthy();
+    expect(screen.queryByText("Next: archive the season in the Commissioner portal") !== null).toBe(shows);
+    expect(screen.queryByText(/Archive eligibility/)).toBeNull();
+  });
+
+  it("holds the bracket's space while the page loads", async () => {
+    playoffFetch({ "/playoffs/bracket-1": () => new Promise<Response>(() => undefined) });
+
+    renderAt(bracketPath);
+
+    expect((await screen.findByText("Loading the playoffs…")).getAttribute("role")).toBe("status");
+    expect(document.querySelectorAll(".psl-playoff-loading .psl-skeleton").length).toBeGreaterThan(0);
+    expect(seasonPageCssRule(".psl-playoff-loading")).toContain("min-height");
+  });
+
+  it.each([
+    ["bracket", bracketPath, "/playoffs/bracket-1", bracketWith("published"), "Bracket"],
+    [
+      "regular season",
+      `${bracketPath}/regular-season`,
+      "/playoffs/bracket-1/regular-season",
+      () => jsonResponse(regularSeasonSnapshotEnvelope()),
+      "Final standings"
+    ]
+  ])("a failed load of the %s view offers Try again and Back to season", async (_view, path, read, loaded, heading) => {
+    const user = userEvent.setup();
+    let answer: Answer = refusal("internal_error", "Database exploded.", 500);
+    playoffFetch({ [read]: () => answer() });
+
+    renderAt(path);
+
+    expect((await screen.findByRole("alert")).textContent).toContain(LOAD_FAILED);
+    expect(screen.getByRole("link", { name: "Back to season" }).getAttribute("href")).toBe("/seasons/season-1");
+
+    answer = loaded;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // The app's routes always give both ids, so each page is rendered without its route.
+  it.each([
+    ["bracket", PlayoffBracketPage],
+    ["regular season", RegularSeasonSnapshotPage]
+  ])("the %s view of an address with no ids says it couldn't load, before and after Try again", async (_view, Page) => {
+    const user = userEvent.setup();
+    render(
+      <MemoryDataRouter initialEntries={["/"]}>
+        <Page />
+      </MemoryDataRouter>
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toContain(LOAD_FAILED);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(screen.getByRole("alert").textContent).toContain(LOAD_FAILED);
+    expect(screen.queryByText("Loading the playoffs…")).toBeNull();
+    // With no season there is no page to go back to.
+    expect(screen.queryByRole("link", { name: "Back to season" })).toBeNull();
+  });
+
+  it("keeps the server's own reason for a refused load, without looking for another bracket", async () => {
+    const message = "You do not have access to this playoff bracket.";
+    const fetchMock = playoffFetch({ "/playoffs/bracket-1": refusal("forbidden", message, 403) });
+
+    renderAt(bracketPath);
+
+    expect((await screen.findByRole("alert")).textContent).not.toContain(LOAD_FAILED);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to season" })).toBeTruthy();
+    expect(readsOf(fetchMock, "/playoffs")).toBe(0);
+  });
+
+  it.each([
+    ["bracket", "", bracketWith("published", { id: "bracket-2" }), "Bracket"],
+    ["regular season", "/regular-season", () => jsonResponse(regularSeasonSnapshotEnvelope()), "Final standings"]
+  ])("a dead link's %s view opens the season's current bracket at its own address", async (_view, suffix, loaded, heading) => {
+    const onPathChange = vi.fn();
+    const fetchMock = playoffFetch({
+      "/playoffs": bracketWith("published", { id: "bracket-2" }),
+      [`/playoffs/bracket-1${suffix}`]: notFound,
+      [`/playoffs/bracket-2${suffix}`]: loaded
+    });
+
+    renderAt(`${bracketPath}${suffix}`, onPathChange);
+
+    expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
+    expect(onPathChange).toHaveBeenLastCalledWith(`/seasons/season-1/playoffs/bracket-2${suffix}`, "REPLACE");
+    expect(readsOf(fetchMock, "/playoffs")).toBe(1);
+  });
+
+  it.each([
+    ["the season has no current bracket", notFound],
+    // The season names the very bracket its own address can't find: no loop.
+    ["the season's current bracket is the missing one", bracketWith("published")]
+  ])("a dead link says Playoff not found. when %s", async (_case, current) => {
+    const fetchMock = playoffFetch({ "/playoffs": current, "/playoffs/bracket-1": notFound });
+
+    renderAt(bracketPath);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Playoff not found.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to season" })).toBeTruthy();
+    expect(readsOf(fetchMock, "/playoffs/bracket-1")).toBe(1);
   });
 });

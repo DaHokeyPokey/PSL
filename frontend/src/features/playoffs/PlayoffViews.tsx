@@ -21,6 +21,7 @@ import {
   adjustDraftPlayoffSeeds,
   finalizePlayoffBracket,
   generatePlayoffBracket,
+  loadPlayoffBracket,
   loadPlayoffBracketById,
   loadRegularSeasonSnapshotForPlayoff,
   loadSeason,
@@ -36,11 +37,19 @@ import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
 import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
+import { BackLink } from "../../components/BackLink";
+import { LoadError } from "../../components/LoadError";
 import { CANNOT_UNDO, useConfirmAction, type ConfirmActionRequest } from "../../components/useConfirmAction";
 import { currentUnsavedChanges, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { GENERATE_PLAYOFFS_AGAIN_STEP, playoffRoundName } from "./playoffFormat";
+import {
+  GENERATE_PLAYOFFS_AGAIN_STEP,
+  playoffFormatSummary,
+  playoffPlayerCount,
+  playoffRoundName
+} from "./playoffFormat";
 
+const LOAD_ERROR = "We couldn't load the playoffs.";
 const PLAY_IN_STAGE = "play_in";
 
 // A bracket names its players from the season's people; the season page has only their standings (#705).
@@ -56,7 +65,7 @@ export function PlayoffBracketPage() {
   const [participants, setParticipants] = useState<SeasonParticipant[]>([]);
   const [seedOrder, setSeedOrder] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isMutating, setIsMutating] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
   // An unsaved draft seed order warns before leaving (#361) and holds Approve, which publishes the saved order (#629).
@@ -66,19 +75,17 @@ export function PlayoffBracketPage() {
 
   useEffect(() => {
     if (!seasonId || !playoffId) {
-      setError("We could not determine which playoff to load.");
-      setIsLoading(false);
+      setError(LOAD_ERROR);
       return;
     }
 
     let isMounted = true;
-    setIsLoading(true);
     setError(null);
 
     void Promise.all([
       loadSeason(seasonId),
       loadSeasonParticipants(seasonId, { limit: 50, offset: 0 }),
-      loadPlayoffBracketById(seasonId, playoffId)
+      loadPlayoffBracketById(seasonId, playoffId).catch(nullIfNotPublished)
     ])
       .then(([loadedSeason, loadedParticipants, loadedBracket]) => {
         if (!isMounted) {
@@ -89,21 +96,28 @@ export function PlayoffBracketPage() {
         setBracket(loadedBracket);
         setSeedOrder(seedOrderFromBracket(loadedBracket));
       })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load this playoff page."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
+      .catch(async (caught: unknown) => {
+        try {
+          const currentId = await currentPlayoffId(caught, seasonId, playoffId);
+          if (isMounted) {
+            navigate(`/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(currentId)}`, {
+              replace: true
+            });
+          }
+        } catch (failure) {
+          if (isMounted) {
+            // Try again starts from the loading page, not from what an earlier address showed.
+            setSeason(null);
+            setBracket(null);
+            setError(safeSeasonError(failure, LOAD_ERROR));
+          }
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [playoffId, seasonId]);
+  }, [loadAttempt, navigate, playoffId, seasonId]);
 
   useEffect(() => {
     if (!season?.name) {
@@ -117,7 +131,7 @@ export function PlayoffBracketPage() {
   // Loading has the loaded layout's sidebar and heading, so neither moves when the data comes (#687).
   if (!season && !error) {
     return (
-      <section aria-busy={isLoading} className="section psl-page-section">
+      <section aria-busy="true" className="section psl-page-section">
         <div className="psl-season-playoff-page">
           <PlayoffSidebar
             activeView="bracket"
@@ -137,34 +151,34 @@ export function PlayoffBracketPage() {
                 </div>
               </div>
             </section>
+            <PlayoffSkeleton />
           </div>
         </div>
       </section>
     );
   }
 
-  if (!season || !bracket || error) {
+  if (!season || error) {
     return (
-      <section className="section psl-page-section">
-        <div className="notification is-warning is-light">{error ?? "We could not load playoffs."}</div>
-      </section>
+      <PlayoffLoadError
+        message={error ?? LOAD_ERROR}
+        onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+        seasonId={seasonId}
+      />
     );
   }
 
   const currentSeason = season;
   const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
   const canManage = isAdmin || currentSeason.currentUserRole === "commissioner";
-  const canSaveSeedOrder = hasValidSeedOrder(seedOrder, bracket);
-  const canFinalize = bracket.status === "published" && placementMatchesResolved(bracket);
-
-  if (!canManage && bracket.status === "draft") {
+  if (!bracket || (!canManage && bracket.status === "draft")) {
     return (
       <section className="section psl-page-section">
         <div className="psl-season-playoff-page">
           <PlayoffSidebar
             activeView="bracket"
             allowRegularSeason={false}
-            playoffId={bracket.id}
+            playoffId={playoffId ?? ""}
             season={season}
             seasonId={season.id}
           />
@@ -176,16 +190,19 @@ export function PlayoffBracketPage() {
                   <h2 className="title is-4" id="playoff-page-heading">
                     Playoffs
                   </h2>
-                  <p className="subtitle is-6">Published playoff bracket and final placements.</p>
                 </div>
               </div>
-              <p>Playoff bracket is not published yet.</p>
+              <UnpublishedNotice season={season} />
             </section>
           </div>
         </div>
       </section>
     );
   }
+
+  const canSaveSeedOrder = hasValidSeedOrder(seedOrder, bracket);
+  const placementsLeft = placementMatchesLeft(bracket);
+  const hasResult = bracket.resultActivityStarted === true;
 
   // Every playoff action confirms first; a refused one keeps the step open with the reason (#361).
   // An action that answers null has opened another step instead.
@@ -362,7 +379,8 @@ export function PlayoffBracketPage() {
                   <>
                     <button
                       className="button is-primary"
-                      disabled={isMutating || !canFinalize}
+                      aria-describedby={placementsLeft > 0 ? "finalize-season-help" : undefined}
+                      disabled={isMutating || placementsLeft > 0}
                       onClick={handleFinalize}
                       type="button"
                     >
@@ -370,8 +388,9 @@ export function PlayoffBracketPage() {
                       <span>Finalize season</span>
                     </button>
                     <button
+                      aria-describedby={hasResult ? "reopen-playoffs-help" : undefined}
                       className="button is-light"
-                      disabled={isMutating}
+                      disabled={isMutating || hasResult}
                       onClick={handleReopen}
                       type="button"
                     >
@@ -385,6 +404,16 @@ export function PlayoffBracketPage() {
             {hasUnsavedSeedOrder ? (
               <p className="help" id="approve-playoffs-help">
                 Save seed order first.
+              </p>
+            ) : null}
+            {canManage && bracket.status === "published" && placementsLeft > 0 ? (
+              <p className="help" id="finalize-season-help">
+                {`Opens when every place is decided: ${countLabel(placementsLeft, "placement match", "placement matches")} left.`}
+              </p>
+            ) : null}
+            {canManage && bracket.status === "published" && hasResult ? (
+              <p className="help" id="reopen-playoffs-help">
+                A playoff result is recorded, so approval can&apos;t be reopened.
               </p>
             ) : null}
           </section>
@@ -417,7 +446,12 @@ export function PlayoffBracketPage() {
             </section>
           ) : null}
 
-          <PlayoffBracketSurface bracket={bracket} participants={participants} showMatchLinks />
+          <PlayoffBracketSurface
+            bracket={bracket}
+            participants={participants}
+            showArchiveStep={canManage && currentSeason.status !== "archived"}
+            showMatchLinks
+          />
         </div>
       </div>
 
@@ -428,25 +462,27 @@ export function PlayoffBracketPage() {
 }
 
 export function RegularSeasonSnapshotPage() {
+  const navigate = useNavigate();
   const { playoffId, seasonId } = useParams();
   const setNavbarTitle = useContext(NavbarTitleContext);
   const [season, setSeason] = useState<SeasonDetail | null>(null);
   const [snapshot, setSnapshot] = useState<RegularSeasonSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     if (!seasonId || !playoffId) {
-      setError("We could not determine which playoff snapshot to load.");
-      setIsLoading(false);
+      setError(LOAD_ERROR);
       return;
     }
 
     let isMounted = true;
-    setIsLoading(true);
     setError(null);
 
-    void Promise.all([loadSeason(seasonId), loadRegularSeasonSnapshotForPlayoff(seasonId, playoffId)])
+    void Promise.all([
+      loadSeason(seasonId),
+      loadRegularSeasonSnapshotForPlayoff(seasonId, playoffId).catch(nullIfNotPublished)
+    ])
       .then(([loadedSeason, loadedSnapshot]) => {
         if (!isMounted) {
           return;
@@ -454,21 +490,28 @@ export function RegularSeasonSnapshotPage() {
         setSeason(loadedSeason);
         setSnapshot(loadedSnapshot);
       })
-      .catch((caught) => {
-        if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load the frozen regular-season summary."));
-        }
-      })
-      .finally(() => {
-        if (isMounted) {
-          setIsLoading(false);
+      .catch(async (caught: unknown) => {
+        try {
+          const currentId = await currentPlayoffId(caught, seasonId, playoffId);
+          if (isMounted) {
+            navigate(`/seasons/${encodeURIComponent(seasonId)}/playoffs/${encodeURIComponent(currentId)}/regular-season`, {
+              replace: true
+            });
+          }
+        } catch (failure) {
+          if (isMounted) {
+            // Try again starts from the loading page, not from what an earlier address showed.
+            setSeason(null);
+            setSnapshot(null);
+            setError(safeSeasonError(failure, LOAD_ERROR));
+          }
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [playoffId, seasonId]);
+  }, [loadAttempt, navigate, playoffId, seasonId]);
 
   useEffect(() => {
     if (!season?.name) {
@@ -482,7 +525,7 @@ export function RegularSeasonSnapshotPage() {
   // Loading has the loaded layout's sidebar and heading, so neither moves when the data comes (#687).
   if (!season && !error) {
     return (
-      <section aria-busy={isLoading} className="section psl-page-section">
+      <section aria-busy="true" className="section psl-page-section">
         <div className="psl-season-playoff-page">
           <PlayoffSidebar
             activeView="regular-season"
@@ -501,17 +544,47 @@ export function RegularSeasonSnapshotPage() {
                 </div>
               </div>
             </section>
+            <PlayoffSkeleton />
           </div>
         </div>
       </section>
     );
   }
 
-  if (!season || !snapshot || error) {
+  if (!season || error) {
+    return (
+      <PlayoffLoadError
+        message={error ?? LOAD_ERROR}
+        onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+        seasonId={seasonId}
+      />
+    );
+  }
+
+  if (!snapshot) {
     return (
       <section className="section psl-page-section">
-        <div className="notification is-warning is-light">
-          {error ?? "We could not load the frozen regular-season summary."}
+        <div className="psl-season-playoff-page">
+          <PlayoffSidebar
+            activeView="regular-season"
+            allowRegularSeason
+            playoffId={playoffId ?? ""}
+            season={season}
+            seasonId={season.id}
+          />
+
+          <div className="psl-playoff-main-column">
+            <section className="psl-commissioner-panel" aria-labelledby="regular-season-page-heading">
+              <div className="psl-section-header">
+                <div>
+                  <h2 className="title is-4" id="regular-season-page-heading">
+                    Regular Season
+                  </h2>
+                </div>
+              </div>
+              <UnpublishedNotice season={season} />
+            </section>
+          </div>
         </div>
       </section>
     );
@@ -726,6 +799,72 @@ function SeasonBracketMatch({
   );
 }
 
+// A member's answer for a draft bracket (#748).
+function nullIfNotPublished(caught: unknown): null {
+  if (caught instanceof ApiClientError && caught.code === "playoff_not_published") {
+    return null;
+  }
+  throw caught;
+}
+
+// A link whose bracket is gone follows the season's current one (#748); any other failure stays the failure.
+async function currentPlayoffId(caught: unknown, seasonId: string, playoffId: string): Promise<string> {
+  if (!(caught instanceof ApiClientError) || caught.code !== "playoff_not_found") {
+    throw caught;
+  }
+  const current = await loadPlayoffBracket(seasonId);
+  if (current.id === playoffId) {
+    throw caught;
+  }
+  return current.id;
+}
+
+function PlayoffLoadError({
+  message,
+  onRetry,
+  seasonId
+}: {
+  message: string;
+  onRetry: () => void;
+  seasonId: string | undefined;
+}) {
+  return (
+    <section className="section psl-page-section">
+      <div className="box psl-match-panel is-message">
+        <LoadError message={message} onRetry={onRetry} />
+        {seasonId ? (
+          <BackLink link={{ label: "Back to season", to: `/seasons/${encodeURIComponent(seasonId)}` }} season={null} />
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function PlayoffSkeleton() {
+  return (
+    <>
+      <div aria-hidden="true" className="psl-commissioner-panel psl-playoff-loading">
+        <span className="psl-skeleton is-long" />
+        <span className="psl-skeleton" />
+        <span className="psl-skeleton is-long" />
+      </div>
+      <p className="is-sr-only" role="status">
+        Loading the playoffs…
+      </p>
+    </>
+  );
+}
+
+function UnpublishedNotice({ season }: { season: SeasonDetail }) {
+  return (
+    <>
+      <h3 className="title is-6">The bracket isn&apos;t out yet</h3>
+      <p>{playoffFormatSummary(playoffPlayerCount(season))}</p>
+      <p>You&apos;ll get a notification when it&apos;s published.</p>
+    </>
+  );
+}
+
 // While the page loads (season null) each season line, and until the bracket allows it (loading or a draft) the
 // Regular Season button, holds its place unseen, unheard and unreachable, so the sidebar's height never changes (#687).
 function PlayoffSidebar({
@@ -852,10 +991,12 @@ function SeedOrderEditor({
 function PlayoffBracketSurface({
   bracket,
   participants,
+  showArchiveStep,
   showMatchLinks = false
 }: {
   bracket: PlayoffBracket;
   participants: PlayoffPlayer[];
+  showArchiveStep: boolean;
   showMatchLinks?: boolean;
 }) {
   const groupedMatches = groupMatchesByRound(bracket.matches);
@@ -909,9 +1050,9 @@ function PlayoffBracketSurface({
         ))}
       </div>
 
-      {bracket.status === "finalized" ? (
+      {bracket.status === "finalized" && showArchiveStep ? (
         <div className="notification is-success is-light">
-          Archive eligibility can now be reviewed from season lifecycle controls.
+          Next: archive the season in the Commissioner portal
         </div>
       ) : null}
     </section>
@@ -1059,11 +1200,10 @@ function duplicateSeedUserIds(seedOrder: string[]): Set<string> {
   return duplicates;
 }
 
-function placementMatchesResolved(bracket: PlayoffBracket): boolean {
-  const placementMatches = bracket.matches.filter(
-    (match) => match.winnerPlace !== null || match.loserPlace !== null
-  );
-  return placementMatches.length > 0 && placementMatches.every((match) => match.winnerUserId);
+function placementMatchesLeft(bracket: PlayoffBracket): number {
+  return bracket.matches.filter(
+    (match) => (match.winnerPlace !== null || match.loserPlace !== null) && !match.winnerUserId
+  ).length;
 }
 
 function groupMatchesByRound(matches: PlayoffMatch[]): Array<[number, PlayoffMatch[]]> {
