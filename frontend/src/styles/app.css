@@ -7350,7 +7350,7 @@ a.button:where(:hover, :focus-visible) {
   cursor: pointer;
 }
 
-.psl-admin-role-delete-affordance:hover,
+.psl-admin-role-delete-affordance:hover:not(:disabled),
 .psl-admin-role-delete-affordance:focus-visible {
   border-color: var(--psl-red);
   background: var(--psl-red-soft);
@@ -7627,9 +7627,15 @@ a.button:where(:hover, :focus-visible) {
   cursor: pointer;
 }
 
-.psl-admin-role-pill-list button:hover,
+.psl-admin-role-pill-list button:hover:not(:disabled),
 .psl-admin-role-pill-list button:focus-visible {
   background: var(--psl-red-soft);
+}
+
+.psl-admin-role-delete-affordance:disabled,
+.psl-admin-role-pill-list button:disabled {
+  color: var(--text-disabled);
+  cursor: not-allowed;
 }
 
 .psl-admin-permission-chip-list span,

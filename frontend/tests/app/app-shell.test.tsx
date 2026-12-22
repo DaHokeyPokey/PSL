@@ -1540,6 +1540,183 @@ describe("AppShell", () => {
     expect(avatarCalls()).toBe(2);
   });
 
+  describe("profile picture dialog keyboard and focus (#710)", () => {
+    const pictureDialog = () => screen.queryByRole("dialog", { name: "Edit Profile Picture" });
+    const avatarButton = () => screen.getByRole("button", { name: "Edit Profile Picture" });
+    const closeButton = () => screen.getByRole("button", { name: "Close profile picture editor" });
+
+    // Avatar saves wait for finish(), so a test can act while one is running.
+    async function openPictureDialog({ hasPicture = false } = {}) {
+      const baseFetch = createProfileRouteFetch();
+      let finish: (response: Response) => void = () => undefined;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/profile/me/avatar" && init?.method) {
+          return new Promise<Response>((resolve) => {
+            finish = resolve;
+          });
+        }
+        if (hasPicture && url === "/api/v1/profile/me") {
+          return profileResponse({ avatarUrl: "/api/v1/profile/me/avatar" });
+        }
+        return baseFetch(input, init);
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderProfileShell();
+      await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+      await user.click(avatarButton());
+      return { finish: (response: Response) => finish(response), user };
+    }
+
+    const chooseFile = (user: ReturnType<typeof userEvent.setup>) =>
+      user.upload(
+        screen.getByLabelText("Profile picture upload"),
+        new File(["avatar"], "avatar.png", { type: "image/png" })
+      );
+
+    it("closes on Escape, clears the chosen file and returns focus to the avatar", async () => {
+      const { user } = await openPictureDialog();
+      await chooseFile(user);
+      expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
+
+      await user.keyboard("{Escape}");
+      expect(pictureDialog()).toBeNull();
+      expect(document.activeElement).toBe(avatarButton());
+
+      await user.click(avatarButton());
+      expect(screen.queryByText("Selected: avatar.png")).toBeNull();
+      await user.click(closeButton());
+      expect(document.activeElement).toBe(avatarButton());
+    });
+
+    it("returns focus to the avatar when the opening click didn't focus it, as in Safari", async () => {
+      const { user } = await openPictureDialog();
+      await user.keyboard("{Escape}");
+      screen.getByLabelText("Username").focus();
+      fireEvent.click(avatarButton());
+      expect(document.activeElement).toBe(closeButton());
+
+      await user.keyboard("{Escape}");
+      expect(pictureDialog()).toBeNull();
+      expect(document.activeElement).toBe(avatarButton());
+    });
+
+    it("starts focus on the first control and wraps Tab inside, skipping disabled buttons", async () => {
+      const { user } = await openPictureDialog();
+      const fileInput = screen.getByLabelText("Profile picture upload");
+      expect(document.activeElement).toBe(closeButton());
+
+      // Upload is disabled until a file is chosen, so the file input is the last stop.
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(fileInput);
+      await user.tab();
+      expect(document.activeElement).toBe(closeButton());
+
+      await chooseFile(user);
+      closeButton().focus();
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Upload profile picture" }));
+      await user.tab();
+      expect(document.activeElement).toBe(closeButton());
+    });
+
+    it("stays open with its file on a backdrop click, and Escape still works after it", async () => {
+      const { user } = await openPictureDialog();
+      await chooseFile(user);
+      await user.click(pictureDialog()!.parentElement!);
+      expect(pictureDialog()).toBeTruthy();
+      expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
+
+      await user.keyboard("{Escape}");
+      expect(pictureDialog()).toBeNull();
+    });
+
+    it("leaves Escape and Tab to a confirm step open on top", async () => {
+      const { user } = await openPictureDialog();
+      await chooseFile(user);
+      const uploadButton = screen.getByRole("button", { name: "Upload profile picture" });
+      await user.click(uploadButton);
+      const step = await findStepDialog("Upload picture");
+      await user.tab({ shift: true });
+      expect(step.contains(document.activeElement)).toBe(true);
+      await user.tab();
+      expect(step.contains(document.activeElement)).toBe(true);
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("button", { name: "Upload picture" })).toBeNull();
+      expect(pictureDialog()).toBeTruthy();
+      expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
+      expect(document.activeElement).toBe(uploadButton);
+
+      await user.keyboard("{Escape}");
+      expect(pictureDialog()).toBeNull();
+      expect(document.activeElement).toBe(avatarButton());
+    });
+
+    it.each([
+      { action: "Upload", done: "Profile picture saved.", hasPicture: false, running: "Uploading profile picture" },
+      { action: "Remove", done: "Profile picture removed.", hasPicture: true, running: "Removing profile picture" }
+    ])("ignores Escape while $running, then returns focus to the avatar", async ({ action, done, hasPicture, running }) => {
+      const { finish, user } = await openPictureDialog({ hasPicture });
+      if (action === "Upload") {
+        await chooseFile(user);
+      }
+      await user.click(screen.getByRole("button", { name: `${action} profile picture` }));
+      await confirmStep(user, `${action} picture`);
+      expect(await screen.findByRole("button", { name: running })).toBeTruthy();
+
+      // Even with focus in the picture dialog, behind the step.
+      closeButton().focus();
+      await user.keyboard("{Escape}");
+      expect(pictureDialog()).toBeTruthy();
+
+      finish(profileResponse());
+      expect(await screen.findByText(done)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.activeElement).toBe(avatarButton());
+    });
+
+    it.each([
+      { action: "Upload", hasPicture: false, running: "Uploading profile picture" },
+      { action: "Remove", hasPicture: true, running: "Removing profile picture" }
+    ])("keeps the keyboard in the step while $running, and returns it to the dialog after a failure", async ({
+      action,
+      hasPicture,
+      running
+    }) => {
+      const { finish, user } = await openPictureDialog({ hasPicture });
+      await chooseFile(user);
+      const opener = screen.getByRole("button", { name: `${action} profile picture` });
+      opener.focus();
+      await user.keyboard("{Enter}");
+      const step = await findStepDialog(`${action} picture`);
+      await user.tab();
+      expect(document.activeElement).toBe(within(step).getByRole("button", { name: `${action} picture` }));
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("button", { name: running })).toBeTruthy();
+
+      // The step's buttons are all disabled now, so the step itself holds focus.
+      expect(document.activeElement).toBe(step);
+      await user.tab();
+      expect(document.activeElement).toBe(step);
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(step);
+      await user.keyboard("{Escape}");
+      expect(step.isConnected).toBe(true);
+      expect(pictureDialog()).toBeTruthy();
+
+      finish(new Response("{}", { status: 500 }));
+      expect(await within(step).findByRole("alert")).toBeTruthy();
+      await user.tab();
+      expect(document.activeElement).toBe(within(step).getByRole("button", { name: "Cancel" }));
+      await user.keyboard("{Enter}");
+      expect(step.isConnected).toBe(false);
+      expect(document.activeElement).toBe(opener);
+      expect(pictureDialog()?.contains(opener)).toBe(true);
+      expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
+    });
+  });
+
   function timezoneFetchMock(startZone: string | null, patchResponse: () => Response) {
     return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -3162,6 +3339,10 @@ describe("AppShell", () => {
     expect(
       cssRule(".psl-commissioner-main-table-checkbox,\n.psl-admin-role-pill-list button,\n.psl-row-checkbox")
     ).toContain("min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);");
+    // The icon-only role buttons look off when disabled, without write access (#720).
+    expect(
+      cssRule(".psl-admin-role-delete-affordance:disabled,\n.psl-admin-role-pill-list button:disabled")
+    ).toContain("color: var(--text-disabled);\n  cursor: not-allowed;");
     expect(cssRule("td:has(> .psl-row-checkbox)")).toContain("padding-block: 0;");
     // The filter menus' Clear button and the set group's expand button are 36px too.
     expect(cssRule(".button.psl-filter-clear-option")).toContain("min-height: var(--control-size);");

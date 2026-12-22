@@ -35,6 +35,7 @@ import { appNow, todayDateString } from "../../app/sandboxClock";
 import {
   ADMIN_PORTAL_PERMISSIONS,
   COMMISSIONER_PORTAL_PERMISSIONS,
+  canAccessAdminPortal,
   hasAnyPermission
 } from "../../auth/permissions";
 import { LoadError } from "../../components/LoadError";
@@ -197,7 +198,7 @@ export function HomePage() {
     session.user.permissions,
     COMMISSIONER_PORTAL_PERMISSIONS
   ) || hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
-  const canUseAdminPortal = hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
+  const canUseAdminPortal = canAccessAdminPortal(session.user);
   const tiles: HomeTile[] = [
     {
       description: "Your stats, decks, notifications and settings.",

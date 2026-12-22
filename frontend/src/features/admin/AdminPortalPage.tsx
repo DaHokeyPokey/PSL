@@ -9,7 +9,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -31,20 +31,22 @@ import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
-import { hasPermission } from "../../auth/permissions";
+import { type AdminSectionId, canAccessAdminSection } from "../../auth/permissions";
+import { DisabledReason } from "../../components/DisabledReason";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { AdminMembersSection } from "./AdminMembersSection";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
-type AdminSectionId = "users" | "roles-permissions" | "scryfall-sync" | "health" | "audit";
-
 interface AdminSectionConfig {
-  adminOnly?: boolean;
   id: AdminSectionId;
   title: string;
-  permission: string;
   path: string;
   icon: typeof Users;
+}
+
+interface ReadOnlyProps {
+  "aria-describedby"?: string;
+  disabled?: boolean;
 }
 
 interface CreateRoleFormState {
@@ -57,35 +59,30 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
   {
     id: "users",
     title: "Members",
-    permission: "user_management.read",
     path: "/admin",
     icon: Users
   },
   {
     id: "roles-permissions",
     title: "Roles & Permissions",
-    permission: "role_management.read",
     path: "/admin/roles-permissions",
     icon: ShieldCheck
   },
   {
     id: "scryfall-sync",
     title: "Scryfall sync",
-    permission: "scryfall_sync.read",
     path: "/admin/scryfall-sync",
     icon: Database
   },
   {
     id: "health",
     title: "Database health",
-    permission: "site_health.read",
     path: "/admin/health",
     icon: Activity
   },
   {
     id: "audit",
     title: "Website logs",
-    permission: "audit.read",
     path: "/admin/audit",
     icon: ClipboardList
   }
@@ -104,11 +101,11 @@ const EMPTY_CREATE_ROLE_FORM: CreateRoleFormState = {
 export function AdminPortalPage() {
   const { section } = useParams();
   const session = useAuthSession();
-  const permissions = session.status === "authenticated" ? session.user.permissions : [];
-  const isAdmin = session.status === "authenticated" && session.user.roles.includes("admin");
-  const activeSection = resolveActiveSection(section, permissions, isAdmin);
-  const canViewActiveSection =
-    session.status === "authenticated" && canAccessAdminSection(permissions, activeSection, isAdmin);
+  const user = session.status === "authenticated" ? session.user : null;
+  const activeSection =
+    ADMIN_SECTIONS.find((item) => item.id === section) ??
+    ADMIN_SECTIONS.find((item) => canAccessAdminSection(user, item.id)) ??
+    ADMIN_SECTIONS[0];
   const ActiveSectionIcon = activeSection.icon;
 
   return (
@@ -118,7 +115,7 @@ export function AdminPortalPage() {
           {ADMIN_SECTIONS.map((item) => (
             <AdminSectionNavItem
               active={item.id === activeSection.id}
-              canView={canAccessAdminSection(permissions, item, isAdmin)}
+              canView={canAccessAdminSection(user, item.id)}
               item={item}
               key={item.id}
             />
@@ -134,8 +131,11 @@ export function AdminPortalPage() {
             <ActiveSectionIcon aria-hidden="true" size={24} />
           </div>
 
-          {canViewActiveSection ? (
-            <AdminSectionContent sectionId={activeSection.id} />
+          {canAccessAdminSection(user, activeSection.id) ? (
+            <AdminSectionContent
+              canWrite={canAccessAdminSection(user, activeSection.id, "write")}
+              sectionId={activeSection.id}
+            />
           ) : (
             <PermissionDeniedState sectionTitle={activeSection.title} />
           )}
@@ -177,12 +177,12 @@ function AdminSectionNavItem({
   );
 }
 
-function AdminSectionContent({ sectionId }: { sectionId: AdminSectionId }) {
+function AdminSectionContent({ canWrite, sectionId }: { canWrite: boolean; sectionId: AdminSectionId }) {
   switch (sectionId) {
     case "users":
-      return <AdminMembersSection formatError={safeAdminPortalError} />;
+      return <AdminMembersSection canWrite={canWrite} formatError={safeAdminPortalError} />;
     case "roles-permissions":
-      return <RolesPermissionsSection />;
+      return <RolesPermissionsSection canWrite={canWrite} />;
     case "scryfall-sync":
       return <AdminSyncPanel showHeader={false} />;
     case "health":
@@ -192,7 +192,10 @@ function AdminSectionContent({ sectionId }: { sectionId: AdminSectionId }) {
   }
 }
 
-function RolesPermissionsSection() {
+function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
+  const readOnlyReasonId = useId();
+  // Spread after a control's own disabled.
+  const readOnlyProps = canWrite ? {} : { "aria-describedby": readOnlyReasonId, disabled: true };
   const [roles, setRoles] = useState<AdminRole[]>([]);
   const [permissions, setPermissions] = useState<AdminPermission[]>([]);
   const [selectedRoleSlug, setSelectedRoleSlug] = useState("");
@@ -249,6 +252,9 @@ function RolesPermissionsSection() {
 
   function handleCreateRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWrite) {
+      return;
+    }
     if (!createRoleForm.slug.trim() || !createRoleForm.displayName.trim()) {
       setError("Role slug and display name are required.");
       return;
@@ -361,6 +367,9 @@ function RolesPermissionsSection() {
       {confirmElements}
 
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {canWrite ? null : (
+        <DisabledReason id={readOnlyReasonId} reason="You can view roles but not change them." />
+      )}
 
       <article className="psl-admin-panel psl-admin-rbac-create-panel">
         <div className="psl-admin-panel-header">
@@ -381,6 +390,7 @@ function RolesPermissionsSection() {
                 }
                 placeholder="scorekeeper"
                 value={createRoleForm.slug}
+                {...readOnlyProps}
               />
             </span>
           </label>
@@ -397,6 +407,7 @@ function RolesPermissionsSection() {
                 }
                 placeholder="Scorekeeper"
                 value={createRoleForm.displayName}
+                {...readOnlyProps}
               />
             </span>
           </label>
@@ -413,10 +424,11 @@ function RolesPermissionsSection() {
                 }
                 placeholder="Can help record league operations"
                 value={createRoleForm.description}
+                {...readOnlyProps}
               />
             </span>
           </label>
-          <button className="button is-primary" disabled={isCreatingRole} type="submit">
+          <button className="button is-primary" disabled={isCreatingRole} type="submit" {...readOnlyProps}>
             <Plus aria-hidden="true" size={16} />
             <span>{isCreatingRole ? "Creating" : "Create role"}</span>
           </button>
@@ -432,6 +444,7 @@ function RolesPermissionsSection() {
         <RoleList
           onDelete={deleteRole}
           onSelect={setSelectedRoleSlug}
+          readOnlyProps={readOnlyProps}
           roles={roles}
           selectedRoleSlug={selectedRole?.slug ?? ""}
         />
@@ -445,6 +458,7 @@ function RolesPermissionsSection() {
           onPermissionQueryChange={setPermissionQuery}
           onRevokePermission={revokePermission}
           permissionQuery={permissionQuery}
+          readOnlyProps={readOnlyProps}
           role={selectedRole}
         />
       </div>
@@ -456,11 +470,13 @@ function RolesPermissionsSection() {
 function RoleList({
   onDelete,
   onSelect,
+  readOnlyProps,
   roles,
   selectedRoleSlug
 }: {
   onDelete: (role: AdminRole) => void;
   onSelect: (slug: string) => void;
+  readOnlyProps: ReadOnlyProps;
   roles: AdminRole[];
   selectedRoleSlug: string;
 }) {
@@ -496,6 +512,7 @@ function RoleList({
                   className="psl-admin-role-delete-affordance"
                   onClick={() => onDelete(role)}
                   type="button"
+                  {...readOnlyProps}
                 >
                   <Trash2 aria-hidden="true" size={15} />
                 </button>
@@ -518,6 +535,7 @@ function RoleDetail({
   onPermissionQueryChange,
   onRevokePermission,
   permissionQuery,
+  readOnlyProps,
   role
 }: {
   groupedPermissions: Array<[string, AdminPermission[]]>;
@@ -529,6 +547,7 @@ function RoleDetail({
   onPermissionQueryChange: (query: string) => void;
   onRevokePermission: (role: AdminRole, permissionKey: string) => void;
   permissionQuery: string;
+  readOnlyProps: ReadOnlyProps;
   role: AdminRole | null;
 }) {
   if (role === null) {
@@ -638,6 +657,7 @@ function RoleDetail({
                           disabled={!canChange || isMutating}
                           onClick={() => onRevokePermission(role, permission.permissionKey)}
                           type="button"
+                          {...readOnlyProps}
                         >
                           Remove
                         </button>
@@ -647,6 +667,7 @@ function RoleDetail({
                           disabled={!canChange || isMutating}
                           onClick={() => onGrantPermission(role, permission.permissionKey)}
                           type="button"
+                          {...readOnlyProps}
                         >
                           Grant
                         </button>
@@ -947,30 +968,6 @@ function RoleFlagList({ role }: { role: AdminRole }) {
     <span className="psl-admin-role-flags">
       {flags.length > 0 ? flags.map((flag) => <small key={flag}>{flag}</small>) : <small>Custom</small>}
     </span>
-  );
-}
-
-function canAccessAdminSection(
-  permissions: readonly string[],
-  section: AdminSectionConfig,
-  isAdmin: boolean
-): boolean {
-  return isAdmin || (!section.adminOnly && hasPermission(permissions, section.permission));
-}
-
-function resolveActiveSection(
-  section: string | undefined,
-  permissions: readonly string[],
-  isAdmin: boolean
-): AdminSectionConfig {
-  const explicitSection = ADMIN_SECTIONS.find((item) => item.id === section);
-  if (explicitSection) {
-    return explicitSection;
-  }
-
-  return (
-    ADMIN_SECTIONS.find((item) => canAccessAdminSection(permissions, item, isAdmin)) ??
-    ADMIN_SECTIONS[0]
   );
 }
 
