@@ -457,6 +457,7 @@ export function ManageSeasonSection({
                 selectedSetResults?.isAdjustingWeeklyAdd === isAdjustingWeeklyAdd ? selectedSetResults.response : null
               }
               seasonId={season.id}
+              seasonStatus={season.status}
               seasonVaultOwnerId={seasonVaultOwnerId}
               seasonVaultOwnerPool={seasonVaultOwnerPool}
               seasonVaultOwners={participants}
@@ -500,10 +501,13 @@ function SeasonLifecycleActions({
     }
   }, [isArchiveAsked, location.pathname, navigate]);
 
-  // The server's rule (_lifecycle_state): after the playoff end date, whatever is finalized, and never in catch-up.
+  // The server's rule (_lifecycle_state): never a draft; then after the playoff end date, whatever is finalized, and
+  // never in catch-up.
   let offReason: string | null = null;
   if (season.status !== "archived" && !season.canArchive) {
-    if (season.inCatchUp) {
+    if (season.status === "draft") {
+      offReason = "Draft seasons can't be archived.";
+    } else if (season.inCatchUp) {
       offReason = "Finish catch-up first.";
     } else if (season.playoffEndDate) {
       offReason = `Opens after the playoffs end on ${formatDate(season.playoffEndDate)}.`;
@@ -562,6 +566,7 @@ function SelectedSetBrowser({
   query,
   results,
   seasonId,
+  seasonStatus,
   seasonVaultOwnerId,
   seasonVaultOwnerPool,
   seasonVaultOwners,
@@ -583,6 +588,7 @@ function SelectedSetBrowser({
   query: string;
   results: CardSearchResponse | null;
   seasonId: string;
+  seasonStatus: SeasonDetail["status"];
   seasonVaultOwnerId: string;
   seasonVaultOwnerPool: CardPoolEntry[] | null;
   seasonVaultOwners: SeasonParticipant[];
@@ -594,8 +600,17 @@ function SelectedSetBrowser({
   // A settings save can shorten the season under the picked week.
   const weekNumber = Math.min(chosenWeek, lastWeeklyAddWeek);
   const owner = seasonVaultOwners.find((participant) => participant.user.id === seasonVaultOwnerId);
-  // The only pool a manager can't correct is their own.
-  const isOwnPool = owner !== undefined && !canEditPool;
+  // The server refuses every correction once a season is archived, and may for a completed one, so neither suggests
+  // another player.
+  let ownerHelp: string | null = null;
+  if (seasonStatus === "archived") {
+    ownerHelp = "This season has ended; its pools can't change.";
+  } else if (owner && !canEditPool) {
+    ownerHelp = "Your own pool changes only through your Weekly Add.";
+    if (seasonStatus !== "completed") {
+      ownerHelp += " Pick another player to correct theirs.";
+    }
+  }
   // The server lets only an admin adjust a commissioner's Weekly Add; Correct the pool keeps its own rules.
   const needsAdmin = isAdjustingWeeklyAdd && canEditPool && !isAdmin && owner?.role === "commissioner";
   const scope = isAdjustingWeeklyAdd ? SEARCH_SCOPES.adjust : SEARCH_SCOPES.correct;
@@ -623,7 +638,7 @@ function SelectedSetBrowser({
         <div className="control">
           <div className="select is-fullwidth">
             <select
-              aria-describedby={isOwnPool ? "season-vault-owner-help" : undefined}
+              aria-describedby={ownerHelp ? "season-vault-owner-help" : undefined}
               id="season-vault-owner"
               onChange={(event) => onSeasonVaultOwnerChange(event.target.value)}
               value={seasonVaultOwnerId}
@@ -636,9 +651,9 @@ function SelectedSetBrowser({
             </select>
           </div>
         </div>
-        {isOwnPool ? (
+        {ownerHelp ? (
           <p className="help" id="season-vault-owner-help">
-            Your own pool changes only through your Weekly Add. Pick another player to correct theirs.
+            {ownerHelp}
           </p>
         ) : null}
       </div>

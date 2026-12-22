@@ -8084,8 +8084,21 @@ describe("Commissioner Manage Season", () => {
     expect(await findStepDialog("Save settings")).toBeTruthy();
   });
 
-  // The server's rule: after the playoff end date, and never in catch-up. Finalizing the final alone doesn't open it.
+  // The server's rule: never a draft, then after the playoff end date, and never in catch-up. Finalizing the final
+  // alone doesn't open it.
   it.each([
+    {
+      name: "for a draft, even past its playoff end date",
+      season: {
+        lifecycle_phase: "draft",
+        playoff_end_date: "2020-09-12",
+        playoff_start_date: "2020-09-05",
+        season_end_date: "2020-08-29",
+        season_start_date: "2020-06-06",
+        status: "draft"
+      },
+      reason: "Draft seasons can't be archived."
+    },
     {
       name: "before the playoffs end",
       season: { auto_archive_due_at: "2026-09-19" },
@@ -8144,6 +8157,15 @@ describe("Commissioner Manage Season", () => {
     archived.answer(seasonEnvelope({ lifecycle_phase: "archived", status: "archived" }));
     await waitFor(() => expect(within(lifecycle).queryByRole("button")).toBeNull());
     expect(reasons()).toBeNull();
+
+    // An archived season's pools are closed to every correction, so no owner's line says to pick another player.
+    const owner = screen.getByLabelText("Season vault owner") as HTMLSelectElement;
+    for (const ownerId of ["user-1", "user-2"]) {
+      await user.selectOptions(owner, ownerId);
+      expect(document.getElementById(owner.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+        "This season has ended; its pools can't change."
+      );
+    }
   });
 
   it("says in both modes why your own pool has no controls, until another player is picked (#726)", async () => {
@@ -8168,6 +8190,25 @@ describe("Commissioner Manage Season", () => {
 
     await user.selectOptions(owner, "user-1");
     expect(ownerHelp()).toBe(ownPoolHelp);
+  });
+
+  it("suggests no other player for your own pool once the season is completed (#726)", async () => {
+    globalThis.fetch = manageFetchMock({
+      season: { lifecycle_phase: "playoffs", status: "completed" }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const owner = (await screen.findByLabelText("Season vault owner")) as HTMLSelectElement;
+    expect(owner.value).toBe("user-1");
+    expect(document.getElementById(owner.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+      "Your own pool changes only through your Weekly Add."
+    );
+
+    await user.selectOptions(owner, "user-2");
+    expect(owner.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByText(/Your own pool changes only|This season has ended/)).toBeNull();
   });
 
   it("lets commissioners change a running season's pack totals down to what the pools allow", async () => {
