@@ -1055,23 +1055,28 @@ describe("Admin portal routes", () => {
   });
 
   describe("website logs Load more (#714)", () => {
-    // Entries `first` to `last`, newest first, as one page of the server's list.
-    function logPage(first: number, last: number, hasMore: boolean): Response {
+    // One page of the server's list. Entry n is n minutes old, so 0 and below are newer than entry 1.
+    function logEntries(numbers: number[], hasMore: boolean): Response {
       return jsonResponse({
-        items: Array.from({ length: last - first + 1 }, (_, index) => ({
-          id: `audit-${first + index}`,
-          action: `action.${first + index}`,
+        items: numbers.map((number) => ({
+          id: `audit-${number}`,
+          action: `action.${number}`,
           outcome: "succeeded",
           actor_user_id: "user-1",
           resource_type: "user",
           resource_id: "user-2",
           season_id: null,
-          request_id: `request-${first + index}`,
+          request_id: `request-${number}`,
           metadata: {},
-          created_at: "2026-07-04T12:00:00Z"
+          created_at: new Date(Date.UTC(2026, 6, 4, 12, -number)).toISOString()
         })),
         pagination: { limit: 25, offset: 0, has_more: hasMore }
       });
+    }
+
+    // Entries `first` to `last`, newest first.
+    function logPage(first: number, last: number, hasMore: boolean): Response {
+      return logEntries(Array.from({ length: last - first + 1 }, (_, index) => first + index), hasMore);
     }
 
     // Answers each website logs request in turn; returns the requested query strings.
@@ -1100,7 +1105,9 @@ describe("Admin portal routes", () => {
 
     const loadMoreButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Load more" });
     const filterButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Filter logs" });
-    const listedActions = () => screen.queryAllByText(/^action\.\d+$/).map((action) => action.textContent);
+    const requestedOffsets = (requests: string[]) =>
+      requests.map((request) => new URLSearchParams(request).get("offset"));
+    const listedActions = () => screen.queryAllByText(/^action\.-?\d+$/).map((action) => action.textContent);
     const actions = (first: number, last: number) =>
       Array.from({ length: last - first + 1 }, (_, index) => `action.${first + index}`);
 
@@ -1145,8 +1152,59 @@ describe("Admin portal routes", () => {
       fireEvent.click(loadMoreButton());
       await screen.findByText("Showing 50 entries, newest first");
 
-      expect(requests.map((request) => new URLSearchParams(request).get("offset"))).toEqual(["0", "25", "50"]);
+      expect(requestedOffsets(requests)).toEqual(["0", "25", "50"]);
       expect(listedActions()).toEqual(actions(1, 50));
+    });
+
+    it("lists no newer entry under older ones and goes on to the first page with older ones", async () => {
+      // 26 new entries (-25 to 0) push the list down: offset 25 starts at the oldest new one.
+      const requests = serveLogs(logPage(1, 25, true), logPage(0, 24, true), logPage(25, 49, true));
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+
+      fireEvent.click(loadMoreButton());
+      await screen.findByText("Showing 49 entries, newest first");
+
+      expect(requestedOffsets(requests)).toEqual(["0", "25", "50"]);
+      expect(listedActions()).toEqual(actions(1, 49));
+    });
+
+    it("retries from the offset it reached when a later page of one click fails", async () => {
+      const requests = serveLogs(
+        logPage(1, 25, true),
+        logPage(0, 24, true),
+        jsonResponse({ detail: "nope" }, { status: 500 }),
+        logPage(25, 30, false)
+      );
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 25 entries, newest first");
+
+      fireEvent.click(loadMoreButton());
+      await screen.findByRole("alert");
+      expect(listedActions()).toEqual(actions(1, 25));
+      fireEvent.click(loadMoreButton());
+      await screen.findByText("Showing 30 entries, newest first");
+
+      expect(requestedOffsets(requests)).toEqual(["0", "25", "50", "50"]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("stops at the server's offset limit and says how to reach older entries", async () => {
+      const limitText = "Older entries can't be shown here. Search or pick an outcome to narrow the list.";
+      // One page of 9,999 repeats of the listed entry moves the offset to 10,000 without drawing a row.
+      const repeats = Array.from({ length: 9_999 }, () => 1);
+      const requests = serveLogs(logPage(1, 1, true), logEntries(repeats, true), logPage(2, 26, true));
+      renderAt("/admin/audit");
+      await screen.findByText("Showing 1 entry, newest first");
+      expect(screen.queryByText(limitText)).toBeNull();
+
+      fireEvent.click(loadMoreButton());
+      const countLine = await screen.findByText("Showing 26 entries, newest first");
+
+      expect(requestedOffsets(requests)).toEqual(["0", "1", "10000"]);
+      expect(screen.getByText(limitText)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+      expect(document.activeElement).toBe(countLine);
     });
 
     it("starts again from the newest entries when the filters change", async () => {
