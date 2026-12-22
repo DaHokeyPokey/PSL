@@ -15,6 +15,14 @@
       "owner": "DaHokeyPokey",
       "justification": "Fixed in parse5 8.1.1, but jsdom 25 needs parse5 7, so the fix is a jsdom major upgrade (#845). The only path is jsdom, a dev dependency that runs the Vitest suite and parses the tests' own markup, never user input, and it is not in the production bundle. Remove once #845 merges.",
       "expires": "2027-01-20"
+    },
+    {
+      "ecosystem": "python",
+      "advisory": "CVE-2026-137940",
+      "package": "pillow",
+      "owner": "DaHokeyPokey",
+      "justification": "No fixed release: the advisory covers pillow <= 13.0.0. The bug is a crash in ImageMath integer divide and modulo. Our only Pillow code is the avatar upload (app/modules/profile/avatars.py), which never uses ImageMath. Remove once #851 merges.",
+      "expires": "2027-01-21"
     }
   ]
 }
