@@ -231,6 +231,22 @@ class SeasonInviteMutationResult:
     email_preview: SeasonInviteEmailPreview | None = field(default=None, repr=False)
     available_actions: tuple[str, ...] = ()
 
+
+# The invite behind an email link, for its invitee (#751, #754).
+@dataclass(frozen=True)
+class SeasonInviteLookupResult:
+    invite: SeasonInvite
+    # The stored status, or expired for a pending invite past its expiry.
+    status: SeasonInviteStatus
+    season: Season
+    inviter: User
+    # Who cancelled a cancelled invite: a commissioner, or the one who published the schedule (AID-784).
+    canceler: User | None
+    set_code: str | None
+    active_player_count: int
+    joining_open: bool
+    is_full: bool
+
 @dataclass(frozen=True)
 class SeasonInviteCandidateResult:
     user: User
@@ -1032,6 +1048,25 @@ async def _load_invite_by_raw_token(
         return None
     return invite
 
+
+async def _load_any_invite_by_raw_token(
+    db: SeasonDbSession,
+    *,
+    raw_invite_token: str,
+) -> SeasonInvite | None:
+    # Any status, so the lookup can say why an invite can't be answered (#754); answering takes only a live one.
+    result = await db.execute(
+        select(SeasonInvite).where(
+            SeasonInvite.token_hash == season_invite_token_hash(raw_invite_token)
+        )
+    )
+    invite = cast(SeasonInvite | None, result.scalars().first())
+    if invite is None:
+        return None
+    if not secrets_match(raw_invite_token, invite.token_hash, purpose=INVITE_TOKEN_HASH_PURPOSE):
+        return None
+    return invite
+
 async def _require_commissioner_or_admin(
     db: SeasonDbSession,
     *,
@@ -1792,6 +1827,7 @@ __all__ = [
     "SeasonInviteCandidatePage",
     "SeasonInviteCandidateResult",
     "SeasonInviteCapacityError",
+    "SeasonInviteLookupResult",
     "SeasonInviteMutationResult",
     "SeasonInviteNotFoundError",
     "SeasonInviteValidationError",

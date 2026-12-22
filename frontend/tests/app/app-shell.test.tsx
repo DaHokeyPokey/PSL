@@ -271,6 +271,31 @@ function inviteEnvelope(status = "accepted"): Record<string, unknown> {
   };
 }
 
+// The season invite page reads its link's invite first (#754): a pending one it can answer.
+function pendingInviteLookupResponse(): Response {
+  return jsonResponse({
+    invite: {
+      status: "pending",
+      expires_at: "2099-06-08T12:00:00Z",
+      invited_by_display_name: "Commander",
+      season: {
+        id: "season-1",
+        name: "Friday Sealed",
+        set_code: "tst",
+        season_start_date: null,
+        season_end_date: null,
+        playoff_start_date: null,
+        playoff_end_date: null,
+        active_player_count: 1,
+        participant_limit: 8,
+        initial_pack_count: 6,
+        joining_open: true,
+        is_full: false
+      }
+    }
+  });
+}
+
 function createProfileRouteFetch({
   authDisplayName = "Planeswalker",
   authPermissions = [],
@@ -4359,6 +4384,9 @@ describe("Season link and the user menu's Season entry", () => {
       if (url === "/api/v1/profile/me" && method === "GET") {
         return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason });
       }
+      if (url === "/api/v1/seasons/invites/lookup" && method === "POST") {
+        return pendingInviteLookupResponse();
+      }
       if (url === "/api/v1/seasons/invites/accept" && method === "POST") {
         currentSeason = UPCOMING_SEASON;
         return jsonResponse(inviteEnvelope("accepted"));
@@ -4377,13 +4405,17 @@ describe("Season link and the user menu's Season entry", () => {
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
     expect(within(await findStepDialog("Accept invite")).getByText("Accept this season invite?")).toBeTruthy();
     await confirmStep(user, "Accept invite");
-    expect((await screen.findByText("Invite accepted.")).closest(".psl-toast-notification")).toBeTruthy();
+    // The outcome stays on the page (#754).
+    expect(await screen.findByRole("heading", { name: "You're in" })).toBeTruthy();
 
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
   });
 
   it("names the season invite page once, in the navbar (#699)", async () => {
-    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/seasons/invites/lookup" ? pendingInviteLookupResponse() : baseFetch(input, init)
+    ) as unknown as typeof fetch;
 
     render(
       <MemoryDataRouter initialEntries={["/season-invites#token=invite-token"]}>
