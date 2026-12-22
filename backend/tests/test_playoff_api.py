@@ -16,6 +16,7 @@ from app.modules.seasons import playoffs as playoff_services
 from app.modules.seasons import snapshots as snapshot_services
 from app.modules.seasons.models import (
     SeasonFinalSnapshot,
+    SeasonParticipantRole,
     SeasonPlayoffBracket,
     SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
@@ -27,6 +28,11 @@ from app.modules.seasons.models import (
 from app.modules.seasons.playoffs import PlayoffBracketResult
 from app.modules.users.models import User, UserStatus
 from tests.test_playoff_services import (
+    FakePlayoffSession,
+    _bracket,
+    _participant,
+    _playoff_schedule,
+    _season,
     publish_after_a_reordering_correction,
     reopen_blocked_by_result_activity,
 )
@@ -469,3 +475,70 @@ def test_publish_playoff_bracket_with_keep_seed_order_publishes_the_drafts_seeds
     bracket = response.json()["playoff_bracket"]
     assert bracket["status"] == "published"
     assert [seed["user_id"] for seed in bracket["seeds"]] == [str(seed.user_id) for seed in seeds]
+
+
+@pytest.mark.parametrize("view", ["", "/regular-season"])
+@pytest.mark.parametrize(
+    ("role", "status", "code"),
+    [
+        (SeasonParticipantRole.MEMBER, 404, "playoff_not_published"),
+        (SeasonParticipantRole.COMMISSIONER, None, None),
+        (None, 403, "playoff_permission_denied"),
+    ],
+)
+def test_a_draft_bracket_tells_only_a_member_that_it_is_not_published(
+    view: str,
+    role: SeasonParticipantRole | None,
+    status: int | None,
+    code: str | None,
+) -> None:
+    actor = _user()
+    season = _season(uuid.uuid4())
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule)
+    participants: list[object] = (
+        [] if role is None else [_participant(season_id=season.id, user_id=actor.id, role=role)]
+    )
+    db = FakePlayoffSession(
+        execute_results=[[season], participants, [bracket], [schedule], [], [], [], []]
+    )
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",),
+        user=actor,
+    )
+
+    response = TestClient(app).get(f"/api/v1/seasons/{season.id}/playoffs/{bracket.id}{view}")
+
+    if role is SeasonParticipantRole.COMMISSIONER:
+        # The commissioner still gets the draft; it has no regular-season snapshot yet.
+        if view:
+            assert response.json()["error"]["code"] == "season_snapshot_not_found"
+        else:
+            assert response.status_code == 200
+            assert response.json()["playoff_bracket"]["status"] == "draft"
+        return
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    # Nothing about the draft beyond that it isn't published.
+    if role is SeasonParticipantRole.MEMBER:
+        assert response.json()["error"]["message"] == "The playoff bracket isn't published yet."
+
+
+def test_a_missing_bracket_answers_a_member_as_before() -> None:
+    actor = _user()
+    season = _season(uuid.uuid4())
+    db = FakePlayoffSession(
+        execute_results=[[season], [_participant(season_id=season.id, user_id=actor.id)], []]
+    )
+    app.dependency_overrides[get_db_session] = lambda: db
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        permissions=("playoffs.read",),
+        user=actor,
+    )
+
+    response = TestClient(app).get(f"/api/v1/seasons/{season.id}/playoffs/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    error = response.json()["error"]
+    assert (error["code"], error["message"]) == ("playoff_not_found", "Playoff not found.")

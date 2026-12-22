@@ -1572,6 +1572,9 @@ class PlayoffBracketResponse(BaseModel):
     reopened_at: datetime | None
     reopened_by_user_id: uuid.UUID | None
     champion_user_id: uuid.UUID | None
+    # Any playoff result or submission so far, so approval can't be reopened; null for anyone but
+    # the season's commissioners and admins (#748).
+    result_activity_started: bool | None
     seeds: list[PlayoffSeedResponse]
     matches: list[PlayoffMatchResponse]
     warnings: list[str] = Field(default_factory=list)
@@ -1603,6 +1606,7 @@ class PlayoffBracketResponse(BaseModel):
             reopened_at=bracket.reopened_at,
             reopened_by_user_id=bracket.reopened_by_user_id,
             champion_user_id=bracket.champion_user_id,
+            result_activity_started=result.result_activity_started,
             seeds=[
                 PlayoffSeedResponse(
                     id=seed.id,
