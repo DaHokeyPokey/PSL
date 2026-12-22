@@ -435,6 +435,24 @@ async def _load_published_schedule(
     return cast(SeasonSchedule | None, result.scalars().first())
 
 
+async def _load_schedule_rounds(
+    db: ProfileDbSession, *, schedule_id: uuid.UUID
+) -> tuple[SeasonScheduleRound, ...]:
+    result = await db.execute(
+        select(SeasonScheduleRound)
+        .where(SeasonScheduleRound.schedule_id == schedule_id)
+        .order_by(SeasonScheduleRound.round_number.asc())
+    )
+    return tuple(cast(list[SeasonScheduleRound], result.scalars().all()))
+
+
+async def _load_schedule_matches(
+    db: ProfileDbSession, *, schedule_id: uuid.UUID
+) -> tuple[SeasonMatch, ...]:
+    result = await db.execute(select(SeasonMatch).where(SeasonMatch.schedule_id == schedule_id))
+    return tuple(cast(list[SeasonMatch], result.scalars().all()))
+
+
 async def _load_schedule_context(
     db: ProfileDbSession,
     *,
@@ -446,11 +464,7 @@ async def _load_schedule_context(
     tuple[SeasonMatch, ...],
     tuple[SeasonMatchResult, ...],
 ]:
-    round_result = await db.execute(
-        select(SeasonScheduleRound)
-        .where(SeasonScheduleRound.schedule_id == schedule_id)
-        .order_by(SeasonScheduleRound.round_number.asc())
-    )
+    rounds = await _load_schedule_rounds(db, schedule_id=schedule_id)
     participant_result = await db.execute(
         select(SeasonParticipant, User)
         .join(User, SeasonParticipant.user_id == User.id)
@@ -460,16 +474,14 @@ async def _load_schedule_context(
         )
         .order_by(User.username.asc())
     )
-    match_result = await db.execute(
-        select(SeasonMatch).where(SeasonMatch.schedule_id == schedule_id)
-    )
+    matches = await _load_schedule_matches(db, schedule_id=schedule_id)
     outcome_result = await db.execute(
         select(SeasonMatchResult).where(SeasonMatchResult.schedule_id == schedule_id)
     )
     return (
-        tuple(cast(list[SeasonScheduleRound], round_result.scalars().all())),
+        rounds,
         tuple(cast(list[tuple[SeasonParticipant, User]], participant_result.all())),
-        tuple(cast(list[SeasonMatch], match_result.scalars().all())),
+        matches,
         tuple(cast(list[SeasonMatchResult], outcome_result.scalars().all())),
     )
 
@@ -661,9 +673,8 @@ async def _build_current_season(
                 db, season_id=season.id, kind=SeasonScheduleKind.PLAYOFF
             )
             if playoff_schedule is not None:
-                rounds, _, matches, _ = await _load_schedule_context(
-                    db, schedule_id=playoff_schedule.id, season_id=season.id
-                )
+                rounds = await _load_schedule_rounds(db, schedule_id=playoff_schedule.id)
+                matches = await _load_schedule_matches(db, schedule_id=playoff_schedule.id)
         current_round = _current_round(rounds, now=now)
         users_by_id = {user.id: user for _participant, user in participants}
         opponent = _find_opponent(

@@ -3419,12 +3419,21 @@ def _world_this_week(
     return (summary.opponent.match_id if summary.opponent else None, summary.has_bye)
 
 
-def test_this_week_before_the_first_week_starts_is_week_one() -> None:
-    world = _season_progress_world(season_start_date=date(2026, 6, 1))
+def test_this_week_starts_with_week_one_at_new_yorks_midnight_on_the_season_start_date() -> None:
+    # Round one starts on the season start date, as generated schedules set it.
+    world = _season_progress_world()
     week_one = _world_match(world, world.weeks[0], world.ash)
-    _store_rows(world, week_one, _world_match(world, world.weeks[1], world.bree))
+    _store_rows(world, week_one)
+    last_minute = datetime(2026, 6, 6, 3, 59, tzinfo=UTC)
 
-    assert _world_this_week(world, datetime(2026, 6, 3, 12, 0, tzinfo=UTC)) == (week_one.id, False)
+    before = _build_world_current_season(world, now=last_minute)
+    assert (before.state, before.opponent, before.has_bye) == ("upcoming", None, False)
+
+    started = _build_world_current_season(world, now=last_minute + timedelta(minutes=1))
+    assert started.state == "current"
+    assert started.opponent is not None
+    assert (started.opponent.user_id, started.opponent.match_id) == (world.ash.id, week_one.id)
+    assert started.has_bye is False
 
 
 def test_a_cancelled_match_is_not_this_weeks_match() -> None:
