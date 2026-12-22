@@ -89,6 +89,8 @@ class PlayoffBracketResult:
     season_matches: tuple[SeasonMatch, ...] = ()
     # Each linked schedule match's result status, as the weekly board shows it (#498).
     result_statuses: dict[uuid.UUID, str] = field(default_factory=dict)
+    # Whether approval can no longer be reopened; None for anyone who can't reopen it (#748).
+    result_activity_started: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,17 @@ class PlayoffServiceError(Exception):
 class PlayoffNotFoundError(PlayoffServiceError):
     def __init__(self) -> None:
         super().__init__(status_code=404, code="playoff_not_found", message="Playoff not found.")
+
+
+class PlayoffNotPublishedError(PlayoffServiceError):
+    """Only for a member of the season: anyone else gets no word that a draft exists (#748)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="playoff_not_published",
+            message="The playoff bracket isn't published yet.",
+        )
 
 
 class PlayoffForbiddenError(PlayoffServiceError):
@@ -427,21 +440,21 @@ async def _load_final_snapshot(
     return cast(SeasonFinalSnapshot | None, result.scalars().first())
 
 
-async def _actor_can_review_draft(
-    db: PlayoffDbSession,
-    *,
-    season_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    actor_global_roles: tuple[GlobalRole, ...],
+def _can_manage(
+    participant: SeasonParticipant | None, actor_global_roles: tuple[GlobalRole, ...]
 ) -> bool:
-    if _is_admin(actor_global_roles):
-        return True
-    participant = await _load_active_participant(
-        db,
-        season_id=season_id,
-        user_id=actor_user_id,
+    return _is_admin(actor_global_roles) or (
+        participant is not None and participant.role is SeasonParticipantRole.COMMISSIONER
     )
-    return participant is not None and participant.role is SeasonParticipantRole.COMMISSIONER
+
+
+def _result_activity_started(
+    *, results: tuple[SeasonMatchResult, ...], season_matches: tuple[SeasonMatch, ...]
+) -> bool:
+    """Any playoff result or submission so far, one withdrawn or reset since included."""
+    return bool(results) or any(
+        match.result_activity_started_at is not None for match in season_matches
+    )
 
 
 def _unresolved_regular_match_ids(
@@ -1126,6 +1139,8 @@ async def generate_playoff_bracket(
             schedule=schedule,
             seeds=tuple(seeds),
             matches=tuple(playoff_matches),
+            # Its matches are new.
+            result_activity_started=False,
         )
     except Exception:
         await db.rollback()
@@ -1142,11 +1157,12 @@ async def get_playoff_bracket(
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise PlayoffNotFoundError()
-    if not _is_admin(actor_global_roles) and await _load_active_participant(
-        db,
-        season_id=season.id,
-        user_id=actor_user_id,
-    ) is None:
+    participant = (
+        None
+        if _is_admin(actor_global_roles)
+        else await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
+    )
+    if participant is None and not _is_admin(actor_global_roles):
         raise PlayoffForbiddenError()
     bracket = await _load_bracket(db, season_id=season.id)
     if bracket is None or bracket.status is SeasonPlayoffBracketStatus.DRAFT:
@@ -1166,6 +1182,14 @@ async def get_playoff_bracket(
         result_statuses=await _load_result_statuses(
             db, bracket=bracket, season_matches=season_matches
         ),
+        result_activity_started=(
+            _result_activity_started(
+                results=await _load_results(db, schedule_id=schedule.id),
+                season_matches=season_matches,
+            )
+            if _can_manage(participant, actor_global_roles)
+            else None
+        ),
     )
 
 
@@ -1180,25 +1204,20 @@ async def get_playoff_bracket_by_id(
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise PlayoffNotFoundError()
-    if not _is_admin(actor_global_roles) and await _load_active_participant(
-        db,
-        season_id=season.id,
-        user_id=actor_user_id,
-    ) is None:
+    participant = (
+        None
+        if _is_admin(actor_global_roles)
+        else await _load_active_participant(db, season_id=season.id, user_id=actor_user_id)
+    )
+    if participant is None and not _is_admin(actor_global_roles):
         raise PlayoffForbiddenError()
     bracket = await _load_bracket_by_id(db, season_id=season.id, playoff_id=playoff_id)
     if bracket is None:
         raise PlayoffNotFoundError()
-    if (
-        bracket.status is SeasonPlayoffBracketStatus.DRAFT
-        and not await _actor_can_review_draft(
-            db,
-            season_id=season.id,
-            actor_user_id=actor_user_id,
-            actor_global_roles=actor_global_roles,
-        )
+    if bracket.status is SeasonPlayoffBracketStatus.DRAFT and not _can_manage(
+        participant, actor_global_roles
     ):
-        raise PlayoffNotFoundError()
+        raise PlayoffNotPublishedError()
     schedule = await _load_schedule(db, schedule_id=bracket.schedule_id)
     if schedule is None:
         raise PlayoffNotFoundError()
@@ -1213,6 +1232,14 @@ async def get_playoff_bracket_by_id(
         season_matches=season_matches,
         result_statuses=await _load_result_statuses(
             db, bracket=bracket, season_matches=season_matches
+        ),
+        result_activity_started=(
+            _result_activity_started(
+                results=await _load_results(db, schedule_id=schedule.id),
+                season_matches=season_matches,
+            )
+            if _can_manage(participant, actor_global_roles)
+            else None
         ),
     )
 
@@ -1368,6 +1395,9 @@ async def adjust_draft_playoff_seeds(
             seeds=tuple(sorted(seeds, key=lambda seed: seed.seed_number)),
             matches=tuple(sorted(playoff_matches, key=lambda match: match.match_number)),
             season_matches=tuple(season_match_by_id.values()),
+            result_activity_started=_result_activity_started(
+                results=result_rows, season_matches=tuple(season_match_by_id.values())
+            ),
         )
     except Exception:
         await db.rollback()
@@ -1517,6 +1547,9 @@ async def publish_playoff_bracket(
             season_matches=season_matches,
             result_statuses=await _load_result_statuses(
                 db, bracket=bracket, season_matches=season_matches
+            ),
+            result_activity_started=_result_activity_started(
+                results=result_rows, season_matches=season_matches
             ),
         )
     except Exception:
@@ -1880,6 +1913,10 @@ async def finalize_playoff_bracket(
             result_statuses=await _load_result_statuses(
                 db, bracket=bracket, season_matches=season_matches
             ),
+            result_activity_started=_result_activity_started(
+                results=await _load_results(db, schedule_id=bracket.schedule_id),
+                season_matches=season_matches,
+            ),
         )
     except Exception:
         await db.rollback()
@@ -1925,7 +1962,7 @@ async def reopen_playoff_bracket(
             )
         playoff_matches = await _load_schedule_matches(db, schedule_id=schedule.id)
         result_rows = await _load_results(db, schedule_id=schedule.id)
-        if result_rows or any(match.result_activity_started_at is not None for match in playoff_matches):
+        if _result_activity_started(results=result_rows, season_matches=playoff_matches):
             raise PlayoffValidationError(
                 ("playoff_result_activity_started",),
                 code="playoff_result_activity_started",
@@ -1978,6 +2015,8 @@ async def reopen_playoff_bracket(
             seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
             matches=await _load_bracket_matches(db, bracket_id=bracket.id),
             season_matches=playoff_matches,
+            # Refused above otherwise.
+            result_activity_started=False,
         )
     except Exception:
         await db.rollback()

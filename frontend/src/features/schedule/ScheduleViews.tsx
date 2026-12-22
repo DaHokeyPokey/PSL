@@ -33,6 +33,7 @@ import {
 } from "../../app/formatTime";
 import { appNow } from "../../app/sandboxClock";
 import { announce, useAnnouncements } from "../../app/viewerWindows";
+import { BackLink } from "../../components/BackLink";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { type ConfirmActionRequest, useConfirmAction } from "../../components/useConfirmAction";
 import { useTimerAt } from "../../components/useTimerAt";
@@ -559,25 +560,6 @@ export function SeasonMatchPage() {
       {/* Last, so Back or a link opens it over a result's confirm step or deck pop-up (#361). */}
       {leaveWarning}
     </MatchShell>
-  );
-}
-
-// Takes the season's name along when it is known, so the Season page's title shows it before its fetches.
-function BackLink({ link, season }: { link: { label: string; to: string }; season: SeasonDetail | null }) {
-  const content = (
-    <>
-      <span aria-hidden="true">‹ </span>
-      {link.label}
-    </>
-  );
-  return season ? (
-    <Link className="psl-match-back" state={{ seasonName: season.name }} to={link.to}>
-      {content}
-    </Link>
-  ) : (
-    <Link className="psl-match-back" to={link.to}>
-      {content}
-    </Link>
   );
 }
 

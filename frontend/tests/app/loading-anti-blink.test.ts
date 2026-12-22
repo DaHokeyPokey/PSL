@@ -51,7 +51,7 @@ describe("anti-blink loading UX", () => {
     const appShell = readFileSync(join(SOURCE_ROOT, "app/AppShell.tsx"), "utf8");
     const homePage = readFileSync(join(SOURCE_ROOT, "features/home/HomePage.tsx"), "utf8");
     const seasonPage = readFileSync(join(SOURCE_ROOT, "features/seasons/SeasonPage.tsx"), "utf8");
-    const scheduleViews = readFileSync(join(SOURCE_ROOT, "features/schedule/ScheduleViews.tsx"), "utf8");
+    const backLink = readFileSync(join(SOURCE_ROOT, "components/BackLink.tsx"), "utf8");
     const seasonVault = readFileSync(join(SOURCE_ROOT, "features/decks/SeasonVaultDeckBuilderPage.tsx"), "utf8");
 
     expect(appShell).toContain("routeSeasonName");
@@ -66,7 +66,7 @@ describe("anti-blink loading UX", () => {
       "navigate(`/seasons/${encodeURIComponent(season.id)}/season-vault-deck-builder?open=${open}`, {"
     );
     expect(seasonPage).toContain("state: { seasonName: season.name }");
-    expect(scheduleViews).toContain("state={{ seasonName: season.name }}");
+    expect(backLink).toContain("state={{ seasonName: season.name }}");
     expect(seasonVault).toContain("routeSeasonName");
   });
 });

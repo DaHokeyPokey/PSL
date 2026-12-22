@@ -3229,6 +3229,8 @@ export interface components {
             reopened_at: string | null;
             /** Reopened By User Id */
             reopened_by_user_id: string | null;
+            /** Result Activity Started */
+            result_activity_started: boolean | null;
             schedule: components["schemas"]["PlayoffScheduleResponse"];
             /**
              * Season Id

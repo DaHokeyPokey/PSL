@@ -531,6 +531,8 @@ export interface PlayoffBracket {
   reopenedAt: string | null;
   reopenedByUserId: string | null;
   championUserId: string | null;
+  // Any playoff result or submission so far; null for anyone but the season's commissioners and admins (#748).
+  resultActivityStarted: boolean | null;
   seeds: PlayoffSeed[];
   matches: PlayoffMatch[];
   warnings: string[];
@@ -1909,6 +1911,7 @@ function normalizePlayoffBracket(value: ApiSchema<"PlayoffBracketResponse">): Pl
     reopenedAt: readNullableString(bracket, "reopened_at"),
     reopenedByUserId: readNullableString(bracket, "reopened_by_user_id"),
     championUserId: readNullableString(bracket, "champion_user_id"),
+    resultActivityStarted: bracket.result_activity_started ?? null,
     seeds: readArray(bracket, "seeds").map(normalizePlayoffSeed),
     matches: readArray(bracket, "matches").map(normalizePlayoffMatch),
     warnings: readOptionalStringArray(bracket, "warnings")
