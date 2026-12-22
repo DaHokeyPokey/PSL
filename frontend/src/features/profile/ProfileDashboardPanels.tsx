@@ -350,7 +350,7 @@ export function DashboardWinRateTrend({ history }: { history: ProfileSeasonHisto
   );
 }
 
-function seasonMatchResult(match: ProfileSeasonMatch): string {
+export function seasonMatchResult(match: ProfileSeasonMatch): string {
   if (match.result === null) {
     return match.isBye ? "" : "No result yet";
   }

@@ -562,7 +562,12 @@ describe("Current week: the same week on every page", () => {
               state: "current",
               season_id: "season-1",
               season_name: "Friday Sealed",
-              opponent: { user_id: draftFan.id, username: draftFan.username, display_name: draftFan.display_name },
+              opponent: {
+                user_id: draftFan.id,
+                username: draftFan.username,
+                display_name: draftFan.display_name,
+                match_id: "match-week-2"
+              },
               has_bye: false
             },
             league_stats: {
@@ -618,9 +623,9 @@ describe("Current week: the same week on every page", () => {
     expect(await within(schedule).findByText(/^Week 2 of /)).toBeTruthy();
   });
 
-  it("profile next opponent", async () => {
+  it("profile This week", async () => {
     renderAt("/profile");
-    expect((await screen.findByText("Next Opponent")).nextElementSibling?.textContent).toBe("Draft Fan");
+    expect((await screen.findByText("This week")).nextElementSibling?.textContent).toBe("vs Draft Fan");
   });
 
   // Home's season band and Your match read the week from the schedule (#742).

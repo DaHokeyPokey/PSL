@@ -114,7 +114,8 @@ function profileResponse({
           opponent: {
             user_id: "user-2",
             username: "embermage",
-            display_name: "Ember Mage"
+            display_name: "Ember Mage",
+            match_id: "match-1"
           },
           message: null
         },
@@ -1074,8 +1075,8 @@ describe("AppShell", () => {
     expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
     expect(screen.getByText("Record")).toBeTruthy();
     expect(screen.getByText("7-2")).toBeTruthy();
-    expect(screen.getByText("Next Opponent")).toBeTruthy();
-    expect(screen.getByText("Ember Mage")).toBeTruthy();
+    expect(screen.getByText("This week")).toBeTruthy();
+    expect(screen.getByText("vs Ember Mage")).toBeTruthy();
     expect(screen.getByText("Standing")).toBeTruthy();
     expect(screen.getByText("2nd of 13")).toBeTruthy();
     expect(screen.getByText("Deck Size")).toBeTruthy();
@@ -3157,7 +3158,7 @@ describe("AppShell", () => {
     expect(document.querySelector(".psl-profile-season-panel .psl-profile-season-stat-list")).toBeNull();
   });
 
-  it("shows a bye week as the next opponent", async () => {
+  it("shows a bye week under This week", async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -3183,7 +3184,7 @@ describe("AppShell", () => {
 
     renderProfileShell();
 
-    expect((await screen.findByText("Next Opponent")).nextElementSibling?.textContent).toBe("Bye this week");
+    expect((await screen.findByText("This week")).nextElementSibling?.textContent).toBe("Bye this week");
   });
 
   it("shows the game record next to the record, then this season's progress", async () => {
