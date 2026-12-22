@@ -1,6 +1,6 @@
 import { useCallback, useId, useState, type ReactNode } from "react";
 
-import { ConfirmationDialog } from "./ConfirmationDialog";
+import { ConfirmationDialog, focusOpenDialog } from "./ConfirmationDialog";
 import { ToastNotification } from "./ToastNotification";
 
 export const CANNOT_UNDO = "This can't be undone in the app.";
@@ -50,6 +50,7 @@ export function useConfirmAction({ fallbackFocus }: { fallbackFocus?: () => HTML
     if (!current || !run) {
       return;
     }
+    focusOpenDialog();
     setPendingRequest(current);
     setError(null);
     try {
