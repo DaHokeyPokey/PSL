@@ -9,7 +9,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -90,6 +90,9 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
     icon: ClipboardList
   }
 ];
+
+// The server refuses a larger offset.
+const MAX_AUDIT_LOG_OFFSET = 10_000;
 
 const EMPTY_CREATE_ROLE_FORM: CreateRoleFormState = {
   description: "",
@@ -725,23 +728,62 @@ function AuditSection() {
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [outcome, setOutcome] = useState<AdminAuditOutcome | "">("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState<"list" | "more" | null>(null);
+  // Shown where the admin asked: a failed Load more at the list's foot, a failed list at the top.
+  const [error, setError] = useState<{ from: "list" | "more"; message: string } | null>(null);
+  // The filters of the list on screen, and where its next page starts: after every row the server sent, listed or not.
+  const [listed, setListed] = useState<{
+    hasMore: boolean;
+    nextOffset: number;
+    outcome: AdminAuditOutcome | "";
+    query: string;
+  }>({ hasMore: false, nextOffset: 0, outcome: "", query: "" });
+  // Only the latest request's answer counts.
+  const latestRequestRef = useRef(0);
+  const countRef = useRef<HTMLParagraphElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
+  const wasLoadingMoreRef = useRef(false);
 
   const loadAuditLogs = useCallback(
-    async (requestedQuery: string, requestedOutcome: AdminAuditOutcome | "") => {
-      setIsLoading(true);
-      setError(null);
+    async (
+      query: string,
+      requestedOutcome: AdminAuditOutcome | "",
+      // For Load more: the entries on screen and where the next page starts.
+      more?: { logs: AdminAuditLog[]; offset: number }
+    ) => {
+      const request = ++latestRequestRef.current;
+      const isLatest = () => request === latestRequestRef.current;
+      const from = more ? "more" : "list";
+      setLoading(from);
+      if (!more) {
+        setError(null);
+      }
+      let offset = more?.offset ?? 0;
+      let added: AdminAuditLog[];
+      let hasMore: boolean;
       try {
-        const response = await listAdminAuditLogs({
-          outcome: requestedOutcome,
-          query: requestedQuery
-        });
-        setAuditLogs(response.items);
+        // Load more goes on past pages with nothing older to add, so a click never seems to do nothing.
+        do {
+          const response = await listAdminAuditLogs({ offset, outcome: requestedOutcome, query });
+          if (!isLatest()) {
+            return;
+          }
+          offset += response.items.length;
+          hasMore = response.pagination.hasMore && response.items.length > 0;
+          added = more ? olderAuditLogs(more.logs, response.items) : response.items;
+          // Kept page by page, so a retry goes on from here when the next one fails.
+          setListed({ hasMore, nextOffset: offset, outcome: requestedOutcome, query });
+        } while (more && added.length === 0 && hasMore && offset <= MAX_AUDIT_LOG_OFFSET);
+        setError(null);
+        setAuditLogs(more ? [...more.logs, ...added] : added);
       } catch (caught) {
-        setError(safeAdminPortalError(caught));
+        if (isLatest()) {
+          setError({ from, message: safeAdminPortalError(caught) });
+        }
       } finally {
-        setIsLoading(false);
+        if (isLatest()) {
+          setLoading(null);
+        }
       }
     },
     []
@@ -749,17 +791,33 @@ function AuditSection() {
 
   useEffect(() => {
     void loadAuditLogs("", "");
+    return () => {
+      // Leaving the page drops the answer and stops a Load more between pages.
+      latestRequestRef.current += 1;
+    };
   }, [loadAuditLogs]);
+
+  // The button drops focus while it is disabled or once it goes away: give it back, or hand it to the count line.
+  useLayoutEffect(() => {
+    if (wasLoadingMoreRef.current && loading === null && document.activeElement === document.body) {
+      (loadMoreRef.current ?? countRef.current)?.focus({ preventScroll: true });
+    }
+    wasLoadingMoreRef.current = loading === "more";
+  }, [loading]);
 
   function filterLogs(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void loadAuditLogs(searchQuery, outcome);
   }
 
+  const errorStrip = error ? (
+    <div className="notification is-warning is-light" role="alert">{error.message}</div>
+  ) : null;
+
   return (
     <div className="psl-admin-section-stack">
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
-      {isLoading ? (
+      {error?.from === "list" ? errorStrip : null}
+      {loading === "list" ? (
         <p aria-live="polite" className="psl-admin-status" role="status">Loading website logs…</p>
       ) : null}
       <article className="psl-admin-panel">
@@ -796,12 +854,12 @@ function AuditSection() {
               </select>
             </span>
           </label>
-          <button className="button psl-vault-action-button" disabled={isLoading} type="submit">
+          <button className="button psl-vault-action-button" disabled={loading !== null} type="submit">
             Filter logs
           </button>
         </form>
 
-        {!isLoading && auditLogs.length === 0 ? (
+        {loading === null && auditLogs.length === 0 ? (
           <p className="psl-admin-empty">No log entries match the current filters.</p>
         ) : null}
         <div className="psl-admin-audit-list">
@@ -822,9 +880,40 @@ function AuditSection() {
             </div>
           ))}
         </div>
+        {error?.from === "more" ? errorStrip : null}
+        {auditLogs.length > 0 ? (
+          <div className="psl-admin-list-foot">
+            <p aria-live="polite" ref={countRef} tabIndex={-1}>
+              {`Showing ${countLabel(auditLogs.length, "entry", "entries")}, newest first`}
+            </p>
+            {listed.hasMore && listed.nextOffset > MAX_AUDIT_LOG_OFFSET ? (
+              <p>Older entries can't be shown here. Search or pick an outcome to narrow the list.</p>
+            ) : listed.hasMore ? (
+              <button
+                className="button psl-vault-action-button"
+                disabled={loading !== null}
+                onClick={() =>
+                  void loadAuditLogs(listed.query, listed.outcome, { logs: auditLogs, offset: listed.nextOffset })
+                }
+                ref={loadMoreRef}
+                type="button"
+              >
+                Load more
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </article>
     </div>
   );
+}
+
+// The entries of a later page that go under the listed ones. New entries at the top push listed ones, and the new ones
+// themselves, into later pages; a new one waits for the next Filter logs, so the list stays newest first.
+function olderAuditLogs(listed: AdminAuditLog[], page: AdminAuditLog[]): AdminAuditLog[] {
+  const listedIds = new Set(listed.map((log) => log.id));
+  const oldestTime = Date.parse(listed[listed.length - 1].createdAt);
+  return page.filter((log) => !listedIds.has(log.id) && Date.parse(log.createdAt) <= oldestTime);
 }
 
 function HealthMetric({ label, tone, value }: { label: string; tone: string; value: string }) {
