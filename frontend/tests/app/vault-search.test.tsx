@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { browserCascadedValue } from "../cssCascade";
 import {
   vaultRouteFetch,
   vaultTransformRouteFetch,
@@ -530,6 +531,33 @@ describe("Vault search and filters", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Close card details" }));
     expect(screen.queryByRole("dialog", { name: "Aang, at the Crossroads/Aang, Destined Savior details" })).toBeNull();
+  });
+
+  it("draws a tile's flip symbol light on its dark button in both themes, and gold while the back shows (#836)", async () => {
+    globalThis.fetch = vaultTransformRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const flipButton = await within(searchPanel).findByRole("button", { name: /^Show back of Aang/ });
+    const colorsByTheme = () =>
+      ["dark", "light"].map((theme) => {
+        document.documentElement.setAttribute("data-psl-theme", theme);
+        return browserCascadedValue(flipButton, "color");
+      });
+
+    try {
+      const front = colorsByTheme();
+      await user.click(flipButton);
+      expect(flipButton.getAttribute("aria-pressed")).toBe("true");
+      expect({ front, back: colorsByTheme() }).toEqual({
+        front: ["#f4e6c8", "#f4e6c8"],
+        back: ["#ffdf96", "#ffdf96"]
+      });
+    } finally {
+      document.documentElement.removeAttribute("data-psl-theme");
+    }
   });
 
   it("filters search cards by set, mana, rarity, and total mana", async () => {

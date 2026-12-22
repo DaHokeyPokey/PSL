@@ -11804,7 +11804,8 @@ td > .psl-included-tag {
   bottom: 0.1rem;
 }
 
-.psl-vault-transform-button[aria-pressed="true"] {
+.psl-vault-transform-button[aria-pressed="true"],
+.psl-vault-search-card-tile-actions-visible .psl-vault-search-card-frame > .psl-vault-transform-button[aria-pressed="true"] {
   color: #ffdf96;
 }
 
@@ -11822,7 +11823,8 @@ td > .psl-included-tag {
   transform: none;
   border: 1px solid var(--border-color-strong);
   background: rgba(13, 11, 10, 0.8);
-  color: var(--text-primary);
+  /* Not the theme's text color: the button is near-black in the light theme too. */
+  color: #f4e6c8;
   box-shadow: none;
 }
 
