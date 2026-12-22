@@ -1,5 +1,6 @@
 import { MemoryDataRouter } from "../dataRouter";
 import { findStepDialog, fireConfirmStep } from "../confirmStep";
+import { browserCascadedValue, PHONE_VIEWPORT } from "../cssCascade";
 import { switchLocale } from "../locale";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -574,7 +575,7 @@ describe("Admin portal routes", () => {
     expect(within(permissionSummary).getByText("Season")).toBeTruthy();
     expect(within(permissionSummary).getByText("Vault")).toBeTruthy();
     expect(within(permissionSummary).queryByText("Commissioner")).toBeNull();
-    fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Show access for embermage" }));
     expect(within(memberRow).getByLabelText("Profile")).toBeTruthy();
     expect(within(memberRow).getByLabelText("Decks")).toBeTruthy();
     expect(
@@ -583,7 +584,7 @@ describe("Admin portal routes", () => {
         .closest(".psl-admin-permission-tree-group")
         ?.querySelector("strong")?.textContent
     ).toBe("Season");
-    fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Hide access for embermage" }));
     fireEvent.change(within(memberRow).getByLabelText("Role to assign"), { target: { value: "commissioner" } });
     fireEvent.click(within(memberRow).getByRole("button", { name: "Assign Role" }));
     expect(screen.getByRole("dialog", { name: "Assign member role" })).toBeTruthy();
@@ -781,7 +782,7 @@ describe("Admin portal routes", () => {
       if (!(memberRow instanceof HTMLElement)) {
         throw new Error(`Member row ${username} was not rendered.`);
       }
-      fireEvent.click(within(memberRow).getByRole("button", { name: "Show permission tree" }));
+      fireEvent.click(within(memberRow).getByRole("button", { name: `Show access for ${username}` }));
       for (const [groupLabel, heldAction, otherAction] of [
         ["Season", "Read", "Write"],
         ["Commissioner", "Write", "Read"]
@@ -1310,7 +1311,7 @@ describe("Admin portal routes", () => {
     const rolesReason = "You can view roles but not change them.";
 
     // A custom role that can be deleted, and a member with a removable role and a pending invite.
-    async function mockPortal(roles: string[], permissions: string[]) {
+    async function mockPortal(roles: string[], permissions: string[], customRole: object = {}) {
       const rolesBody = await rolesResponse().json();
       rolesBody.roles.push({
         ...rolesBody.roles[2],
@@ -1318,7 +1319,8 @@ describe("Admin portal routes", () => {
         slug: "scorekeeper",
         display_name: "Scorekeeper",
         is_system: false,
-        permissions: ["scryfall_sync.write"]
+        permissions: ["scryfall_sync.write"],
+        ...customRole
       });
       const membersBody = await membersResponse(11).json();
       Object.assign(membersBody.items[0], {
@@ -1474,6 +1476,120 @@ describe("Admin portal routes", () => {
       }
       expect(isDisabled(deleteRole)).toBe(false);
       expect(screen.queryByText(rolesReason)).toBeNull();
+    });
+
+    it("keeps each section to its own permission for a member with write on one and read on another (#719)", async () => {
+      const fetchMock = await mockPortal(["member"], ["user_management.write", "role_management.read"]);
+
+      const members = renderAt("/admin");
+      const remove = await screen.findByRole("button", { name: "Remove scorekeeper from embermage" });
+      for (const control of [remove, screen.getByRole("button", { name: "Send signup invite" })]) {
+        expect(isDisabled(control)).toBe(false);
+        expect(control.hasAttribute("aria-describedby")).toBe(false);
+      }
+      expect(screen.queryByText(membersReason)).toBeNull();
+      members.unmount();
+
+      const rolesPage = renderAt("/admin/roles-permissions");
+      expect(
+        isDisabled(await screen.findByRole("button", { description: rolesReason, name: "Delete Scorekeeper" }))
+      ).toBe(true);
+      const slug = screen.getByRole("textbox", { description: rolesReason, name: "Role slug" });
+      fireEvent.change(slug, { target: { value: "judge" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), { target: { value: "Judge" } });
+      fireEvent.submit(slug.closest("form") as HTMLFormElement);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(writes(fetchMock)).toEqual([]);
+      rolesPage.unmount();
+
+      renderAt("/admin/scryfall-sync");
+      expect(await screen.findByText("You do not have permission to view Scryfall sync.")).toBeTruthy();
+      expect(fetchMock.mock.calls.some(([url]) => url.includes("/admin/scryfall-sync"))).toBe(false);
+    });
+
+    it("says which permission opens each rail section that is off (#719)", async () => {
+      await mockPortal(["member"], ["site_health.read"]);
+
+      renderAt("/admin");
+
+      const rail = within(await screen.findByRole("navigation", { name: "Admin portal sections" }));
+      const closed = sectionTitles.filter((title) => title !== "Database health");
+      for (const title of closed) {
+        const reason = `You need the ${title} permission.`;
+        expect(isDisabled(rail.getByRole("button", { description: reason, name: title }))).toBe(true);
+        // Its own row on a phone, where half the rail would break it over three lines.
+        const item = rail.getByText(reason).parentElement as HTMLElement;
+        expect(browserCascadedValue(item, "grid-column", [], PHONE_VIEWPORT)).toBe("1 / -1");
+      }
+      expect(rail.getAllByText(/^You need the/)).toHaveLength(closed.length);
+      expect(rail.getByRole("link", { name: "Database health" }).hasAttribute("aria-describedby")).toBe(false);
+    });
+
+    it("gives no rail reason to an admin, who can open every section (#719)", async () => {
+      await mockPortal(["admin"], []);
+
+      renderAt("/admin");
+
+      const rail = within(await screen.findByRole("navigation", { name: "Admin portal sections" }));
+      expect(rail.getAllByRole("link")).toHaveLength(sectionTitles.length);
+      expect(rail.queryByText(/^You need the/)).toBeNull();
+    });
+
+    it.each<[string, object, string]>([
+      ["protected", { is_protected: true }, "This role is protected and can't be changed."],
+      [
+        "deleted",
+        { deleted_at: "2026-07-01T12:00:00Z", is_protected: true },
+        "This role is deleted and can't be changed."
+      ]
+    ])("says once why a %s role's permissions can't be changed (#719)", async (_state, customRole, reason) => {
+      await mockPortal(["admin"], [], customRole);
+
+      renderAt("/admin/roles-permissions");
+
+      fireEvent.click(await screen.findByRole("button", { name: /^Scorekeeper/ }));
+      for (const name of ["Grant", "Remove"]) {
+        expect(isDisabled(screen.getByRole("button", { description: reason, name }))).toBe(true);
+      }
+      expect(screen.getAllByText(reason)).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole("button", { name: /^Commissioner/ }));
+      expect(screen.queryByText(reason)).toBeNull();
+      for (const grant of screen.getAllByRole("button", { name: "Grant" })) {
+        expect(isDisabled(grant)).toBe(false);
+        expect(grant.hasAttribute("aria-describedby")).toBe(false);
+      }
+    });
+
+    it("keeps the read-only reason on a protected role for a user who can't change any role (#719)", async () => {
+      await mockPortal(["member"], ["role_management.read"], { is_protected: true });
+
+      renderAt("/admin/roles-permissions");
+
+      fireEvent.click(await screen.findByRole("button", { name: /^Scorekeeper/ }));
+      for (const name of ["Grant", "Remove"]) {
+        expect(isDisabled(screen.getByRole("button", { description: rolesReason, name }))).toBe(true);
+      }
+      expect(screen.queryByText("This role is protected and can't be changed.")).toBeNull();
+    });
+
+    it("names the access toggle after its state and its member (#719)", async () => {
+      await mockPortal(["admin"], []);
+
+      renderAt("/admin");
+
+      const toggle = await screen.findByRole("button", { expanded: false, name: "Show access for embermage" });
+      expect(toggle.textContent).toBe("Show access");
+      // The phone's column is narrower than the label on one line.
+      expect(browserCascadedValue(toggle, "white-space", [], PHONE_VIEWPORT)).toBe("normal");
+      expect(browserCascadedValue(toggle, "height", [], PHONE_VIEWPORT)).toBe("auto");
+
+      fireEvent.click(toggle);
+      expect(screen.getByRole("button", { expanded: true, name: "Hide access for embermage" })).toBe(toggle);
+      expect(toggle.textContent).toBe("Hide access");
+
+      fireEvent.click(toggle);
+      expect(screen.getByRole("button", { expanded: false, name: "Show access for embermage" })).toBe(toggle);
     });
   });
 });
