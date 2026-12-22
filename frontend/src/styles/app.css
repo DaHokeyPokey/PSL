@@ -1896,54 +1896,6 @@ textarea,
   box-shadow: 0 0 0 3px rgba(14, 98, 189, 0.42);
 }
 
-.psl-card-flip-button {
-  position: absolute;
-  bottom: -1rem;
-  left: 50%;
-  z-index: 2;
-  width: 2rem;
-  height: 2rem;
-  min-width: 2rem;
-  min-height: 2rem;
-  justify-content: center;
-  padding: 0;
-  transform: translateX(-50%);
-  border: 2px solid var(--psl-border);
-  border-radius: 999px;
-  background: var(--psl-surface-raised);
-  color: var(--psl-text-strong);
-  box-shadow: 0 0.45rem 1rem rgb(0 0 0 / 36%);
-}
-
-.psl-card-flip-button:hover,
-.psl-card-flip-button:focus-visible {
-  border-color: var(--psl-blue);
-  background: var(--psl-surface-raised);
-  color: var(--psl-text-strong);
-}
-
-.psl-card-flip-button[aria-pressed="true"] {
-  border-color: var(--psl-red);
-  color: var(--psl-text-strong);
-}
-
-:root[data-psl-theme="light"] .psl-card-flip-button {
-  border-color: #151515;
-  background: #fffdf8;
-  color: #151515;
-}
-
-:root[data-psl-theme="light"] .psl-card-flip-button:hover,
-:root[data-psl-theme="light"] .psl-card-flip-button:focus-visible {
-  border-color: #151515;
-  background: #f8e7c8;
-  color: #151515;
-}
-
-:root[data-psl-theme="light"] .psl-card-flip-button[aria-pressed="true"] {
-  border-color: var(--psl-red);
-}
-
 .psl-card-tile-image,
 .psl-card-modal-image {
   width: 100%;
@@ -11868,24 +11820,12 @@ td > .psl-included-tag {
   box-shadow: none;
 }
 
-.psl-vault-search-card-tile-actions-visible .psl-vault-transform-button .psl-vault-transform-symbol {
-  --psl-mana-token-box-size: 0.8125rem;
-  --psl-mana-token-font-size: 0.8125rem;
-  padding: 0;
-}
-
 .psl-vault-search-card-tile-actions-visible .psl-vault-card-selection-hotspot {
   top: -0.5rem;
   left: -0.5rem;
   width: auto;
   height: auto;
   padding: 0;
-}
-
-.psl-vault-transform-symbol {
-  --psl-mana-token-box-size: 1.45rem;
-  --psl-mana-token-font-size: 1rem;
-  padding: 0.18rem;
 }
 
 .psl-vault-card-detail-modal {

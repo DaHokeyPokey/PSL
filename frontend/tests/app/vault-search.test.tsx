@@ -477,7 +477,8 @@ describe("Vault search and filters", () => {
     });
     expect(tileFlipButton.className).toContain("psl-profile-edit-button");
     expect(tileFlipButton.className).toContain("psl-vault-transform-button");
-    expect(tileFlipButton.querySelector(".psl-vault-transform-symbol .ms-tap")).toBeTruthy();
+    expect(tileFlipButton.querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")).toBeTruthy();
+    expect(tileFlipButton.querySelector("svg")?.getAttribute("width")).toBe("13");
     expect(tileFlipButton.closest(".psl-vault-search-card-tile")?.className).toContain(
       "psl-vault-search-card-tile-flippable"
     );
@@ -490,7 +491,7 @@ describe("Vault search and filters", () => {
     expect(
       within(searchPanel)
         .getByRole("button", { name: `Show front of ${cardName}` })
-        .querySelector(".psl-vault-transform-symbol .ms-untap")
+        .querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")
     ).toBeTruthy();
 
     await user.click(cardButton);
@@ -514,7 +515,8 @@ describe("Vault search and filters", () => {
     const modalImage = within(dialog).getByRole("img", { name: cardName });
     expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
     const modalFlipButton = within(dialog).getByRole("button", { name: `Show back of ${cardName}` });
-    expect(modalFlipButton.querySelector(".psl-vault-transform-symbol .ms-tap")).toBeTruthy();
+    expect(modalFlipButton.querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")).toBeTruthy();
+    expect(modalFlipButton.querySelector("svg")?.getAttribute("width")).toBe("17");
     await user.click(modalFlipButton);
     expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/back/aang.jpg");
     expect(within(dialog).getByText("5 / 5").className).toContain("psl-card-modal-power");
@@ -523,7 +525,7 @@ describe("Vault search and filters", () => {
     expect(
       within(dialog)
         .getByRole("button", { name: `Show front of ${cardName}` })
-        .querySelector(".psl-vault-transform-symbol .ms-untap")
+        .querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")
     ).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Close card details" }));
