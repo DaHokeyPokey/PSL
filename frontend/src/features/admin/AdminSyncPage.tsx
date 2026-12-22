@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, Clock3, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import {
   ScryfallSyncRunSummary,
@@ -36,6 +36,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isRunningSync, setIsRunningSync] = useState(false);
+  const disabledReasonId = useId();
   const { confirmAction, confirmElements } = useConfirmAction();
 
   useEffect(() => {
@@ -141,6 +142,20 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
     );
   }
 
+  let syncTitle = "Loading status";
+  if (!isLoading && status) {
+    syncTitle = status.isRunning ? "Sync running" : "Ready";
+  } else if (!isLoading && error) {
+    syncTitle = "Status unavailable";
+  }
+
+  let disabledReason: string | null = null;
+  if (!canRunSync) {
+    disabledReason = "You can view sync status but not start a sync.";
+  } else if (isSyncRunning) {
+    disabledReason = "Manual runs are disabled while a sync is already running.";
+  }
+
   return (
     <>
       {confirmElements}
@@ -157,20 +172,23 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
             <div>
               <p className="heading">Manual sync control</p>
               <p className="title is-5">
-                {isLoading ? "Loading status" : status?.isRunning ? "Sync running" : "Ready"}
+                {syncTitle}
               </p>
-              <p className="psl-admin-sync-help">
-                Manual runs are disabled while a sync is already running.
-              </p>
-              <p className="psl-admin-sync-help">
-                Mode: {formatSyncMode(status?.syncMode ?? "manual")}
-              </p>
+              {disabledReason ? (
+                <p className="psl-admin-sync-help" id={disabledReasonId}>
+                  {disabledReason}
+                </p>
+              ) : null}
+              {status ? (
+                <p className="psl-admin-sync-help">Mode: {formatSyncMode(status.syncMode)}</p>
+              ) : null}
             </div>
           </div>
           <div className="level-right">
             <button
+              aria-describedby={disabledReason ? disabledReasonId : undefined}
               className="button is-primary"
-              disabled={!canRunSync || isLoading || isRunningSync || status?.isRunning === true}
+              disabled={!canRunSync || isLoading || isRunningSync || status === null || status.isRunning}
               onClick={handleRunSync}
               type="button"
             >
@@ -189,7 +207,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
         </p>
       ) : null}
       {error ? <div className="notification is-warning is-light" role="alert">{error}</div> : null}
-      {!isLoading && !error ? <SyncRunDetails run={status?.latestRun ?? null} /> : null}
+      {!isLoading && status ? <SyncRunDetails run={status.latestRun} /> : null}
     </>
   );
 }
