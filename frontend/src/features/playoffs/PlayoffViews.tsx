@@ -109,7 +109,7 @@ export function PlayoffBracketPage() {
             // Try again starts from the loading page, not from what an earlier address showed.
             setSeason(null);
             setBracket(null);
-            setError(safeSeasonError(failure, LOAD_ERROR));
+            setError(playoffLoadError(failure));
           }
         }
       });
@@ -201,7 +201,7 @@ export function PlayoffBracketPage() {
   }
 
   const canSaveSeedOrder = hasValidSeedOrder(seedOrder, bracket);
-  const placementsLeft = placementMatchesLeft(bracket);
+  const finalizeBlocker = finalizeBlockedReason(bracket);
   const hasResult = bracket.resultActivityStarted === true;
 
   // Every playoff action confirms first; a refused one keeps the step open with the reason (#361).
@@ -379,8 +379,8 @@ export function PlayoffBracketPage() {
                   <>
                     <button
                       className="button is-primary"
-                      aria-describedby={placementsLeft > 0 ? "finalize-season-help" : undefined}
-                      disabled={isMutating || placementsLeft > 0}
+                      aria-describedby={finalizeBlocker ? "finalize-season-help" : undefined}
+                      disabled={isMutating || finalizeBlocker !== null}
                       onClick={handleFinalize}
                       type="button"
                     >
@@ -406,9 +406,9 @@ export function PlayoffBracketPage() {
                 Save seed order first.
               </p>
             ) : null}
-            {canManage && bracket.status === "published" && placementsLeft > 0 ? (
+            {canManage && bracket.status === "published" && finalizeBlocker ? (
               <p className="help" id="finalize-season-help">
-                {`Opens when every place is decided: ${countLabel(placementsLeft, "placement match", "placement matches")} left.`}
+                {finalizeBlocker}
               </p>
             ) : null}
             {canManage && bracket.status === "published" && hasResult ? (
@@ -503,7 +503,7 @@ export function RegularSeasonSnapshotPage() {
             // Try again starts from the loading page, not from what an earlier address showed.
             setSeason(null);
             setSnapshot(null);
-            setError(safeSeasonError(failure, LOAD_ERROR));
+            setError(playoffLoadError(failure));
           }
         }
       });
@@ -819,6 +819,13 @@ async function currentPlayoffId(caught: unknown, seasonId: string, playoffId: st
   return current.id;
 }
 
+// A malformed id's refusal is worded for a form ("Check the highlighted fields"), and this page has none.
+function playoffLoadError(failure: unknown): string {
+  return failure instanceof ApiClientError && failure.code === "validation_error"
+    ? LOAD_ERROR
+    : safeSeasonError(failure, LOAD_ERROR);
+}
+
 function PlayoffLoadError({
   message,
   onRetry,
@@ -856,6 +863,16 @@ function PlayoffSkeleton() {
 }
 
 function UnpublishedNotice({ season }: { season: SeasonDetail }) {
+  // An archived season's draft can never be published.
+  if (season.status === "archived") {
+    return (
+      <>
+        <h3 className="title is-6">The bracket was never published</h3>
+        <p>The season was archived before its playoff bracket was published.</p>
+      </>
+    );
+  }
+
   return (
     <>
       <h3 className="title is-6">The bracket isn&apos;t out yet</h3>
@@ -1200,10 +1217,18 @@ function duplicateSeedUserIds(seedOrder: string[]): Set<string> {
   return duplicates;
 }
 
-function placementMatchesLeft(bracket: PlayoffBracket): number {
-  return bracket.matches.filter(
-    (match) => (match.winnerPlace !== null || match.loserPlace !== null) && !match.winnerUserId
-  ).length;
+// Why the season can't be finalized yet, by the server's rule; null when it can.
+function finalizeBlockedReason(bracket: PlayoffBracket): string | null {
+  const placementMatches = bracket.matches.filter(
+    (match) => match.winnerPlace !== null || match.loserPlace !== null
+  );
+  if (placementMatches.length === 0) {
+    return "This bracket has no placement matches, so the season can't be finalized.";
+  }
+  const left = placementMatches.filter((match) => !match.winnerUserId).length;
+  return left > 0
+    ? `Opens when every place is decided: ${countLabel(left, "placement match", "placement matches")} left.`
+    : null;
 }
 
 function groupMatchesByRound(matches: PlayoffMatch[]): Array<[number, PlayoffMatch[]]> {

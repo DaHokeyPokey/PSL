@@ -14289,6 +14289,39 @@ describe("playoff page states (#748)", () => {
     expect(headingProblems()).toEqual([]);
   });
 
+  it.each([
+    ["bracket", bracketPath, "/playoffs/bracket-1"],
+    ["regular season", `${bracketPath}/regular-season`, "/playoffs/bracket-1/regular-season"]
+  ])("promises no bracket for an archived season's draft on the %s view", async (_view, path, read) => {
+    playoffFetch({ [read]: notPublished }, { status: "archived" });
+
+    renderAt(path);
+
+    expect(await screen.findByRole("heading", { name: "The bracket was never published" })).toBeTruthy();
+    expect(screen.getByText("The season was archived before its playoff bracket was published.")).toBeTruthy();
+    expect(screen.queryByText("The bracket isn't out yet")).toBeNull();
+    expect(screen.queryByText(/All players make the playoffs/)).toBeNull();
+    expect(screen.queryByText(/notification when it's published/)).toBeNull();
+  });
+
+  it.each([
+    ["no matches", () => []],
+    [
+      "only matches that decide no place",
+      (match: BracketMatch) => [{ ...match, label: "Semifinal 1", winner_place: null, loser_place: null }]
+    ]
+  ])("keeps Finalize season off, with the reason, for a bracket with %s", async (_case, matches) => {
+    playoffFetch({ "/playoffs/bracket-1": bracketWith("published", { matches }) }, { role: "commissioner" });
+
+    renderAt(bracketPath);
+
+    const finalize = await screen.findByRole<HTMLButtonElement>("button", { name: "Finalize season" });
+    expect(finalize.disabled).toBe(true);
+    expect(descriptionOf(finalize)).toBe(
+      "This bracket has no placement matches, so the season can't be finalized."
+    );
+  });
+
   it("says how many placement matches keep Finalize season off", async () => {
     playoffFetch(
       {
@@ -14441,6 +14474,21 @@ describe("playoff page states (#748)", () => {
     expect(screen.queryByText("Loading the playoffs…")).toBeNull();
     // With no season there is no page to go back to.
     expect(screen.queryByRole("link", { name: "Back to season" })).toBeNull();
+  });
+
+  it.each([
+    ["bracket", ""],
+    ["regular season", "/regular-season"]
+  ])("a malformed playoff id on the %s view doesn't ask to check a form's fields", async (_view, suffix) => {
+    playoffFetch({
+      [`/playoffs/not-a-uuid${suffix}`]: refusal("validation_error", "Request validation failed.", 422)
+    });
+
+    renderAt(`/seasons/season-1/playoffs/not-a-uuid${suffix}`);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(LOAD_FAILED);
+    expect(alert.textContent).not.toContain("highlighted fields");
   });
 
   it("keeps the server's own reason for a refused load, without looking for another bracket", async () => {
