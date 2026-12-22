@@ -867,8 +867,8 @@ function UnpublishedNotice({ season }: { season: SeasonDetail }) {
   if (season.status === "archived") {
     return (
       <>
-        <h3 className="title is-6">The bracket was never published</h3>
-        <p>The season was archived before its playoff bracket was published.</p>
+        <h3 className="title is-6">The bracket isn&apos;t published</h3>
+        <p>The season is archived, so its bracket won&apos;t be published.</p>
       </>
     );
   }

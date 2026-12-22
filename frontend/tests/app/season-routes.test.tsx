@@ -14297,8 +14297,8 @@ describe("playoff page states (#748)", () => {
 
     renderAt(path);
 
-    expect(await screen.findByRole("heading", { name: "The bracket was never published" })).toBeTruthy();
-    expect(screen.getByText("The season was archived before its playoff bracket was published.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "The bracket isn't published" })).toBeTruthy();
+    expect(screen.getByText("The season is archived, so its bracket won't be published.")).toBeTruthy();
     expect(screen.queryByText("The bracket isn't out yet")).toBeNull();
     expect(screen.queryByText(/All players make the playoffs/)).toBeNull();
     expect(screen.queryByText(/notification when it's published/)).toBeNull();
