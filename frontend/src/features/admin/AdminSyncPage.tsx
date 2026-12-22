@@ -11,7 +11,8 @@ import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
-import { hasPermission } from "../../auth/permissions";
+import { canAccessAdminSection } from "../../auth/permissions";
+import { DisabledReason } from "../../components/DisabledReason";
 import { useConfirmAction } from "../../components/useConfirmAction";
 
 const SYNC_STATUS_POLL_MS = 5000;
@@ -26,12 +27,9 @@ export function AdminSyncPage() {
 
 export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } = {}) {
   const session = useAuthSession();
-  const canViewSync =
-    session.status === "authenticated" &&
-    hasPermission(session.user.permissions, "scryfall_sync.read");
-  const canRunSync =
-    session.status === "authenticated" &&
-    hasPermission(session.user.permissions, "scryfall_sync.write");
+  const user = session.status === "authenticated" ? session.user : null;
+  const canViewSync = canAccessAdminSection(user, "scryfall-sync");
+  const canRunSync = canAccessAdminSection(user, "scryfall-sync", "write");
   const [status, setStatus] = useState<ScryfallSyncStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -174,11 +172,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
               <p className="title is-5">
                 {syncTitle}
               </p>
-              {disabledReason ? (
-                <p className="psl-admin-sync-help" id={disabledReasonId}>
-                  {disabledReason}
-                </p>
-              ) : null}
+              {disabledReason ? <DisabledReason id={disabledReasonId} reason={disabledReason} /> : null}
               {status ? (
                 <p className="psl-admin-sync-help">Mode: {formatSyncMode(status.syncMode)}</p>
               ) : null}

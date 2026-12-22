@@ -1,5 +1,5 @@
 import { Plus, Search, Trash2, Users } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   deleteAdminAccountInvite,
@@ -12,6 +12,7 @@ import {
   type AdminRole
 } from "../../api/admin";
 import { countLabel } from "../../app/formatCount";
+import { DisabledReason } from "../../components/DisabledReason";
 import { useConfirmAction } from "../../components/useConfirmAction";
 
 type PermissionAction = "read" | "write";
@@ -29,6 +30,7 @@ interface PermissionTreeGroup {
 }
 
 export interface AdminMembersSectionProps {
+  canWrite: boolean;
   formatError: (error: unknown) => string;
 }
 
@@ -61,7 +63,10 @@ const PERMISSION_ACTION_DISPLAY: Record<string, { group: string; label: string }
 };
 const PERMISSION_GROUP_ORDER = ["Admin", "Commissioner", "Profile", "Season", "Vault", "History"];
 
-export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
+export function AdminMembersSection({ canWrite, formatError }: AdminMembersSectionProps) {
+  const readOnlyReasonId = useId();
+  // Spread after a control's own disabled.
+  const readOnlyProps = canWrite ? {} : { "aria-describedby": readOnlyReasonId, disabled: true };
   const [members, setMembers] = useState<AdminMemberSummary[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -117,6 +122,9 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
 
   function sendInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWrite) {
+      return;
+    }
     const normalizedEmail = inviteEmail.trim();
     if (!normalizedEmail) {
       setError("Enter an email address before sending an invite.");
@@ -233,6 +241,9 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
     <div className="psl-admin-section-stack">
       {confirmElements}
       {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {canWrite ? null : (
+        <DisabledReason id={readOnlyReasonId} reason="You can view members but not change them." />
+      )}
       {isLoading ? (
         <p aria-label="Loading Admin members" aria-live="polite" className="psl-admin-status" role="status">
           Loading Admin members…
@@ -257,10 +268,11 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                 onChange={(event) => setInviteEmail(event.target.value)}
                 type="email"
                 value={inviteEmail}
+                {...readOnlyProps}
               />
             </span>
           </label>
-          <button className="button psl-vault-action-button" disabled={isMutating} type="submit">
+          <button className="button psl-vault-action-button" disabled={isMutating} type="submit" {...readOnlyProps}>
             Send signup invite
           </button>
         </form>
@@ -331,6 +343,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                                 disabled={isMutating}
                                 onClick={() => deleteInvite(member)}
                                 type="button"
+                                {...readOnlyProps}
                               >
                                 <Trash2 aria-hidden="true" size={14} />
                                 <span>Delete invite</span>
@@ -349,6 +362,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                                     disabled={isMutating}
                                     onClick={() => removeRole(member, roleSlug)}
                                     type="button"
+                                    {...readOnlyProps}
                                   >
                                     <Trash2 aria-hidden="true" size={12} />
                                   </button>
@@ -382,6 +396,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                                     }))
                                   }
                                   value={selectedRoleByUserId[member.id] || ""}
+                                  {...readOnlyProps}
                                 >
                                   <option value="">--</option>
                                   {assignableRoles.map((role) => (
@@ -397,6 +412,7 @@ export function AdminMembersSection({ formatError }: AdminMembersSectionProps) {
                               disabled={isMutating || !selectedRoleByUserId[member.id]}
                               onClick={() => assignRole(member)}
                               type="button"
+                              {...readOnlyProps}
                             >
                               Assign Role
                             </button>

@@ -1303,4 +1303,177 @@ describe("Admin portal routes", () => {
       expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     });
   });
+
+  describe("section access (#720)", () => {
+    const sectionTitles = ["Members", "Roles & Permissions", "Scryfall sync", "Database health", "Website logs"];
+    const membersReason = "You can view members but not change them.";
+    const rolesReason = "You can view roles but not change them.";
+
+    // A custom role that can be deleted, and a member with a removable role and a pending invite.
+    async function mockPortal(roles: string[], permissions: string[]) {
+      const rolesBody = await rolesResponse().json();
+      rolesBody.roles.push({
+        ...rolesBody.roles[2],
+        id: "role-3",
+        slug: "scorekeeper",
+        display_name: "Scorekeeper",
+        is_system: false,
+        permissions: ["scryfall_sync.write"]
+      });
+      const membersBody = await membersResponse(11).json();
+      Object.assign(membersBody.items[0], {
+        invite_email: "ember@example.test",
+        pending_invite: true,
+        roles: ["member", "scorekeeper"]
+      });
+      const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
+        if (url.includes("/auth/me")) return verifiedUserResponse(permissions, roles);
+        if (url.includes("/admin/rbac/roles")) return jsonResponse(rolesBody);
+        if (url.includes("/admin/rbac/permissions")) return permissionsResponse();
+        if (url.includes("/admin/members")) return jsonResponse(membersBody);
+        if (url.includes("/admin/scryfall-sync")) return syncStatusResponse();
+        if (url.includes("/admin/health")) return healthResponse();
+        if (url.includes("/admin/audit")) return auditLogsResponse();
+        return jsonResponse({});
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      return fetchMock;
+    }
+
+    function writes(fetchMock: Awaited<ReturnType<typeof mockPortal>>) {
+      return fetchMock.mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
+    }
+
+    function isDisabled(element: HTMLElement) {
+      return (element as HTMLButtonElement).disabled;
+    }
+
+    it.each<[string, string[], string[], string[]]>([
+      ["the admin role alone", ["admin"], [], sectionTitles],
+      ["the admin wildcard alone", ["member"], ["admin.*"], sectionTitles],
+      ["one section's read permission", ["member"], ["site_health.read"], ["Database health"]],
+      ["one section's write permission", ["member"], ["scryfall_sync.write"], ["Scryfall sync"]],
+      ["no Admin role or permission", ["member"], ["season_overview.read"], []]
+    ])("offers the same Admin access on Home, the route and the rail for %s", async (_who, roles, permissions, open) => {
+      await mockPortal(roles, permissions);
+
+      const home = renderAt("/home");
+      const tiles = await screen.findByRole("navigation", { name: "League destinations" });
+      expect(within(tiles).queryByRole("link", { name: /^Admin\b/ }) !== null).toBe(open.length > 0);
+      home.unmount();
+
+      renderAt("/admin");
+      if (open.length === 0) {
+        expect(await screen.findByText("You do not have permission to view this page.")).toBeTruthy();
+        return;
+      }
+      const rail = await screen.findByRole("navigation", { name: "Admin portal sections" });
+      expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(open);
+      expect(screen.getByRole("heading", { level: 2, name: open[0] })).toBeTruthy();
+    });
+
+    it("opens Scryfall sync and lets the admin role run it without a permission", async () => {
+      await mockPortal(["admin"], []);
+
+      renderAt("/admin/scryfall-sync");
+
+      expect(await screen.findByText("Ready")).toBeTruthy();
+      expect(isDisabled(screen.getByRole("button", { name: "Run sync" }))).toBe(false);
+      expect(screen.queryByText("You can view sync status but not start a sync.")).toBeNull();
+    });
+
+    it("disables every Members change with the reason for a read-only user, and keeps reading", async () => {
+      const fetchMock = await mockPortal(["member"], ["user_management.read"]);
+
+      renderAt("/admin");
+
+      expect(await screen.findByText("embermage")).toBeTruthy();
+      expect(screen.getAllByText(membersReason)).toHaveLength(1);
+      const inviteEmail = screen.getByRole("textbox", { description: membersReason, name: "Invite email" });
+      const row = within(screen.getByText("embermage").closest("tr") as HTMLElement);
+      for (const control of [
+        inviteEmail,
+        screen.getByRole("button", { description: membersReason, name: "Send signup invite" }),
+        row.getByRole("button", { description: membersReason, name: "Delete signup invite for ember@example.test" }),
+        row.getByRole("button", { description: membersReason, name: "Remove scorekeeper from embermage" }),
+        row.getByRole("combobox", { description: membersReason, name: "Role to assign" }),
+        row.getByRole("button", { description: membersReason, name: "Assign Role" })
+      ]) {
+        expect(isDisabled(control)).toBe(true);
+      }
+
+      fireEvent.change(inviteEmail, { target: { value: "new-player@example.test" } });
+      fireEvent.submit(inviteEmail.closest("form") as HTMLFormElement);
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      expect(screen.getByText("Page 2 of 2 · 11 members")).toBeTruthy();
+      fireEvent.change(screen.getByLabelText("Search members"), { target: { value: "ember" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+      await waitFor(() => {
+        expect(fetchMock.mock.calls.some(([url]) => url.includes("/admin/members") && url.includes("ember"))).toBe(true);
+      });
+      expect(writes(fetchMock)).toEqual([]);
+    });
+
+    it("disables every Roles change with the reason for a read-only user, and keeps reading", async () => {
+      const fetchMock = await mockPortal(["member"], ["role_management.read"]);
+
+      renderAt("/admin/roles-permissions");
+
+      const deleteRole = await screen.findByRole("button", { description: rolesReason, name: "Delete Scorekeeper" });
+      fireEvent.click(screen.getByRole("button", { name: /^Scorekeeper/ }));
+      expect(screen.getByText("Editable")).toBeTruthy();
+      expect(screen.getAllByText(rolesReason)).toHaveLength(1);
+      const slug = screen.getByRole("textbox", { description: rolesReason, name: "Role slug" });
+      const displayName = screen.getByRole("textbox", { description: rolesReason, name: "Display name" });
+      for (const control of [
+        deleteRole,
+        slug,
+        displayName,
+        screen.getByRole("textbox", { description: rolesReason, name: "Description" }),
+        screen.getByRole("button", { description: rolesReason, name: "Create role" }),
+        screen.getByRole("button", { description: rolesReason, name: "Grant" }),
+        screen.getByRole("button", { description: rolesReason, name: "Remove" })
+      ]) {
+        expect(isDisabled(control)).toBe(true);
+      }
+
+      fireEvent.change(slug, { target: { value: "judge" } });
+      fireEvent.change(displayName, { target: { value: "Judge" } });
+      fireEvent.submit(slug.closest("form") as HTMLFormElement);
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      fireEvent.change(screen.getByLabelText("Search permissions"), { target: { value: "scryfall" } });
+      expect(screen.queryByText("role_management.read")).toBeNull();
+      expect(isDisabled(screen.getByLabelText("Module"))).toBe(false);
+      expect(writes(fetchMock)).toEqual([]);
+    });
+
+    it.each<[string, string[], string[]]>([
+      ["the admin role alone", ["admin"], []],
+      ["the write permissions", ["member"], ["user_management.write", "role_management.write"]]
+    ])("enables the Members and Roles changes with no reason for %s", async (_who, roles, permissions) => {
+      await mockPortal(roles, permissions);
+
+      const members = renderAt("/admin");
+      const remove = await screen.findByRole("button", { name: "Remove scorekeeper from embermage" });
+      const send = screen.getByRole("button", { name: "Send signup invite" });
+      for (const control of [remove, send, screen.getByLabelText("Invite email")]) {
+        expect(isDisabled(control)).toBe(false);
+        expect(control.hasAttribute("aria-describedby")).toBe(false);
+      }
+      expect(screen.queryByText(membersReason)).toBeNull();
+      members.unmount();
+
+      renderAt("/admin/roles-permissions");
+      const deleteRole = await screen.findByRole("button", { name: "Delete Scorekeeper" });
+      fireEvent.click(screen.getByRole("button", { name: /^Scorekeeper/ }));
+      for (const name of ["Create role", "Grant", "Remove"]) {
+        expect(isDisabled(screen.getByRole("button", { name }))).toBe(false);
+      }
+      expect(isDisabled(deleteRole)).toBe(false);
+      expect(screen.queryByText(rolesReason)).toBeNull();
+    });
+  });
 });

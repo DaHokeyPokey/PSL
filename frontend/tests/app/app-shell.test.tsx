@@ -3339,6 +3339,10 @@ describe("AppShell", () => {
     expect(
       cssRule(".psl-commissioner-main-table-checkbox,\n.psl-admin-role-pill-list button,\n.psl-row-checkbox")
     ).toContain("min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);");
+    // The icon-only role buttons look off when disabled, without write access (#720).
+    expect(
+      cssRule(".psl-admin-role-delete-affordance:disabled,\n.psl-admin-role-pill-list button:disabled")
+    ).toContain("color: var(--text-disabled);\n  cursor: not-allowed;");
     expect(cssRule("td:has(> .psl-row-checkbox)")).toContain("padding-block: 0;");
     // The filter menus' Clear button and the set group's expand button are 36px too.
     expect(cssRule(".button.psl-filter-clear-option")).toContain("min-height: var(--control-size);");
