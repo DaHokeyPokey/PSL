@@ -1589,6 +1589,18 @@ describe("AppShell", () => {
       expect(document.activeElement).toBe(avatarButton());
     });
 
+    it("returns focus to the avatar when the opening click didn't focus it, as in Safari", async () => {
+      const { user } = await openPictureDialog();
+      await user.keyboard("{Escape}");
+      screen.getByLabelText("Username").focus();
+      fireEvent.click(avatarButton());
+      expect(document.activeElement).toBe(closeButton());
+
+      await user.keyboard("{Escape}");
+      expect(pictureDialog()).toBeNull();
+      expect(document.activeElement).toBe(avatarButton());
+    });
+
     it("starts focus on the first control and wraps Tab inside, skipping disabled buttons", async () => {
       const { user } = await openPictureDialog();
       const fileInput = screen.getByLabelText("Profile picture upload");
@@ -1653,6 +1665,7 @@ describe("AppShell", () => {
       await confirmStep(user, `${action} picture`);
       expect(await screen.findByRole("button", { name: running })).toBeTruthy();
 
+      // Even with focus in the picture dialog, behind the step.
       closeButton().focus();
       await user.keyboard("{Escape}");
       expect(pictureDialog()).toBeTruthy();
@@ -1661,6 +1674,46 @@ describe("AppShell", () => {
       expect(await screen.findByText(done)).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(document.activeElement).toBe(avatarButton());
+    });
+
+    it.each([
+      { action: "Upload", hasPicture: false, running: "Uploading profile picture" },
+      { action: "Remove", hasPicture: true, running: "Removing profile picture" }
+    ])("keeps the keyboard in the step while $running, and returns it to the dialog after a failure", async ({
+      action,
+      hasPicture,
+      running
+    }) => {
+      const { finish, user } = await openPictureDialog({ hasPicture });
+      await chooseFile(user);
+      const opener = screen.getByRole("button", { name: `${action} profile picture` });
+      opener.focus();
+      await user.keyboard("{Enter}");
+      const step = await findStepDialog(`${action} picture`);
+      await user.tab();
+      expect(document.activeElement).toBe(within(step).getByRole("button", { name: `${action} picture` }));
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("button", { name: running })).toBeTruthy();
+
+      // The step's buttons are all disabled now, so the step itself holds focus.
+      expect(document.activeElement).toBe(step);
+      await user.tab();
+      expect(document.activeElement).toBe(step);
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(step);
+      await user.keyboard("{Escape}");
+      expect(step.isConnected).toBe(true);
+      expect(pictureDialog()).toBeTruthy();
+
+      finish(new Response("{}", { status: 500 }));
+      expect(await within(step).findByRole("alert")).toBeTruthy();
+      await user.tab();
+      expect(document.activeElement).toBe(within(step).getByRole("button", { name: "Cancel" }));
+      await user.keyboard("{Enter}");
+      expect(step.isConnected).toBe(false);
+      expect(document.activeElement).toBe(opener);
+      expect(pictureDialog()?.contains(opener)).toBe(true);
+      expect(screen.getByText("Selected: avatar.png")).toBeTruthy();
     });
   });
 

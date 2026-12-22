@@ -682,7 +682,11 @@ export function ProfilePage() {
             <button
               aria-label="Edit Profile Picture"
               className="psl-profile-picture psl-profile-picture-edit-trigger"
-              onClick={() => setIsProfilePictureDialogOpen(true)}
+              onClick={(event) => {
+                // Safari doesn't focus a clicked button, and the dialog returns focus to what had it on open.
+                event.currentTarget.focus();
+                setIsProfilePictureDialogOpen(true);
+              }}
               type="button"
             >
               <ProfilePictureContent avatarUrl={profile.avatarUrl} username={profile.username} />
