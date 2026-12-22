@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Minus,
   Plus,
+  RefreshCcw,
   RotateCcw,
   Search,
   Trash2,
@@ -304,7 +305,7 @@ export function VaultSearchCardTile({
             onClick={toggleFace}
             type="button"
           >
-            <VaultTransformIcon isShowingBackFace={isShowingBackFace} />
+            <VaultTransformIcon />
           </button>
         ) : null}
       </div>
@@ -1244,14 +1245,8 @@ export function setSourceCardDragImage(event: DragEvent<HTMLElement>, card: Vaul
   }, 250);
 }
 
-export function VaultTransformIcon({ isShowingBackFace }: { isShowingBackFace: boolean }) {
-  return (
-    <MagicSymbol
-      className="psl-vault-transform-symbol"
-      symbolClass={isShowingBackFace ? "ms-untap" : "ms-tap"}
-      variant="glyph"
-    />
-  );
+export function VaultTransformIcon({ size = 13 }: { size?: number }) {
+  return <RefreshCcw aria-hidden="true" size={size} />;
 }
 
 export function VaultDeleteIcon() {

@@ -167,7 +167,7 @@ export function VaultCardInspector({
               onClick={toggleFace}
               type="button"
             >
-              <VaultTransformIcon isShowingBackFace={isShowingBackFace} />
+              <VaultTransformIcon size={17} />
             </button>
           ) : null}
         </div>

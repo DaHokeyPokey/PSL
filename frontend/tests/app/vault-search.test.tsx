@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { browserCascadedValue } from "../cssCascade";
 import {
   vaultRouteFetch,
   vaultTransformRouteFetch,
@@ -477,7 +478,8 @@ describe("Vault search and filters", () => {
     });
     expect(tileFlipButton.className).toContain("psl-profile-edit-button");
     expect(tileFlipButton.className).toContain("psl-vault-transform-button");
-    expect(tileFlipButton.querySelector(".psl-vault-transform-symbol .ms-tap")).toBeTruthy();
+    expect(tileFlipButton.querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")).toBeTruthy();
+    expect(tileFlipButton.querySelector("svg")?.getAttribute("width")).toBe("13");
     expect(tileFlipButton.closest(".psl-vault-search-card-tile")?.className).toContain(
       "psl-vault-search-card-tile-flippable"
     );
@@ -490,7 +492,7 @@ describe("Vault search and filters", () => {
     expect(
       within(searchPanel)
         .getByRole("button", { name: `Show front of ${cardName}` })
-        .querySelector(".psl-vault-transform-symbol .ms-untap")
+        .querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")
     ).toBeTruthy();
 
     await user.click(cardButton);
@@ -514,7 +516,8 @@ describe("Vault search and filters", () => {
     const modalImage = within(dialog).getByRole("img", { name: cardName });
     expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/front/aang.jpg");
     const modalFlipButton = within(dialog).getByRole("button", { name: `Show back of ${cardName}` });
-    expect(modalFlipButton.querySelector(".psl-vault-transform-symbol .ms-tap")).toBeTruthy();
+    expect(modalFlipButton.querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")).toBeTruthy();
+    expect(modalFlipButton.querySelector("svg")?.getAttribute("width")).toBe("17");
     await user.click(modalFlipButton);
     expect(modalImage.getAttribute("src")).toBe("https://cards.scryfall.io/normal/back/aang.jpg");
     expect(within(dialog).getByText("5 / 5").className).toContain("psl-card-modal-power");
@@ -523,11 +526,38 @@ describe("Vault search and filters", () => {
     expect(
       within(dialog)
         .getByRole("button", { name: `Show front of ${cardName}` })
-        .querySelector(".psl-vault-transform-symbol .ms-untap")
+        .querySelector("svg.lucide-refresh-ccw[aria-hidden='true']")
     ).toBeTruthy();
 
     await user.click(within(dialog).getByRole("button", { name: "Close card details" }));
     expect(screen.queryByRole("dialog", { name: "Aang, at the Crossroads/Aang, Destined Savior details" })).toBeNull();
+  });
+
+  it("draws a tile's flip symbol light on its dark button in both themes, and gold while the back shows (#836)", async () => {
+    globalThis.fetch = vaultTransformRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const flipButton = await within(searchPanel).findByRole("button", { name: /^Show back of Aang/ });
+    const colorsByTheme = () =>
+      ["dark", "light"].map((theme) => {
+        document.documentElement.setAttribute("data-psl-theme", theme);
+        return browserCascadedValue(flipButton, "color");
+      });
+
+    try {
+      const front = colorsByTheme();
+      await user.click(flipButton);
+      expect(flipButton.getAttribute("aria-pressed")).toBe("true");
+      expect({ front, back: colorsByTheme() }).toEqual({
+        front: ["#f4e6c8", "#f4e6c8"],
+        back: ["#ffdf96", "#ffdf96"]
+      });
+    } finally {
+      document.documentElement.removeAttribute("data-psl-theme");
+    }
   });
 
   it("filters search cards by set, mana, rarity, and total mana", async () => {
