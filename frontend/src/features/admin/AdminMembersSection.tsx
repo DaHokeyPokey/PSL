@@ -81,6 +81,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
   const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
   // The search whose results are listed. A ref, because it can change while a confirm step is open.
   const listedSearchRef = useRef("");
+  const runningSearchRef = useRef<Promise<void> | null>(null);
 
   const assignableRoles = useMemo(() => roles.filter(canAssignRole), [roles]);
   const totalMemberPages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
@@ -164,6 +165,8 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
   }
 
   async function reloadMembers() {
+    // A search still running decides what is listed. It handles its own error, so this never throws.
+    await runningSearchRef.current;
     const allMembers = await loadAllAdminMembers(listedSearchRef.current);
     setMembers(allMembers);
     setSelectedRoleByUserId(defaultRoleSelections(allMembers));
@@ -288,7 +291,12 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
           <Users aria-hidden="true" size={22} />
         </div>
 
-        <form className="psl-admin-member-toolbar" onSubmit={searchMembers}>
+        <form
+          className="psl-admin-member-toolbar"
+          onSubmit={(event) => {
+            runningSearchRef.current = searchMembers(event);
+          }}
+        >
           <label className="field">
             <span className="label">Search members</span>
             <span className="control has-icons-left">

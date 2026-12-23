@@ -1110,7 +1110,7 @@ describe("Admin portal routes", () => {
           server.searches.push(query);
           const answer = server.nextAnswer;
           server.nextAnswer = null;
-          return answer ?? listed(server.members.filter((member) => member.username.includes(query ?? "")));
+          return answer ?? listed(server.members, query);
         }
         return jsonResponse({});
       }) as unknown as typeof fetch;
@@ -1119,8 +1119,11 @@ describe("Admin portal routes", () => {
       return server;
     }
 
-    function listed(items: ServedMember[]): Response {
-      return jsonResponse({ items, pagination: { limit: 100, offset: 0, has_more: false } });
+    function listed(members: ServedMember[], query: string | null): Response {
+      return jsonResponse({
+        items: members.filter((member) => member.username.includes(query ?? "")),
+        pagination: { limit: 100, offset: 0, has_more: false }
+      });
     }
 
     const searchBox = () => screen.getByLabelText<HTMLInputElement>("Search members");
@@ -1230,13 +1233,68 @@ describe("Admin portal routes", () => {
       server.nextAnswer = answer.promise;
       search("member2");
       askToAssign();
-      answer.resolve(listed(server.members.filter((member) => member.username.includes("member2"))));
+      answer.resolve(listed(server.members, "member2"));
       await screen.findByText("Page 1 of 1 · 3 members");
 
       await fireConfirmStep("Assign role");
       await screen.findByText("Role assigned to member21.");
 
       expect(server.searches).toEqual([null, "member2", "member2"]);
+    });
+
+    // Runs `text` as a search that answers `searchAnswer` only after a role is assigned to member21, then the reload.
+    async function assignWhileSearching(
+      server: Awaited<ReturnType<typeof serveMembers>>,
+      text: string,
+      searchAnswer: Response
+    ) {
+      const running = deferredResponse();
+      const reload = deferredResponse();
+      const asked = server.searches.length;
+      server.nextAnswer = running.promise;
+      search(text);
+      await waitFor(() => expect(server.searches).toHaveLength(asked + 1));
+      server.nextAnswer = reload.promise;
+      askToAssign();
+      await fireConfirmStep("Assign role");
+      await waitFor(() => expect(server.members.at(-1)?.roles).toContain("commissioner"));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      // The reload waits for the search.
+      expect(server.searches).toHaveLength(asked + 1);
+
+      running.resolve(searchAnswer);
+      await waitFor(() => expect(screen.queryByText("Loading Admin members…")).toBeNull());
+      await waitFor(() => expect(server.searches).toHaveLength(asked + 2));
+      reload.resolve(listed(server.members, server.searches[asked + 1]));
+      await screen.findByText("Role assigned to member21.");
+    }
+
+    it("keeps the results of a search that was still running when a role was assigned", async () => {
+      const server = await serveMembers();
+      openLastPage();
+
+      // The search's own answer is from before the change, so the new role can only come from the reload.
+      await assignWhileSearching(server, "member2", listed(server.members, "member2"));
+
+      expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
+      expect(row("member21").getByText("commissioner")).toBeTruthy();
+      expect(server.searches).toEqual([null, "member2", "member2"]);
+
+      await remove();
+      expect(server.searches).toEqual([null, "member2", "member2", "member2"]);
+    });
+
+    it("repeats the search on screen when the one still running as a role was assigned fails", async () => {
+      const server = await serveMembers();
+      search("member2");
+      await screen.findByText("Page 1 of 1 · 3 members");
+
+      await assignWhileSearching(server, "member3", jsonResponse({ detail: "nope" }, { status: 500 }));
+
+      expect(server.searches).toEqual([null, "member2", "member3", "member2"]);
+      expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
+      expect(row("member21").getByText("commissioner")).toBeTruthy();
+      expect(document.querySelector(".notification.is-warning")).toBeTruthy();
     });
 
     it("goes to page 1 on a new search", async () => {
