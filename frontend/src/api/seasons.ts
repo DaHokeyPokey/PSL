@@ -702,6 +702,18 @@ export async function listCommissionerDraftSeasons({
   };
 }
 
+// shortcut: the endpoint refuses offsets over 10,000, so more than 10,100 drafts fail to load; page the list if that ever happens
+export async function loadAllCommissionerDraftSeasons(): Promise<SeasonDetail[]> {
+  const drafts: SeasonDetail[] = [];
+  for (;;) {
+    const page = await listCommissionerDraftSeasons({ limit: 100, offset: drafts.length });
+    drafts.push(...page.items);
+    if (!page.pagination.hasMore || page.items.length === 0) {
+      return drafts;
+    }
+  }
+}
+
 export async function listCommissionerUpcomingSeasons({
   limit = 25,
   offset = 0

@@ -557,7 +557,7 @@ textarea,
 
 .help.is-danger,
 .has-text-danger {
-  color: #ff8d8d !important;
+  color: var(--danger-text) !important;
 }
 
 .help.is-success,
