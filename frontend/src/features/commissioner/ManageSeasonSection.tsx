@@ -232,13 +232,13 @@ export function ManageSeasonSection({
     }
 
     setError(null);
+    setPackError(null);
     // A wrong date says why next to its field, so a refused save only moves there (#727).
     const wrongDate = event.currentTarget.querySelector<HTMLElement>('[type="date"][aria-invalid="true"]');
     if (wrongDate) {
       wrongDate.focus();
       return;
     }
-    setPackError(null);
     const currentSeason = season;
     const currentForm = settingsForm;
     confirmAction({

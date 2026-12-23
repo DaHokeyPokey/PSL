@@ -556,6 +556,14 @@ function describedByText(field: HTMLElement): string {
     .join(" ");
 }
 
+// Whether closing the tab would ask. Leaving in the app stops asking in the same effects, just after a save shows, so a
+// test waits for this before it clicks a link (#727).
+function leaveWarns(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 // The body of the app.css rule with exactly this selector, or "".
 function cssRuleBody(selector: string): string {
   const start = normalizedAppStyles.indexOf(`\n${selector} {\n`);
@@ -5597,6 +5605,7 @@ describe("Commissioner portal routes", () => {
     expect(seasonName()).toBe("Sunday Sealed");
 
     // Saved, so leaving no longer asks.
+    await waitFor(() => expect(leaveWarns()).toBe(false));
     fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
     expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
   });
@@ -6585,7 +6594,9 @@ describe("Commissioner portal routes", () => {
 
       await loadDraft("season-1");
       setField("Season packs", "13");
+      expect(leaveWarns()).toBe(true);
       await saveDraft();
+      await waitFor(() => expect(leaveWarns()).toBe(false));
       fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
       expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
       await waitFor(() => expect(screen.queryByLabelText("Season name")).toBeNull());
@@ -8705,6 +8716,37 @@ describe("Commissioner Manage Season", () => {
     expect(document.activeElement).toBe(seasonEnd);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(requestBodies(fetchMock, "PUT", "/settings")).toEqual([]);
+  });
+
+  it("drops the server's old pack refusal when a wrong date refuses the next Save settings (#727)", async () => {
+    const belowPool = "Season packs can't go below 12: a player already has 12 packs' worth of cards.";
+    const fetchMock = manageFetchMock({
+      extra: (method, path) =>
+        method === "PUT" && path === "/api/v1/seasons/season-1/settings"
+          ? jsonResponse({ error: { code: "season_pack_count_below_pool", message: belowPool } }, { status: 422 })
+          : undefined
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const seasonPacks = await screen.findByLabelText("Season packs");
+    const seasonEnd = screen.getByLabelText("Season end date");
+    fireEvent.change(seasonPacks, { target: { value: "11" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await fireConfirmStep("Save settings");
+    await waitFor(() => expect(seasonPacks.getAttribute("aria-invalid")).toBe("true"));
+    fireEvent.click(within(await findStepDialog("Save settings")).getByRole("button", { name: "Cancel" }));
+
+    fireEvent.change(seasonPacks, { target: { value: "15" } });
+    fireEvent.change(seasonEnd, { target: { value: "2026-06-05" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    expect(Array.from(document.querySelectorAll('[aria-invalid="true"]'))).toEqual([seasonEnd]);
+    expect(screen.queryByText(belowPool)).toBeNull();
+    expect(document.activeElement).toBe(seasonEnd);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requestBodies(fetchMock, "PUT", "/settings")).toHaveLength(1);
   });
 
   it("shows a framed card with the card's name and mana cost when a selected-set card image fails to load (#683)", async () => {
