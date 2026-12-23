@@ -16,6 +16,14 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   });
 }
 
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
 function verifiedUserResponse(permissions: string[] = [], roles: string[] = ["admin"]): Response {
   return jsonResponse({
     user: {
@@ -1055,6 +1063,264 @@ describe("Admin portal routes", () => {
     expect(screen.queryByText(/user_agent_hash/i)).toBeNull();
   });
 
+  describe("Members after a change (#716)", () => {
+    interface ServedMember {
+      roles: string[];
+      username: string;
+    }
+
+    // 21 members on 3 pages. The last one, member21, is a scorekeeper with a pending invite; every change is theirs.
+    // `searches` lists the query of each member list request, null for none; `nextAnswer` replaces one answer.
+    async function serveMembers() {
+      const { items } = (await membersResponse(21).json()) as { items: ServedMember[] };
+      const target = Object.assign(items[20], {
+        invite_email: "last@example.test",
+        pending_invite: true,
+        roles: ["member", "scorekeeper"]
+      });
+      const rolesBody = await rolesResponse().json();
+      rolesBody.roles.push({
+        ...rolesBody.roles[2],
+        id: "role-3",
+        slug: "scorekeeper",
+        display_name: "Scorekeeper"
+      });
+      const server = {
+        members: items,
+        nextAnswer: null as Response | Promise<Response> | null,
+        searches: [] as Array<string | null>
+      };
+      globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes("/auth/me")) return verifiedUserResponse();
+        if (url.includes("/admin/rbac/roles")) return jsonResponse(rolesBody);
+        if (url.includes("/admin/account-invites/")) {
+          server.members = server.members.filter((member) => member !== target);
+          return new Response(null, { status: 204 });
+        }
+        if (url.includes("/roles") && init?.method === "POST") {
+          target.roles = [...target.roles, JSON.parse(String(init.body)).role_slug];
+          return memberRolesResponse(target.roles);
+        }
+        if (url.includes("/roles/") && init?.method === "DELETE") {
+          target.roles = target.roles.filter((role) => !url.endsWith(`/${role}`));
+          return memberRolesResponse(target.roles);
+        }
+        if (url.includes("/admin/members")) {
+          const query = new URLSearchParams(url.split("?")[1]).get("query");
+          server.searches.push(query);
+          const answer = server.nextAnswer;
+          server.nextAnswer = null;
+          return answer ?? listed(server.members, query);
+        }
+        return jsonResponse({});
+      }) as unknown as typeof fetch;
+      renderAt("/admin");
+      await screen.findByText("Page 1 of 3 · 21 members");
+      return server;
+    }
+
+    function listed(members: ServedMember[], query: string | null): Response {
+      return jsonResponse({
+        items: members.filter((member) => member.username.includes(query ?? "")),
+        pagination: { limit: 100, offset: 0, has_more: false }
+      });
+    }
+
+    const searchBox = () => screen.getByLabelText<HTMLInputElement>("Search members");
+    const row = (username: string) => within(screen.getByText(username).closest("tr") as HTMLElement);
+    const rolesOffered = (username: string) =>
+      Array.from(row(username).getByLabelText<HTMLSelectElement>("Role to assign").options, (option) => option.text);
+    const assignButton = () => row("member21").getByRole<HTMLButtonElement>("button", { name: "Assign Role" });
+
+    function type(text: string) {
+      fireEvent.change(searchBox(), { target: { value: text } });
+    }
+
+    function search(text: string) {
+      type(text);
+      fireEvent.click(screen.getByRole("button", { name: "Search members" }));
+    }
+
+    function openLastPage() {
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    }
+
+    function askToAssign() {
+      fireEvent.change(row("member21").getByLabelText("Role to assign"), { target: { value: "commissioner" } });
+      fireEvent.click(assignButton());
+    }
+
+    async function assign() {
+      askToAssign();
+      await fireConfirmStep("Assign role");
+      await screen.findByText("Role assigned to member21.");
+    }
+
+    async function remove() {
+      fireEvent.click(row("member21").getByRole("button", { name: "Remove scorekeeper from member21" }));
+      await fireConfirmStep("Remove role");
+      await screen.findByText("Role removed from member21.");
+    }
+
+    async function deleteInvite() {
+      fireEvent.click(row("member21").getByRole("button", { name: "Delete signup invite for last@example.test" }));
+      await fireConfirmStep("Delete invite");
+      await screen.findByText("Signup invite deleted.");
+    }
+
+    it.each([
+      ["assigning a role", assign, "Page 1 of 1 · 3 members"],
+      ["removing a role", remove, "Page 1 of 1 · 3 members"],
+      ["deleting an invite", deleteInvite, "Page 1 of 1 · 2 members"]
+    ])("repeats the last search, not the unsent text, after %s", async (_name, change, page) => {
+      const { searches } = await serveMembers();
+      search("member2");
+      await screen.findByText("Page 1 of 1 · 3 members");
+      type("unsent");
+
+      await change();
+
+      expect(searches).toEqual([null, "member2", "member2"]);
+      expect(screen.getByText(page)).toBeTruthy();
+      expect(searchBox().value).toBe("unsent");
+    });
+
+    it.each([
+      ["assigning a role", assign, "Page 3 of 3 · 21 members"],
+      ["removing a role", remove, "Page 3 of 3 · 21 members"],
+      ["deleting the page's only member", deleteInvite, "Page 2 of 2 · 20 members"]
+    ])("reloads everyone before any search and keeps the page after %s", async (_name, change, page) => {
+      const { searches } = await serveMembers();
+      openLastPage();
+      type("unsent");
+
+      await change();
+
+      expect(searches).toEqual([null, null]);
+      expect(await screen.findByText(page)).toBeTruthy();
+    });
+
+    it("moves to the last page when the reload after a role change has fewer pages", async () => {
+      const server = await serveMembers();
+      openLastPage();
+      server.members = server.members.slice(5);
+
+      await remove();
+
+      expect(await screen.findByText("Page 2 of 2 · 16 members")).toBeTruthy();
+      expect(row("member21").queryByText("scorekeeper")).toBeNull();
+    });
+
+    it("repeats the search on screen when a later one failed", async () => {
+      const server = await serveMembers();
+      search("member2");
+      await screen.findByText("Page 1 of 1 · 3 members");
+      server.nextAnswer = jsonResponse({ detail: "nope" }, { status: 500 });
+      search("member3");
+      await waitFor(() => expect(document.querySelector(".notification.is-warning")).toBeTruthy());
+
+      await assign();
+
+      expect(server.searches).toEqual([null, "member2", "member3", "member2"]);
+      expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
+    });
+
+    it("repeats a search that finished while the confirm step was open", async () => {
+      const server = await serveMembers();
+      openLastPage();
+      const answer = deferredResponse();
+      server.nextAnswer = answer.promise;
+      search("member2");
+      askToAssign();
+      answer.resolve(listed(server.members, "member2"));
+      await screen.findByText("Page 1 of 1 · 3 members");
+
+      await fireConfirmStep("Assign role");
+      await screen.findByText("Role assigned to member21.");
+
+      expect(server.searches).toEqual([null, "member2", "member2"]);
+    });
+
+    // Runs `text` as a search that answers `searchAnswer` only after a role is assigned to member21, then the reload.
+    async function assignWhileSearching(
+      server: Awaited<ReturnType<typeof serveMembers>>,
+      text: string,
+      searchAnswer: Response
+    ) {
+      const running = deferredResponse();
+      const reload = deferredResponse();
+      const asked = server.searches.length;
+      server.nextAnswer = running.promise;
+      search(text);
+      await waitFor(() => expect(server.searches).toHaveLength(asked + 1));
+      server.nextAnswer = reload.promise;
+      askToAssign();
+      await fireConfirmStep("Assign role");
+      await waitFor(() => expect(server.members.at(-1)?.roles).toContain("commissioner"));
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+      // The reload waits for the search.
+      expect(server.searches).toHaveLength(asked + 1);
+
+      running.resolve(searchAnswer);
+      await waitFor(() => expect(screen.queryByText("Loading Admin members…")).toBeNull());
+      await waitFor(() => expect(server.searches).toHaveLength(asked + 2));
+      reload.resolve(listed(server.members, server.searches[asked + 1]));
+      await screen.findByText("Role assigned to member21.");
+    }
+
+    it("keeps the results of a search that was still running when a role was assigned", async () => {
+      const server = await serveMembers();
+      openLastPage();
+
+      // The search's own answer is from before the change, so the new role can only come from the reload.
+      await assignWhileSearching(server, "member2", listed(server.members, "member2"));
+
+      expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
+      expect(row("member21").getByText("commissioner")).toBeTruthy();
+      expect(server.searches).toEqual([null, "member2", "member2"]);
+
+      await remove();
+      expect(server.searches).toEqual([null, "member2", "member2", "member2"]);
+    });
+
+    it("repeats the search on screen when the one still running as a role was assigned fails", async () => {
+      const server = await serveMembers();
+      search("member2");
+      await screen.findByText("Page 1 of 1 · 3 members");
+
+      await assignWhileSearching(server, "member3", jsonResponse({ detail: "nope" }, { status: 500 }));
+
+      expect(server.searches).toEqual([null, "member2", "member3", "member2"]);
+      expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
+      expect(row("member21").getByText("commissioner")).toBeTruthy();
+      expect(document.querySelector(".notification.is-warning")).toBeTruthy();
+    });
+
+    it("goes to page 1 on a new search", async () => {
+      await serveMembers();
+      openLastPage();
+
+      search("member");
+
+      expect(await screen.findByText("Page 1 of 2 · 20 members")).toBeTruthy();
+    });
+
+    it("offers only the roles the member doesn't have", async () => {
+      await serveMembers();
+      expect(rolesOffered("embermage")).toEqual(["--", "Commissioner", "Scorekeeper"]);
+      openLastPage();
+      expect(rolesOffered("member21")).toEqual(["--", "Commissioner"]);
+
+      await assign();
+      expect(rolesOffered("member21")).toEqual(["--"]);
+      expect(assignButton().disabled).toBe(true);
+
+      await remove();
+      expect(rolesOffered("member21")).toEqual(["--", "Scorekeeper"]);
+    });
+  });
+
   describe("website logs Load more (#714)", () => {
     // One page of the server's list. Entry n is n minutes old, so 0 and below are newer than entry 1.
     function logEntries(numbers: number[], hasMore: boolean): Response {
@@ -1094,14 +1360,6 @@ describe("Admin portal routes", () => {
         return Promise.resolve(jsonResponse({}));
       }) as unknown as typeof fetch;
       return requests;
-    }
-
-    function deferredResponse() {
-      let resolve!: (response: Response) => void;
-      const promise = new Promise<Response>((settle) => {
-        resolve = settle;
-      });
-      return { promise, resolve };
     }
 
     const loadMoreButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Load more" });

@@ -79,6 +79,9 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
   const { confirmAction, confirmElements } = useConfirmAction();
   const [error, setError] = useState<string | null>(null);
   const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
+  // The search whose results are listed. A ref, because it can change while a confirm step is open.
+  const listedSearchRef = useRef("");
+  const runningSearchRef = useRef<Promise<void> | null>(null);
 
   const assignableRoles = useMemo(() => roles.filter(canAssignRole), [roles]);
   const totalMemberPages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
@@ -150,6 +153,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
     setError(null);
     try {
       const allMembers = await loadAllAdminMembers(searchQuery);
+      listedSearchRef.current = searchQuery;
       setMembers(allMembers);
       setCurrentMemberPage(1);
       setSelectedRoleByUserId(defaultRoleSelections(allMembers));
@@ -158,6 +162,14 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
     } finally {
       setIsLoading(false);
     }
+  }
+
+  async function reloadMembers() {
+    // A search still running decides what is listed. It handles its own error, so this never throws.
+    await runningSearchRef.current;
+    const allMembers = await loadAllAdminMembers(listedSearchRef.current);
+    setMembers(allMembers);
+    setSelectedRoleByUserId(defaultRoleSelections(allMembers));
   }
 
   // Runs a confirmed change; a failure stays in the confirm step with the safe error.
@@ -187,10 +199,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       run: () =>
         mutate(async () => {
           await grantAdminMemberRole(member.id, role.slug);
-          const allMembers = await loadAllAdminMembers(searchQuery);
-          setMembers(allMembers);
-          setCurrentMemberPage(1);
-          setSelectedRoleByUserId({ ...defaultRoleSelections(allMembers), [member.id]: "" });
+          await reloadMembers();
           return `Role assigned to ${member.username}.`;
         }),
       title: "Assign member role"
@@ -206,10 +215,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       run: () =>
         mutate(async () => {
           await revokeAdminMemberRole(member.id, roleSlug);
-          const allMembers = await loadAllAdminMembers(searchQuery);
-          setMembers(allMembers);
-          setCurrentMemberPage(1);
-          setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+          await reloadMembers();
           queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
           return `Role removed from ${member.username}.`;
         }),
@@ -226,9 +232,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       run: () =>
         mutate(async () => {
           await deleteAdminAccountInvite(member.id);
-          const allMembers = await loadAllAdminMembers(searchQuery);
-          setMembers(allMembers);
-          setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+          await reloadMembers();
           // The row and its button are gone, so move focus somewhere stable.
           queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
           return "Signup invite deleted.";
@@ -287,7 +291,12 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
           <Users aria-hidden="true" size={22} />
         </div>
 
-        <form className="psl-admin-member-toolbar" onSubmit={searchMembers}>
+        <form
+          className="psl-admin-member-toolbar"
+          onSubmit={(event) => {
+            runningSearchRef.current = searchMembers(event);
+          }}
+        >
           <label className="field">
             <span className="label">Search members</span>
             <span className="control has-icons-left">
@@ -400,11 +409,13 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
                                   {...readOnlyProps}
                                 >
                                   <option value="">--</option>
-                                  {assignableRoles.map((role) => (
-                                    <option key={role.slug} value={role.slug}>
-                                      {role.displayName}
-                                    </option>
-                                  ))}
+                                  {assignableRoles
+                                    .filter((role) => !member.roles.includes(role.slug))
+                                    .map((role) => (
+                                      <option key={role.slug} value={role.slug}>
+                                        {role.displayName}
+                                      </option>
+                                    ))}
                                 </select>
                               </span>
                             </label>
