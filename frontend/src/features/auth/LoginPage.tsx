@@ -3,7 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { loginUser } from "../../api/auth";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
-import { AuthField, formErrorMessage, MarkedFieldsAlert, passwordLength, type FieldErrors } from "./authForm";
+import { ShortOnPhones } from "../../components/ShortOnPhones";
+import { AuthAlert, AuthField, formErrorMessage, MarkedFieldsAlert, passwordLength, type FieldErrors } from "./authForm";
+import { AuthPage } from "./AuthPage";
 
 export function LoginPage() {
   const [identifier, setIdentifier] = useState("");
@@ -46,36 +48,21 @@ export function LoginPage() {
   }
 
   return (
-    <section className="section psl-page-section psl-auth-page psl-login-page arcane-login-surface">
+    <AuthPage crest="large">
       <form
         aria-busy={isSubmitting}
         aria-labelledby="login-title"
-        className="box psl-auth-form psl-login-form arcane-card"
+        className="psl-auth-card is-log-in"
         onSubmit={handleSubmit}
       >
-        <div className="has-text-centered login-heading">
-          <div className="login-symbol-frame">
-            <img
-              alt="PSL league symbol"
-              className="login-symbol-image"
-              height="320"
-              src="/psl-symbol.png"
-              width="320"
-            />
-          </div>
-          <h1 className="title is-3 login-form-title" id="login-title">
-            Log in
-          </h1>
-          <p className="subtitle login-slogan">
-            Build your Deck. Battle each season. Become a legend.
-          </p>
-        </div>
+        <h1 id="login-title">Log in</h1>
+        <p className="psl-auth-sub">Build your Deck. Battle each season. Become a legend.</p>
         <MarkedFieldsAlert errors={fieldErrors} />
+        {errorMessage ? <AuthAlert id="login-error">{errorMessage}</AuthAlert> : null}
 
         <AuthField
           aria-invalid={Boolean(errorMessage)}
           autoComplete="username"
-          className="input arcane-input"
           help="Use your PSL username or account email."
           id="login-identifier"
           label="Username or email"
@@ -87,10 +74,14 @@ export function LoginPage() {
         />
 
         <AuthField
+          action={
+            <Link className="psl-match-link psl-auth-field-action" to="/reset-password">
+              Forgot your password?
+            </Link>
+          }
           aria-describedby={errorMessage ? "login-error" : undefined}
           aria-invalid={Boolean(errorMessage)}
           autoComplete="current-password"
-          className="input arcane-input"
           error={fieldErrors.password}
           id="login-password"
           label="Password"
@@ -100,29 +91,16 @@ export function LoginPage() {
           value={password}
         />
 
-        {errorMessage ? (
-          <p className="notification is-danger is-light login-error" id="login-error" role="alert">
-            {errorMessage}
-          </p>
-        ) : null}
-
-        <div className="field is-grouped is-align-items-center is-justify-content-center psl-form-actions login-action-row">
-          <div className="control">
-            <button
-              className="button is-primary psl-login-button login-button"
-              disabled={isSubmitting}
-              type="submit"
-            >
-              <span>{isSubmitting ? "Logging in" : "Log in"}</span>
-            </button>
-          </div>
-          <div className="control">
-            <Link className="button login-secondary-button" to="/reset-password">
-              Reset password
-            </Link>
-          </div>
+        <button className="button is-primary psl-button-wide" disabled={isSubmitting} type="submit">
+          {isSubmitting ? "Logging in" : "Log in"}
+        </button>
+        <hr className="psl-auth-separator" />
+        <div className="psl-auth-alt">
+          <ShortOnPhones short="New to PSL? Sign-up is by invite.">
+            New to PSL? Sign-up is by invite. Open the link in your invite email.
+          </ShortOnPhones>
         </div>
       </form>
-    </section>
+    </AuthPage>
   );
 }
