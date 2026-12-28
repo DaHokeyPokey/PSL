@@ -829,14 +829,28 @@ def test_save_profile_deck_cards_route_answers_a_stale_deck_with_a_conflict(
 def test_save_profile_deck_cards_takes_the_largest_real_deck(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Guard for the 1 MiB default request body limit (#388, D-091). A 1,000-card deck, far
-    # past a 40-card Sealed deck or a 100-card Commander deck, is about 118 KB.
+    # Guard for this route's 2 MiB request body limit (#815, D-246): a deck at the import limit,
+    # in the shape the deck builder saves, is past the 1 MiB default.
     user = make_user()
     deck = make_deck(user_id=user.id)
     cards = [
-        {"selected_card_id": str(uuid.uuid4()), "card_printing_id": str(uuid.uuid4())}
-        for _ in range(1_000)
+        ProfileDeckSaveCard(selected_card_id=uuid.uuid4(), card_printing_id=uuid.uuid4())
+        for _ in range(limits.MAX_DECK_CARDS)
     ]
+    body = json.dumps(
+        {
+            "cards": [
+                {
+                    "card_printing_id": str(card.card_printing_id),
+                    "selected_card_id": str(card.selected_card_id),
+                }
+                for card in cards
+            ],
+            "version": "a" * 64,
+        },
+        separators=(",", ":"),
+    )
+    assert len(body) > 1024 * 1024
     seen: dict[str, object] = {}
 
     async def fake_save_profile_deck_cards(*args: object, **kwargs: object) -> ProfileDeckResult:
@@ -849,13 +863,12 @@ def test_save_profile_deck_cards_takes_the_largest_real_deck(
 
     response = TestClient(app).put(
         f"/api/v1/profile/me/decks/{deck.id}/cards",
-        content=json.dumps({"cards": cards}),
+        content=body,
         headers={"content-type": "application/json"},
     )
 
     assert response.status_code == 200, response.text
-    saved = seen["cards"]
-    assert isinstance(saved, list) and len(saved) == len(cards)
+    assert seen["cards"] == cards
 
 
 def make_check_result(card: CardPrinting, set_record: ScryfallSet) -> deck_services.DeckOwnershipCheckResult:

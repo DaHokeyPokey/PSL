@@ -632,6 +632,8 @@ def test_non_auth_api_routes_require_verified_or_admin_user() -> None:
 _BODY_CAP = 1024 * 1024  # D-091: the default, for every route not below
 _LARGE_BODY_CAP = 6 * 1024 * 1024  # D-052, D-091: imports, avatar and Vault save
 _AUTH_BODY_CAP = 16 * 1024  # D-092: paths under /api/v1/auth/
+_DECK_CARDS_BODY_CAP = 2 * 1024 * 1024  # D-246: the profile deck cards save
+_DECK_CARDS_PATH = "/api/v1/profile/me/decks/00000000-0000-4000-8000-000000000815/cards"
 _TOO_LARGE = {
     "error": {
         "code": "request_body_too_large",
@@ -931,6 +933,40 @@ def test_a_body_over_5_mib_reaches_the_large_routes_own_size_check(
     assert (response.status_code, response.json()["error"]["code"]) == (413, code)
 
 
+@pytest.mark.parametrize("declared", [True, False], ids=["declared", "streamed"])
+@pytest.mark.usefixtures("vault_importer")
+def test_a_profile_deck_cards_save_of_2_mib_reaches_the_route(declared: bool) -> None:
+    pad = b" " * (_DECK_CARDS_BODY_CAP - len(b'{"cards": []}'))
+
+    statuses, body, _, _ = _raw_request(
+        app,
+        _DECK_CARDS_PATH,
+        [b'{"cards": []', pad, b"}"],
+        content_length=_DECK_CARDS_BODY_CAP if declared else None,
+        method="PUT",
+    )
+
+    # The route's own answer: this user may not save decks.
+    assert (statuses, body["error"]["code"]) == ([403], "permission_required")
+
+
+@pytest.mark.parametrize(
+    ("content_length", "pulled"),
+    [(_DECK_CARDS_BODY_CAP + 1, 0), (None, 5)],
+    ids=["declared", "streamed"],
+)
+def test_a_profile_deck_cards_save_over_2_mib_is_refused(
+    content_length: int | None, pulled: int
+) -> None:
+    chunks = [b'{"cards": [', *[_over_cap_chunk(_DECK_CARDS_BODY_CAP)] * 6]
+
+    statuses, body, _, read = _raw_request(
+        app, _DECK_CARDS_PATH, chunks, content_length=content_length, method="PUT"
+    )
+
+    assert (statuses, body, read) == ([413], _TOO_LARGE, pulled)
+
+
 @pytest.mark.parametrize(
     ("method", "path", "content_length", "status"),
     [
@@ -941,6 +977,15 @@ def test_a_body_over_5_mib_reaches_the_large_routes_own_size_check(
         ("PUT", "/api/v1/profile/me/vaults", _BODY_CAP + 1, 413),
         ("PUT", "/api/v1/profile/me/avatar/x", _BODY_CAP + 1, 413),
         ("POST", "/api/v1/profile/me/avatar", _BODY_CAP + 1, 413),
+        # Not the profile deck cards save (D-246): the default, season decks included.
+        ("POST", _DECK_CARDS_PATH, _BODY_CAP + 1, 413),
+        ("PUT", f"{_DECK_CARDS_PATH}/x", _BODY_CAP + 1, 413),
+        ("PUT", f"{_DECK_CARDS_PATH}X", _BODY_CAP + 1, 413),
+        ("PUT", "/api/v1/profile/me/decks/cards", _BODY_CAP + 1, 413),
+        ("PUT", "/api/v1/profile/me/decks//cards", _BODY_CAP + 1, 413),
+        ("PUT", "/api/v1/profile/me/decks/a/b/cards", _BODY_CAP + 1, 413),
+        ("PUT", "/profile/me/decks/a/cards", _BODY_CAP + 1, 413),
+        ("PUT", "/api/v1/seasons/a/decks/b/cards", _BODY_CAP + 1, 413),
         # Not under /api/v1/auth/: the default, not the 16 KiB auth limit.
         ("POST", "/api/v1/auth-something", _AUTH_BODY_CAP + 1, 404),
         ("POST", "/api/v1/authx/login", _AUTH_BODY_CAP + 1, 404),
