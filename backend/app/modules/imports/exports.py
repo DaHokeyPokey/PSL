@@ -79,6 +79,8 @@ class ExportFile:
     filename: str
     media_type: str
     content: bytes
+    # Data rows (deck text: lines) in the file, without its header.
+    row_count: int
 
 
 def deck_rows(groups: Iterable[ProfileDeckCardGroupResult]) -> list[ExportRow]:
@@ -136,24 +138,29 @@ def build_export(
     """Write `rows` as one file named after `title`; `deck` picks the deck layouts."""
     stem = _filename_stem(title)
     if export_format is ExportFormat.XLSX:
-        return ExportFile(f"{stem}.xlsx", _XLSX_TYPE, _xlsx(_psl_records(rows, deck=deck)))
+        records = _psl_records(rows, deck=deck)
+        return ExportFile(f"{stem}.xlsx", _XLSX_TYPE, _xlsx(records), len(records) - 1)
     if export_format is ExportFormat.CSV:
+        records = _psl_records(rows, deck=deck)
         # A BOM so Excel reads the CSV as UTF-8; the import strips it.
-        content = _csv(_psl_records(rows, deck=deck)).encode("utf-8-sig")
-        return ExportFile(f"{stem}.csv", _CSV_TYPE, content)
+        content = _csv(records).encode("utf-8-sig")
+        return ExportFile(f"{stem}.csv", _CSV_TYPE, content, len(records) - 1)
     site = export_format.value
     if deck:
-        lines = (
+        lines = [
             _moxfield_line(row) if export_format is ExportFormat.MOXFIELD else _archidekt_line(row)
             for row in rows
-        )
-        return ExportFile(f"{stem}-{site}.txt", _TEXT_TYPE, "".join(lines).encode("utf-8"))
+        ]
+        content = "".join(lines).encode("utf-8")
+        return ExportFile(f"{stem}-{site}.txt", _TEXT_TYPE, content, len(lines))
     if export_format is ExportFormat.MOXFIELD:
+        records = _moxfield_records(rows)
         # Moxfield quotes every field in its own export.
-        text = _csv(_moxfield_records(rows), quote_all=True)
+        text = _csv(records, quote_all=True)
     else:
-        text = _csv(_archidekt_records(rows))
-    return ExportFile(f"{stem}-{site}.csv", _CSV_TYPE, text.encode("utf-8"))
+        records = _archidekt_records(rows)
+        text = _csv(records)
+    return ExportFile(f"{stem}-{site}.csv", _CSV_TYPE, text.encode("utf-8"), len(records) - 1)
 
 
 def _filename_stem(title: str) -> str:

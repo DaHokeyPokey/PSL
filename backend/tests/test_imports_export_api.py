@@ -18,6 +18,7 @@ from unittest.mock import ANY
 
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
+from openpyxl import load_workbook
 from sqlalchemy import Table
 
 from app.db.session import get_db_session
@@ -383,6 +384,35 @@ def test_each_export_writes_one_audit_entry_with_its_format_and_row_count(
     ]
     # No card names or file content in the audit.
     assert "Bolt" not in str(_audits(world))
+
+
+@pytest.mark.parametrize(
+    ("export_format", "quantities"),
+    [
+        ("csv", [10_000, 1]),
+        ("xlsx", [10_000, 1]),
+        ("moxfield", [10_001]),
+        ("archidekt", [10_001]),
+    ],
+)
+def test_an_export_audits_the_rows_in_its_file(
+    world: SimpleNamespace, export_format: str, quantities: list[int]
+) -> None:
+    # A split entry counts each of its rows (#816, D-247). My Bolt has a floor copy too:
+    # 10,001 in total. Ash's large stack stays out.
+    world.db.session.query(ProfileVaultEntry).update({"personal_quantity": 10_000})
+
+    content = _export(world, "vault", export_format).content
+
+    records: list[Any] = (
+        list(load_workbook(io.BytesIO(content)).worksheets[0].iter_rows(values_only=True))
+        if export_format == "xlsx"
+        else list(csv.reader(io.StringIO(content.decode("utf-8-sig"))))
+    )
+    assert [int(record[0]) for record in records[1:]] == quantities
+    assert [audit[-1] for audit in _audits(world)] == [
+        {"format": export_format, "row_count": len(quantities)}
+    ]
 
 
 TOO_MANY_EXPORTS = {
