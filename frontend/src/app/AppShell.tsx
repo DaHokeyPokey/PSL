@@ -37,6 +37,9 @@ export const NavbarTitleContext = createContext<(title: string | null) => void>(
 // nav hold the Season link's place while the profile loads, so a seasonless player's nav never moves (#687).
 export const SEASON_LINK_STORAGE_KEY = "psl.nav.lastProfileHadSeason";
 
+// The sign-in pages, which have the sign-in mockup's own background (#750).
+const SIGN_IN_PATHS = ["/login", "/signup", "/reset-password", "/verification-required", "/verify-email"];
+
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -351,7 +354,14 @@ export function AppShell() {
   ]
     .filter(Boolean)
     .join(" ");
-  const appClassName = `psl-app${isVaultPage ? " psl-app-vault" : ""}`;
+  const isSignInPage = SIGN_IN_PATHS.some((path) => matchPath(path, location.pathname));
+  const appClassName = [
+    "psl-app",
+    isVaultPage ? "psl-app-vault" : null,
+    isSignInPage ? "psl-app-sign-in" : null
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   function handleLogout() {
     setIsUserMenuOpen(false);

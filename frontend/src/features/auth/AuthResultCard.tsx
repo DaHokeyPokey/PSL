@@ -1,14 +1,15 @@
-import { CircleAlert, CircleCheck, Clock, Lock, Mail, type LucideIcon } from "lucide-react";
+import { CircleCheck, Clock, Lock, Mail, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
-import { isViewerWindowPath, ViewerWindowFrame, viewerWindowTitle } from "../../app/viewerWindows";
+import { isViewerWindowPath } from "../../app/viewerWindows";
+import { AuthPage } from "./AuthPage";
 
 const TONE_ICONS = { done: CircleCheck, info: Mail, warn: Clock };
 
 interface AuthResultCardProps {
-  // The next step: one button, and under it an optional .psl-auth-result-alt line.
+  // The next step: one button, and under it an optional .psl-auth-alt line.
   children?: ReactNode;
   // In place of the tone's own.
   icon?: LucideIcon;
@@ -24,8 +25,7 @@ interface AuthResultCardProps {
 // step. Its heading takes the focus, so a screen reader reads it and no toast is needed.
 export function AuthResultCard({ children, icon, message, pageTitled, title, tone }: AuthResultCardProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const { pathname } = useLocation();
-  const isInWindow = isViewerWindowPath(pathname);
+  const isInWindow = isViewerWindowPath(useLocation().pathname);
   // A window's title is its h1.
   const Heading = isInWindow || pageTitled ? "h2" : "h1";
   const Icon = icon ?? (tone && TONE_ICONS[tone]);
@@ -34,24 +34,33 @@ export function AuthResultCard({ children, icon, message, pageTitled, title, ton
     headingRef.current?.focus();
   }, []);
 
-  const card = (
-    <div className="psl-auth-result">
-      {Icon ? (
-        <span aria-hidden="true" className={`psl-auth-result-icon is-${tone}`}>
-          <Icon size={24} />
-        </span>
-      ) : null}
-      <Heading ref={headingRef} tabIndex={-1}>
-        {title}
-      </Heading>
-      <p>{message}</p>
-      {children}
-    </div>
+  return (
+    <AuthPage>
+      <div className="psl-auth-card">
+        {Icon ? (
+          <span aria-hidden="true" className={`psl-auth-result-icon is-${tone}`}>
+            <Icon size={24} />
+          </span>
+        ) : null}
+        <Heading ref={headingRef} tabIndex={-1}>
+          {title}
+        </Heading>
+        <p>{message}</p>
+        {children}
+      </div>
+    </AuthPage>
   );
-  return isInWindow ? (
-    <ViewerWindowFrame title={viewerWindowTitle(pathname)}>{card}</ViewerWindowFrame>
-  ) : (
-    <section className="section psl-page-section psl-auth-page">{card}</section>
+}
+
+// While the session check runs (#750): the mockup draws the sign-in pages' with the crest, the others' without.
+export function SessionCheckCard({ crest }: { crest?: "small" }) {
+  return (
+    <AuthPage crest={crest}>
+      <div className="psl-auth-card psl-auth-checking" role="status">
+        <span aria-hidden="true" className="psl-auth-spinner" />
+        Checking your PSL session...
+      </div>
+    </AuthPage>
   );
 }
 
@@ -94,10 +103,10 @@ export function FailedSessionCard({ message }: { message: string }) {
   }
 
   return (
-    <AuthResultCard icon={CircleAlert} message={message} title="Couldn't load your session" tone="warn">
-      <div className="buttons is-centered">
+    <AuthResultCard message={message} title="Couldn't load your session">
+      <div className="psl-auth-actions">
         <button
-          className="button is-primary is-medium"
+          className="button is-primary psl-button-tall"
           disabled={isRetrying}
           onClick={() => void retrySession()}
           type="button"

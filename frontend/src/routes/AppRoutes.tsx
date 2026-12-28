@@ -1,22 +1,23 @@
 import { lazy } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { useAuthSession } from "../app/AuthSessionContext";
 import { AppShell, getNavbarPageConfig } from "../app/AppShell";
 import { isViewerWindowPath } from "../app/viewerWindows";
 import { ADMIN_PORTAL_PERMISSIONS, COMMISSIONER_PORTAL_PERMISSIONS } from "../auth/permissions";
-import { AuthResultCard, DisabledSessionCard, FailedSessionCard } from "../features/auth/AuthResultCard";
+import { AuthCrest, AuthPage } from "../features/auth/AuthPage";
+import {
+  AuthResultCard,
+  DisabledSessionCard,
+  FailedSessionCard,
+  SessionCheckCard
+} from "../features/auth/AuthResultCard";
 import { LoginPage } from "../features/auth/LoginPage";
 import { ResetPasswordPage } from "../features/auth/ResetPasswordPage";
 import { SignupPage } from "../features/auth/SignupPage";
 import { VerificationRequiredPage } from "../features/auth/VerificationRequiredPage";
 import { HomePage } from "../features/home/HomePage";
-import {
-  RedirectAuthenticated,
-  RequireAnyPermission,
-  RequireAuthenticated,
-  RouteStatus
-} from "./RouteGuards";
+import { RedirectAuthenticated, RequireAnyPermission, RequireAuthenticated } from "./RouteGuards";
 
 const AdminPortalPage = lazy(() =>
   import("../features/admin/AdminPortalPage").then(({ AdminPortalPage }) => ({
@@ -193,7 +194,7 @@ function AuthStateNotFound() {
   const navigate = useNavigate();
 
   if (session.status === "loading") {
-    return <RouteStatus message="Checking your PSL session..." />;
+    return <SessionCheckCard />;
   }
 
   if (session.status === "unauthenticated") {
@@ -216,8 +217,8 @@ function AuthStateNotFound() {
   if (isViewerWindowPath(location.pathname)) {
     return (
       <AuthResultCard message="That page doesn't exist or has moved." title="Page not found">
-        <div className="buttons is-centered">
-          <button className="button is-medium" onClick={() => window.close()} type="button">
+        <div className="psl-auth-actions">
+          <button className="button psl-button-tall" onClick={() => window.close()} type="button">
             Close
           </button>
         </div>
@@ -238,14 +239,23 @@ function AuthStateNotFound() {
   const Heading = getNavbarPageConfig(location.pathname) ? "h2" : "h1";
 
   return (
-    <section className="section psl-page-section">
-      <div className="box content">
+    <AuthPage>
+      <div className="psl-auth-card is-not-found">
+        <AuthCrest size="small" />
+        <span className="psl-auth-code">404</span>
         <Heading>Page not found</Heading>
-        <p>Requested page does not exist.</p>
-        <button className="button is-primary" onClick={handleBack} type="button">
-          Back
-        </button>
+        <p>That page doesn't exist or has moved. Check the address, or head back.</p>
+        <div className="psl-auth-actions">
+          <button className="button psl-button-tall" onClick={handleBack} type="button">
+            <span>
+              <span aria-hidden="true">‹ </span>Back
+            </span>
+          </button>
+          <Link className="button is-primary psl-button-tall" to="/home">
+            Go to Home
+          </Link>
+        </div>
       </div>
-    </section>
+    </AuthPage>
   );
 }

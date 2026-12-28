@@ -6960,7 +6960,7 @@ function inviteLookupEnvelope({
 }
 
 function inviteCard(): HTMLElement {
-  return document.querySelector<HTMLElement>(".psl-auth-result")!;
+  return document.querySelector<HTMLElement>(".psl-auth-card")!;
 }
 
 function inviteCardText(): string | null {

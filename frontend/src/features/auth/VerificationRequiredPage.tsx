@@ -1,4 +1,3 @@
-import { MailCheck } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -6,8 +5,9 @@ import { verifyEmailToken } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import { useConfirmAction } from "../../components/useConfirmAction";
-import { BackToLogin, LogInResultCard } from "./AuthResultCard";
 import { AuthField, MarkedFieldsAlert, refusedFields, type FieldErrors } from "./authForm";
+import { AuthPage } from "./AuthPage";
+import { BackToLogin, LogInResultCard } from "./AuthResultCard";
 
 const CODE_INCOMPLETE = "That code isn't complete. Paste the whole code from your email.";
 
@@ -24,6 +24,7 @@ export function VerificationRequiredPage() {
       searchParams.get("token")?.trim() ??
       "",
   );
+  const [isFromLink] = useState(token !== "");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
@@ -90,53 +91,49 @@ export function VerificationRequiredPage() {
   }
 
   return (
-    <section className="section psl-page-section psl-auth-page">
+    <AuthPage crest="small">
       {confirmElements}
-      <div className="content">
-        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Email verification</p>
-        <h1>Verification required</h1>
+      <form className="psl-auth-card" onSubmit={handleSubmit}>
+        <h1>Verify your email</h1>
         <p>
           Check your email
-          {email ? <span> at {email}</span> : null} for the PSL verification message before
-          continuing.
+          {email ? <> at <b>{email}</b></> : null} for the PSL verification message, then open its link.
         </p>
-      </div>
-
-      <form className="box psl-auth-form" onSubmit={handleSubmit}>
         <MarkedFieldsAlert errors={fieldErrors} />
+        <hr className="psl-auth-separator" />
 
         <AuthField
           autoComplete="one-time-code"
           error={fieldErrors.token}
-          help="Opening the link in your verification email fills this in."
+          help={isFromLink ? "Opening the link in your verification email fills this in." : undefined}
           id="verification-token"
-          label="Verification code"
+          label="Or paste the code from that email"
           maxLength={512}
           onChange={(event) => setToken(event.target.value)}
+          placeholder="Verification code"
           type="text"
           value={token}
         />
 
-        <div className="field is-grouped is-align-items-center psl-form-actions">
-          <div className="control">
-            <button className="button is-primary" disabled={isSubmitting} type="submit">
-              <MailCheck aria-hidden="true" size={18} />
-              <span>{isSubmitting ? "Verifying" : "Verify email"}</span>
-            </button>
+        <button className="button psl-button-wide" disabled={isSubmitting} type="submit">
+          {isSubmitting ? "Verifying" : "Verify email"}
+        </button>
+        {/* Log in sends a signed-in browser straight back here, so its way out is Sign out (#753). */}
+        {session.status === "loading" ? null : (
+          <div className="psl-auth-alt">
+            {session.status === "authenticated" || session.status === "unverified" ? (
+              <>
+                Wrong account?{" "}
+                <button className="psl-match-link" onClick={signOut} type="button">
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <BackToLogin />
+            )}
           </div>
-          {/* Log in sends a signed-in browser straight back here, so its way out is Sign out (#753). */}
-          {session.status === "authenticated" || session.status === "unverified" ? (
-            <div className="psl-auth-result-alt">
-              Wrong account?{" "}
-              <button className="psl-match-link" onClick={signOut} type="button">
-                Sign out
-              </button>
-            </div>
-          ) : session.status === "loading" ? null : (
-            <BackToLogin />
-          )}
-        </div>
+        )}
       </form>
-    </section>
+    </AuthPage>
   );
 }
