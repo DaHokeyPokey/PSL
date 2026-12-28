@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { COLOR_SYMBOLS } from "./DeckBoxCard";
@@ -38,10 +38,10 @@ export function DeckAnalyticsPanel({
   heading?: "h2" | "h3";
   stacks: readonly DeckCardStack[];
 }) {
+  const { colors, manaValues, types } = useMemo(() => deckAnalytics(stacks), [stacks]);
   if (stacks.length === 0) {
     return null;
   }
-  const { colors, manaValues, types } = deckAnalytics(stacks);
   const tallest = Math.max(1, ...manaValues.map((row) => row.count));
   return (
     <details className="psl-deck-analytics" open>

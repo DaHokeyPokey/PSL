@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   checkProfileDeckOwnership,
@@ -43,7 +43,10 @@ export function useDeckOwnershipCheck({
 }: UseDeckOwnershipCheckOptions): { answer: DeckOwnershipCheck | null; status: DeckOwnershipCheckStatus } {
   const [check, setCheck] = useState<OwnershipCheckState>({ answer: null, deckId: null, status: null });
   const latestRequestRef = useRef(0);
-  const draftKey = cards === null ? null : JSON.stringify(ownershipCheckCardsFromDraft(cards));
+  const draftKey = useMemo(
+    () => (cards === null ? null : JSON.stringify(ownershipCheckCardsFromDraft(cards))),
+    [cards]
+  );
 
   useEffect(() => {
     if (deckId === null || draftKey === null) {
