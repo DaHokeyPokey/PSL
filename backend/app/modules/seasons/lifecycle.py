@@ -48,6 +48,7 @@ from app.modules.vault.models import (
     ProfileVaultEntry,
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
+    SeasonWeeklyAddReopening,
 )
 from app.modules.vault.profile_vault import _lock_profile_vault_entries
 from app.modules.vault.services import (
@@ -656,6 +657,9 @@ async def _delete_published_season_owned_rows(
         delete(SeasonCardPoolWeeklyIntakeEntry).where(
             SeasonCardPoolWeeklyIntakeEntry.season_id == season_id
         )
+    )
+    await db.execute(
+        delete(SeasonWeeklyAddReopening).where(SeasonWeeklyAddReopening.season_id == season_id)
     )
     # Per finish: the Vault holds season copies in their pool finish (#577).
     held_vault_cards = (

@@ -144,6 +144,45 @@ class SeasonCardPoolWeeklyIntakeEntry(Base):
     )
 
 
+class SeasonWeeklyAddReopening(Base):
+    """A locked Weekly Add week a commissioner opened again for one player (#871). Closing it
+    deletes the row; the audit log keeps both events."""
+
+    __tablename__ = "season_weekly_add_reopenings"
+    __table_args__ = (
+        UniqueConstraint(
+            "season_id",
+            "user_id",
+            "week_number",
+            name="season_weekly_add_reopenings_season_user_week_uq",
+        ),
+        CheckConstraint("week_number >= 1", name="season_weekly_add_reopenings_week_ck"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    season_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("seasons.id"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    week_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    reopened_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+    reopened_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
 class ProfileVaultEntry(Base):
     __tablename__ = "profile_vault_entries"
     __table_args__ = (
@@ -209,4 +248,5 @@ __all__ = [
     "ProfileVaultEntry",
     "SeasonCardPoolEntry",
     "SeasonCardPoolWeeklyIntakeEntry",
+    "SeasonWeeklyAddReopening",
 ]

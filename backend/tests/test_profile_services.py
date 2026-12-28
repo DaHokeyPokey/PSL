@@ -2816,6 +2816,7 @@ _SEASON_PROGRESS_MODELS: tuple[Any, ...] = (
     SeasonDeck,
     vault_models.SeasonCardPoolEntry,
     vault_models.SeasonCardPoolWeeklyIntakeEntry,
+    vault_models.SeasonWeeklyAddReopening,
 )
 
 

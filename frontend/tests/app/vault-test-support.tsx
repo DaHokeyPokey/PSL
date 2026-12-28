@@ -1129,3 +1129,65 @@ afterEach(() => {
   // An open deck's Grid or List is remembered (#788); every test starts in Grid.
   window.localStorage.removeItem("psl.deckCards.view");
 });
+
+export function weeklyAddPreviewEnvelope(rows: Record<string, unknown>[]) {
+  const count = (status: string) => rows.filter((row) => row.status === status).length;
+  return {
+    preview: {
+      status: "ready",
+      destination: "season_weekly_add",
+      source_format: "text",
+      filename: null,
+      provider_hint: null,
+      worksheets: [],
+      selected_worksheet: null,
+      total_rows: rows.length,
+      counts: {
+        exact: count("exact"),
+        inferred: 0,
+        ambiguous: 0,
+        unresolved: count("unresolved"),
+        unsupported: 0,
+        parse_error: 0
+      },
+      rows,
+      candidate_sets: []
+    }
+  };
+}
+
+export function previewRow(
+  lineNumber: number,
+  quantity: number,
+  printing: ReturnType<typeof importPrinting> | null,
+  finishHint: string | null = null
+) {
+  return {
+    line_number: lineNumber,
+    status: "exact",
+    issue: null,
+    source_text: `${quantity} ${printing?.name ?? "Card"}`,
+    quantity,
+    card_name: printing?.name ?? null,
+    section: "collection",
+    set_code: null,
+    collector_number: null,
+    scryfall_id: null,
+    finish_hint: finishHint,
+    source_metadata: {},
+    printing,
+    candidate_set: null,
+    candidate_count: 0
+  };
+}
+
+export function importPrinting(id: string, name: string, finishes: string[]) {
+  return {
+    id,
+    name,
+    collector_number: "1",
+    rarity: "common",
+    finishes,
+    set: { id: "set-m10", code: "m10", name: "Magic 2010", released_at: null }
+  };
+}

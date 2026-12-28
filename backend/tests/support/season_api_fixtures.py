@@ -50,7 +50,11 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
-from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
+from app.modules.vault.models import (
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+    SeasonWeeklyAddReopening,
+)
 from app.modules.vault.profile_vault import PROFILE_VAULT_KEY_CONSTRAINT
 
 
@@ -179,6 +183,7 @@ SQLITE_CANCEL_MODELS: tuple[Any, ...] = (
     SeasonDeckCard,
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
+    SeasonWeeklyAddReopening,
     SeasonFinalSnapshot,
     SeasonWeeklySnapshot,
     SeasonHistoryEvent,

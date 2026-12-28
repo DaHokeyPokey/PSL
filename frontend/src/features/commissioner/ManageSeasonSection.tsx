@@ -42,6 +42,7 @@ import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { SelectedSetQuantityControls, WeeklyAddAdjustmentControls } from "../vault/CardPoolPanel";
 import { CardImage, cardPartDetails } from "../vault/VaultCardPresentation";
 import { canManageSeason, isAdminSession } from "./seasonPermissions";
+import { WeeklyAddReopeningControls } from "./WeeklyAddReopeningControls";
 
 type PackField = "initialPackCount" | "seasonPackCount";
 
@@ -56,6 +57,14 @@ const PACK_ERROR_FIELDS: Partial<Record<string, PackField>> = {
   initial_pack_count_locked: "initialPackCount",
   season_pack_count_below_pool: "seasonPackCount"
 };
+
+// Card pool corrections' views (#731, #871).
+const CORRECTION_MODES = [
+  ["correct", "Correct the pool"],
+  ["adjust", "Adjust a Weekly Add"],
+  ["reopen", "Reopen a Weekly Add"]
+] as const;
+type CorrectionMode = (typeof CORRECTION_MODES)[number][0];
 
 // What each Card pool corrections mode searches (#731): Correct the pool the selected set; Adjust a Weekly Add every
 // season set, as the Weekly Add does. Only the selected-set search also matches collector numbers.
@@ -137,9 +146,9 @@ export function ManageSeasonSection({
   const [participants, setParticipants] = useState<SeasonParticipant[]>([]);
   const [selectedSetQuery, setSelectedSetQuery] = useState("");
   // Card pool corrections' mode (#731); each search keeps the mode it searched for, as the modes search different sets.
-  const [isAdjustingWeeklyAdd, setIsAdjustingWeeklyAdd] = useState(false);
+  const [correctionMode, setCorrectionMode] = useState<CorrectionMode>("correct");
   const [selectedSetResults, setSelectedSetResults] = useState<{
-    isAdjustingWeeklyAdd: boolean;
+    mode: CorrectionMode;
     response: CardSearchResponse;
   } | null>(null);
   const [chosenVaultOwnerId, setChosenVaultOwnerId] = useState("");
@@ -334,16 +343,17 @@ export function ManageSeasonSection({
   async function loadSelectedSetCards(query: string) {
     setError(null);
     setIsSearchingSelectedSet(true);
-    const adjusting = isAdjustingWeeklyAdd;
+    const mode = correctionMode;
     // A Weekly Add takes the primary set and every additional set, so Adjust searches them all, as the Weekly Add does.
     const seasonSetCodes = [season?.selectedSet, ...(season?.additionalSelectedSets ?? [])].flatMap((set) =>
       set ? [set.code] : []
     );
     try {
-      const response = adjusting
-        ? await searchCards({ query, setCodes: seasonSetCodes })
-        : await searchSelectedSetCards({ query, seasonId });
-      setSelectedSetResults({ isAdjustingWeeklyAdd: adjusting, response });
+      const response =
+        mode === "adjust"
+          ? await searchCards({ query, setCodes: seasonSetCodes })
+          : await searchSelectedSetCards({ query, seasonId });
+      setSelectedSetResults({ mode, response });
     } catch (caught) {
       setError(safeSeasonError(caught, "We could not load selected-set cards."));
     } finally {
@@ -451,12 +461,12 @@ export function ManageSeasonSection({
           {season.selectedSet ? (
             <SelectedSetBrowser
               canEditPool={canEditSeasonVault}
-              isAdjustingWeeklyAdd={isAdjustingWeeklyAdd}
               isAdmin={isAdmin}
               isSearching={isSearchingSelectedSet}
               lastWeeklyAddWeek={lastRegularSeasonWeeklyAddWeek(season)}
+              mode={correctionMode}
               onBrowse={() => void loadSelectedSetCards("")}
-              onModeChange={setIsAdjustingWeeklyAdd}
+              onModeChange={setCorrectionMode}
               onPoolQuantitySaved={() => handlePoolChanged("Quantity saved.")}
               onQueryChange={setSelectedSetQuery}
               onSeasonVaultOwnerChange={setChosenVaultOwnerId}
@@ -464,9 +474,7 @@ export function ManageSeasonSection({
               onWeeklyAddAdjusted={handleWeeklyAddAdjusted}
               query={selectedSetQuery}
               // Never the other mode's results: they come from other sets.
-              results={
-                selectedSetResults?.isAdjustingWeeklyAdd === isAdjustingWeeklyAdd ? selectedSetResults.response : null
-              }
+              results={selectedSetResults?.mode === correctionMode ? selectedSetResults.response : null}
               seasonId={season.id}
               seasonStatus={season.status}
               seasonVaultOwnerId={seasonVaultOwnerId}
@@ -563,10 +571,10 @@ function SeasonLifecycleActions({
 
 function SelectedSetBrowser({
   canEditPool,
-  isAdjustingWeeklyAdd,
   isAdmin,
   isSearching,
   lastWeeklyAddWeek,
+  mode,
   onBrowse,
   onModeChange,
   onPoolQuantitySaved,
@@ -585,12 +593,12 @@ function SelectedSetBrowser({
   weeklyAddCurrentWeek
 }: {
   canEditPool: boolean;
-  isAdjustingWeeklyAdd: boolean;
   isAdmin: boolean;
   isSearching: boolean;
   lastWeeklyAddWeek: number;
+  mode: CorrectionMode;
   onBrowse: () => void;
-  onModeChange: (isAdjustingWeeklyAdd: boolean) => void;
+  onModeChange: (mode: CorrectionMode) => void;
   onPoolQuantitySaved: () => void;
   onQueryChange: (query: string) => void;
   onSeasonVaultOwnerChange: (ownerUserId: string) => void;
@@ -612,17 +620,20 @@ function SelectedSetBrowser({
   const weekNumber = Math.min(chosenWeek, lastWeeklyAddWeek);
   const owner = seasonVaultOwners.find((participant) => participant.user.id === seasonVaultOwnerId);
   // The server refuses every correction once a season is archived, and may for a completed one, so neither suggests
-  // another player.
+  // another player. Reopening a week is refused in both.
+  const isReopening = mode === "reopen";
+  const hasNothingToReopen = seasonStatus === "archived" || seasonStatus === "completed";
   let ownerHelp: string | null = null;
-  if (seasonStatus === "archived") {
+  if (seasonStatus === "archived" || (isReopening && hasNothingToReopen)) {
     ownerHelp = "This season has ended; its pools can't change.";
-  } else if (owner && !canEditPool) {
+  } else if (owner && !canEditPool && !isReopening) {
     ownerHelp = "Your own pool changes only through your Weekly Add.";
     if (seasonStatus !== "completed") {
       ownerHelp += " Pick another player to correct theirs.";
     }
   }
   // The server lets only an admin adjust a commissioner's Weekly Add; Correct the pool keeps its own rules.
+  const isAdjustingWeeklyAdd = mode === "adjust";
   const needsAdmin = isAdjustingWeeklyAdd && canEditPool && !isAdmin && owner?.role === "commissioner";
   const scope = isAdjustingWeeklyAdd ? SEARCH_SCOPES.adjust : SEARCH_SCOPES.correct;
   return (
@@ -636,10 +647,12 @@ function SelectedSetBrowser({
             {selectedSet.name} ({selectedSet.code.toUpperCase()})
           </p>
         </div>
-        <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
-          <Search aria-hidden="true" size={18} />
-          <span>{isSearching ? scope.loading : scope.browse}</span>
-        </button>
+        {isReopening ? null : (
+          <button className="button is-light" disabled={isSearching} onClick={onBrowse} type="button">
+            <Search aria-hidden="true" size={18} />
+            <span>{isSearching ? scope.loading : scope.browse}</span>
+          </button>
+        )}
       </div>
 
       <div className="field">
@@ -669,27 +682,33 @@ function SelectedSetBrowser({
         ) : null}
       </div>
 
-      {/* Frame 5 of #721: correct the pool's counts, or change what a player's Weekly Add added for a week (#731). */}
+      {/* Frame 5 of #721: correct the pool's counts, or change what a player's Weekly Add added for a week (#731).
+          Reopening a closed week came later (#871). */}
       <div className="field">
         <div aria-label="Card pool corrections view" className="psl-season-toggle" role="group">
-          <button
-            aria-pressed={!isAdjustingWeeklyAdd}
-            className="psl-season-toggle-button"
-            onClick={() => onModeChange(false)}
-            type="button"
-          >
-            Correct the pool
-          </button>
-          <button
-            aria-pressed={isAdjustingWeeklyAdd}
-            className="psl-season-toggle-button"
-            onClick={() => onModeChange(true)}
-            type="button"
-          >
-            Adjust a Weekly Add
-          </button>
+          {CORRECTION_MODES.map(([value, label]) => (
+            <button
+              aria-pressed={mode === value}
+              className="psl-season-toggle-button"
+              key={value}
+              onClick={() => onModeChange(value)}
+              type="button"
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
+
+      {isReopening && !hasNothingToReopen ? (
+        <WeeklyAddReopeningControls
+          isAdmin={isAdmin}
+          key={seasonId}
+          owner={owner}
+          participants={seasonVaultOwners}
+          seasonId={seasonId}
+        />
+      ) : null}
 
       {isAdjustingWeeklyAdd ? (
         <div className="field">
@@ -716,45 +735,49 @@ function SelectedSetBrowser({
         </div>
       ) : null}
 
-      <form className="psl-inline-search" onSubmit={onSearch}>
-        <div className="field is-flex-grow-1">
-          <label className="label" htmlFor="selected-set-card-search">
-            Search {scope.name}
-          </label>
-          <div className="control has-icons-left">
-            <input
-              className="input"
-              id="selected-set-card-search"
-              maxLength={120}
-              onChange={(event) => onQueryChange(event.target.value)}
-              placeholder={scope.hint}
-              type="search"
-              value={query}
-            />
-            <span className="icon is-left">
-              <Search aria-hidden="true" size={18} />
-            </span>
-          </div>
-        </div>
-        <div className="field psl-inline-search-action">
-          <button className="button is-primary" disabled={isSearching} type="submit">
-            <Search aria-hidden="true" size={18} />
-            <span>{isSearching ? "Searching" : `Search ${scope.name}`}</span>
-          </button>
-        </div>
-      </form>
+      {isReopening ? null : (
+        <>
+          <form className="psl-inline-search" onSubmit={onSearch}>
+            <div className="field is-flex-grow-1">
+              <label className="label" htmlFor="selected-set-card-search">
+                Search {scope.name}
+              </label>
+              <div className="control has-icons-left">
+                <input
+                  className="input"
+                  id="selected-set-card-search"
+                  maxLength={120}
+                  onChange={(event) => onQueryChange(event.target.value)}
+                  placeholder={scope.hint}
+                  type="search"
+                  value={query}
+                />
+                <span className="icon is-left">
+                  <Search aria-hidden="true" size={18} />
+                </span>
+              </div>
+            </div>
+            <div className="field psl-inline-search-action">
+              <button className="button is-primary" disabled={isSearching} type="submit">
+                <Search aria-hidden="true" size={18} />
+                <span>{isSearching ? "Searching" : `Search ${scope.name}`}</span>
+              </button>
+            </div>
+          </form>
 
-      <SelectedSetResults
-        canEditPool={canEditPool && !needsAdmin}
-        onPoolQuantitySaved={onPoolQuantitySaved}
-        onWeeklyAddAdjusted={onWeeklyAddAdjusted}
-        ownerUserId={seasonVaultOwnerId}
-        pool={seasonVaultOwnerPool}
-        results={results}
-        scope={scope}
-        seasonId={seasonId}
-        weeklyAdd={isAdjustingWeeklyAdd && owner ? { ownerName: playerName(owner.user), weekNumber } : null}
-      />
+          <SelectedSetResults
+            canEditPool={canEditPool && !needsAdmin}
+            onPoolQuantitySaved={onPoolQuantitySaved}
+            onWeeklyAddAdjusted={onWeeklyAddAdjusted}
+            ownerUserId={seasonVaultOwnerId}
+            pool={seasonVaultOwnerPool}
+            results={results}
+            scope={scope}
+            seasonId={seasonId}
+            weeklyAdd={isAdjustingWeeklyAdd && owner ? { ownerName: playerName(owner.user), weekNumber } : null}
+          />
+        </>
+      )}
     </section>
   );
 }

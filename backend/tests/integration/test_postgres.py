@@ -9497,6 +9497,12 @@ def test_bye_picks_migration_waits_for_a_weekly_add_save_that_read_the_picks_in_
     # revision adds, after this one (#527); the player has no result, so there is none to join.
     monkeypatch.setattr(vault_services, "_current_entry", false)
 
+    async def no_reopened_weeks(*args: Any, **kwargs: Any) -> dict[UUID, frozenset[int]]:
+        return {}
+
+    # The table of reopened weeks comes after this revision too (#871), and none is reopened.
+    monkeypatch.setattr(vault_services, "_load_reopened_weeks", no_reopened_weeks)
+
     async def migration_waits_for_the_picks() -> bool:
         async with sessionmaker() as observer:
             waiting = await observer.scalar(

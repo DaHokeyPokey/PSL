@@ -218,7 +218,7 @@ Current SQLAlchemy model groups include:
 - Profile decks: `ProfileDeck`, `ProfileDeckCard`, `ProfileDeckCollectionSet`
 - Season decks: `SeasonDeck`, `SeasonDeckCard`
 - Profile vault: `ProfileVaultEntry`
-- Season card pools: `SeasonCardPoolEntry`
+- Season card pools: `SeasonCardPoolEntry`, `SeasonCardPoolWeeklyIntakeEntry`, `SeasonWeeklyAddReopening`
 - Seasons: `Season`, `SeasonParticipant`, `SeasonInvite`
 - Schedules/results: `SeasonSchedule`, `SeasonScheduleParticipant`, `SeasonScheduleRound`, `SeasonMatch`, `SeasonResultSubmission`, `SeasonMatchResult`
 - Playoffs: `SeasonPlayoffBracket`, `SeasonPlayoffSeed`, `SeasonPlayoffMatch`
@@ -356,6 +356,19 @@ In each environment:
 The downgrade deletes no Collection (D-146). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). It locks `profile_decks` until it commits. While no Collection exists, it drops the links table and `is_collection`, restores the old check, and makes `minimum_legal_card_count` not null again. Once any Collection exists, it refuses and changes nothing; restore a database backup taken before `20261209_0046` instead.
 
 Rolling back only the image is not safe once any Collection exists: an older image reads a Collection's null size as an error when it lists the player's decks, and treats the Collection as an empty deck it can save cards to. Roll the image back only to a version that contains #283, or restore a database backup taken before `20261209_0046`. Until the upgrade runs, the new image on the old schema fails wherever it reads profile decks, because it expects `is_collection`; run the upgrade right after the image update.
+
+### Migration 0047 reopened Weekly Add weeks
+
+Migration `20261228_0047` adds `season_weekly_add_reopenings` (#871, D-250): one row per season, player and stored week a commissioner opened again, with who did it and when. Closing the week deletes the row; the audit log keeps both events. It also adds the `weekly_add_reopened` notification type. A first upgrade changes no existing row; upgrading again after the downgrade below turns the `system` notifications titled "Weekly Add reopened" or "Weekly Add closed" back into `weekly_add_reopened`.
+
+In each environment:
+
+1. Run `alembic upgrade head`.
+2. In Manage season, Card pool corrections, open **Reopen a Weekly Add**, pick a player with a locked week and reopen it. Check that the player can save that week, then close it.
+
+The downgrade deletes no reopened week (D-146). Like any downgrade it needs a verified backup and explicit operator approval ([Migration failure recovery](#migration-failure-recovery)). While any week is reopened, it refuses and changes nothing: close those weeks first, or restore a database backup taken before `20261228_0047`. A week still reopened when its season ends can't be closed any more, so then only the backup is left. Otherwise it drops the table and turns the new notifications into `system` ones; PostgreSQL keeps the enum value.
+
+Rolling back only the image is not safe once a week was reopened: an older image can't read the new notification type, and closes the reopened weeks. Until the upgrade runs, the new image on the old schema fails wherever it reads a Weekly Add; run the upgrade right after the image update.
 
 ### Distributed Scryfall sync lock
 

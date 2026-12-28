@@ -311,7 +311,10 @@ export function useWeeklyAdd(
   // Neither: a withdrawn result took the week away while it was shown. It stays listed, so its picks keep their name.
   const isClosedWeek = weeklySubmission !== null && !isOpenWeek && !isLockedWeek;
   const listedWeeks = [
-    ...openWeeks.map(({ weekNumber }) => ({ note: weekDates(weekNumber, seasonStartDate), weekNumber })),
+    ...openWeeks.map(({ closesWith, weekNumber }) => ({
+      note: weekDates(weekNumber, seasonStartDate) + (closesWith === "commissioner" ? " (reopened)" : ""),
+      weekNumber
+    })),
     ...lockedWeeks.map(({ weekNumber }) => ({ note: " (locked)", weekNumber })),
     ...(isClosedWeek ? [{ note: " (not open)", weekNumber: currentWeekNumber }] : [])
   ].sort((first, second) => first.weekNumber - second.weekNumber);
@@ -856,6 +859,9 @@ function lockText(weekNumber: number, hasSeasonEnded: boolean | null): string {
 
 // When the server locks an open week (#331, #527), as the players say it.
 function weekDeadline({ closesAt, closesWith }: WeeklyAddOpenWeek): string {
+  if (closesWith === "commissioner") {
+    return "Reopened by the commissioner until they close it";
+  }
   if (closesWith === "catch_up") {
     return "Open until catch-up is finished";
   }

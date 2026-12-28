@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,8 @@ import { MemoryDataRouter } from "../dataRouter";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 
 // Manage season → Card pool corrections → Adjust a Weekly Add (#731), on the existing
-// POST /seasons/{id}/card-pool/weekly-adjustments. Setup follows commissioner-portal-routes.test.tsx.
+// POST /seasons/{id}/card-pool/weekly-adjustments, and Reopen a Weekly Add (#871), on
+// /seasons/{id}/card-pool/weekly-reopenings. Setup follows commissioner-portal-routes.test.tsx.
 
 const originalFetch = globalThis.fetch;
 
@@ -136,21 +137,55 @@ function poolEntry(cardId: string, finish: string, quantity: number): Record<str
   };
 }
 
+const players: Record<string, { id: string; username: string; display_name: string }> = {
+  "user-1": { id: "user-1", username: "commish", display_name: "Commissioner" },
+  "user-2": { id: "user-2", username: "member", display_name: "Member" },
+  "user-3": { id: "user-3", username: "cocommish", display_name: "Co-Commissioner" }
+};
+
+interface Reopening {
+  owner: string;
+  since: string;
+  week: number;
+}
+
 // A small server. The Member's pool holds `pool` ("card-1:foil" → count) plus what each adjustment adds;
 // `adjust` answers an adjustment first, and `poolReload` answers the pool reads that follow one.
+// `locked` is each player's locked weeks and `reopened` the season's reopened ones; `reopen` answers a request
+// about them first. A week in `staysOpen` is open without its reopening too, so closing it locks nothing.
 function fetchMock({
   adjust,
+  locked = {},
   pool = {},
   poolReload,
+  reopen,
+  reopened = [],
   roles = ["member"],
-  season = {}
+  season = {},
+  staysOpen = []
 }: {
   adjust?: () => Response | undefined;
+  locked?: Record<string, number[]>;
   pool?: Record<string, number>;
   poolReload?: () => Response | Promise<Response>;
+  reopen?: (method: string, url: URL) => Response | Promise<Response> | undefined;
+  reopened?: Reopening[];
   roles?: string[];
   season?: Record<string, unknown>;
+  staysOpen?: number[];
 } = {}) {
+  const reopeningsResponse = (ownerUserId: string | null) =>
+    jsonResponse({
+      weekly_reopenings: {
+        season_id: "season-1",
+        reopenings: reopened.map(({ owner, since, week }) => ({
+          owner: players[owner],
+          week_number: week,
+          reopened_at: since
+        })),
+        locked_weeks: ownerUserId === null ? [] : (locked[ownerUserId] ?? [])
+      }
+    });
   let hasAdjusted = false;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -217,7 +252,43 @@ function fetchMock({
         entry: poolEntry(body.card_printing_id, body.finish, pool[key])
       });
     }
+    const reopenings = "/api/v1/seasons/season-1/card-pool/weekly-reopenings";
+    if (path.startsWith(reopenings)) {
+      const url = new URL(path, "http://psl.test");
+      const answer = await reopen?.(method, url);
+      if (answer) {
+        return answer;
+      }
+      if (method === "GET") {
+        return reopeningsResponse(url.searchParams.get("owner_user_id"));
+      }
+      if (method === "POST") {
+        const { owner_user_id: owner, week_number: week } = JSON.parse(String(init?.body)) as {
+          owner_user_id: string;
+          week_number: number;
+        };
+        locked[owner] = (locked[owner] ?? []).filter((other) => other !== week);
+        reopened.push({ owner, since: "2026-06-20T16:00:00Z", week });
+        return reopeningsResponse(owner);
+      }
+      if (method === "DELETE") {
+        const [owner, week] = url.pathname.slice(reopenings.length + 1).split("/");
+        reopened.splice(reopened.findIndex((row) => row.owner === owner && row.week === Number(week)), 1);
+        if (!staysOpen.includes(Number(week))) {
+          locked[owner] = [...(locked[owner] ?? []), Number(week)].sort((first, second) => first - second);
+        }
+        return reopeningsResponse(owner);
+      }
+    }
     throw new Error(`Unexpected request: ${method} ${path}`);
+  });
+}
+
+// The weekly-reopenings requests, such as "GET ?owner_user_id=user-2".
+function reopeningRequests(mock: ReturnType<typeof fetchMock>): string[] {
+  return mock.mock.calls.flatMap(([path, init]) => {
+    const rest = String(path).split("/card-pool/weekly-reopenings")[1];
+    return rest === undefined ? [] : [`${init?.method ?? "GET"} ${rest}${init?.body ? String(init.body) : ""}`];
   });
 }
 
@@ -246,7 +317,7 @@ function visibleLabel(name: string): string {
   return visibleText((screen.getByLabelText(name) as HTMLInputElement | HTMLSelectElement).labels?.[0]);
 }
 
-function modeButton(name: "Correct the pool" | "Adjust a Weekly Add"): HTMLElement {
+function modeButton(name: "Correct the pool" | "Adjust a Weekly Add" | "Reopen a Weekly Add"): HTMLElement {
   return within(screen.getByRole("group", { name: "Card pool corrections view" })).getByRole("button", { name });
 }
 
@@ -257,6 +328,27 @@ async function openAdjustFor(user: ReturnType<typeof userEvent.setup>, ownerUser
   // Either name, so each test fails on its own point; the season-set search test checks the name.
   await user.click(screen.getByRole("button", { name: /^Browse sets?$/ }));
   expect(await screen.findByRole("heading", { name: "Helpful Hunter" })).toBeTruthy();
+}
+
+// Reopen mode for an owner, once its lists loaded.
+async function openReopenFor(user: ReturnType<typeof userEvent.setup>, ownerUserId = "user-2") {
+  await user.selectOptions(await screen.findByLabelText("Season vault owner"), ownerUserId);
+  await user.click(modeButton("Reopen a Weekly Add"));
+  expect(await screen.findByRole("heading", { name: "Reopened weeks" })).toBeTruthy();
+}
+
+// The reopened weeks' rows as text, without the Close button.
+function reopenedRows(): string[] {
+  return within(screen.getByRole("table", { name: "Reopened weeks" }))
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) =>
+      within(row)
+        .getAllByRole("cell")
+        .slice(0, 3)
+        .map((cell) => cell.textContent)
+        .join(" | ")
+    );
 }
 
 async function adjustHelpfulHunterFoilByTwo(user: ReturnType<typeof userEvent.setup>) {
@@ -549,5 +641,355 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
 
     expect(await screen.findByText("You do not have permission to manage this season.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Adjust a Weekly Add" })).toBeNull();
+  });
+});
+
+describe("Commissioner Reopen a Weekly Add (#871)", () => {
+  it("reopens a player's closed week through the confirm step, lists it, and closes it again", async () => {
+    const mock = fetchMock({ locked: { "user-2": [1, 2] } });
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+
+    expect(modeButton("Reopen a Weekly Add").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Correct the pool").getAttribute("aria-pressed")).toBe("false");
+    // Only weeks are picked here, no cards.
+    expect(screen.queryByRole("button", { name: /^Browse sets?$/ })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: /^Search/ })).toBeNull();
+    expect(screen.getByText("No week is reopened in this season.")).toBeTruthy();
+    // The player's closed weeks, the newest picked.
+    const week = screen.getByLabelText("Closed week") as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual(["Pre-Week 1", "Week 1"]);
+    expect(week.value).toBe("2");
+    await user.click(screen.getByRole("button", { name: "Reopen week" }));
+
+    const reopenStep = await findStepDialog("Reopen");
+    expect(within(reopenStep).getByText("Reopen Member's Week 1 Weekly Add? It stays open until you close it.")).toBeTruthy();
+    expect(reopeningRequests(mock)).toEqual(["GET ?owner_user_id=user-2"]);
+    await confirmStep(user, "Reopen");
+
+    expect(await screen.findByText("Week 1 reopened for Member.")).toBeTruthy();
+    expect(reopenedRows()).toEqual(["Member | Week 1 | Jun 20, 2026, 12:00 PM EDT"]);
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual(["Pre-Week 1"]);
+    await user.click(screen.getByRole("button", { name: "Close Week 1 for Member" }));
+
+    const closeStep = await findStepDialog("Close week");
+    expect(within(closeStep).getByText("Close Member's Week 1 Weekly Add? The cards they saved stay.")).toBeTruthy();
+    await confirmStep(user, "Close week");
+
+    expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
+    expect(screen.getByText("No week is reopened in this season.")).toBeTruthy();
+    // The row and its button are gone, so the list's heading takes the focus.
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reopened weeks" }));
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual(["Pre-Week 1", "Week 1"]);
+    // The weeks load again after each change.
+    expect(reopeningRequests(mock)).toEqual([
+      "GET ?owner_user_id=user-2",
+      'POST {"owner_user_id":"user-2","week_number":2}',
+      "GET ?owner_user_id=user-2",
+      "DELETE /user-2/2",
+      "GET ?owner_user_id=user-2"
+    ]);
+  });
+
+  it("says when closing a week leaves it on its normal rule", async () => {
+    // The match that locked it was cancelled meanwhile, so the week is open without the reopening too.
+    globalThis.fetch = fetchMock({
+      reopened: [{ owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }],
+      staysOpen: [2]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    expect(screen.getByText("Member has no closed week to reopen.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close Week 1 for Member" }));
+    await confirmStep(user, "Close week");
+
+    expect(
+      await screen.findByText("Week 1 isn't locked for Member right now, so it follows its normal rule again.")
+    ).toBeTruthy();
+    expect(screen.getByText("Member has no closed week to reopen.")).toBeTruthy();
+  });
+
+  it("shows the refusal and the weeks as they are now when another commissioner was first", async () => {
+    let isFirst = true;
+    const reopened: Reopening[] = [];
+    const locked = { "user-2": [2] };
+    globalThis.fetch = fetchMock({
+      locked,
+      reopen: (method) => {
+        if (method !== "POST" || !isFirst) {
+          return undefined;
+        }
+        isFirst = false;
+        locked["user-2"] = [];
+        reopened.push({ owner: "user-2", since: "2026-06-20T15:59:00Z", week: 2 });
+        return jsonResponse(
+          {
+            error: {
+              code: "weekly_add_already_open",
+              message: "This player's Weekly Add for that week is already open."
+            }
+          },
+          { status: 422 }
+        );
+      },
+      reopened
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await user.click(await screen.findByRole("button", { name: "Reopen week" }));
+    await confirmStep(user, "Reopen");
+
+    const step = await findStepDialog("Reopen");
+    expect(await within(step).findByText("This player's Weekly Add for that week is already open.")).toBeTruthy();
+    await waitFor(() => expect(reopenedRows()).toEqual(["Member | Week 1 | Jun 20, 2026, 11:59 AM EDT"]));
+  });
+
+  it.each([
+    { name: "their own", ownerUserId: "user-1" },
+    { name: "another commissioner's", ownerUserId: "user-3" }
+  ])("lets only an admin reopen or close a commissioner's week: a commissioner on $name", async ({ ownerUserId }) => {
+    const mock = fetchMock({
+      locked: { "user-1": [1, 2], "user-3": [1, 2] },
+      reopened: [
+        { owner: "user-3", since: "2026-06-19T16:00:00Z", week: 1 },
+        { owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }
+      ]
+    });
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user, ownerUserId);
+
+    expect(screen.getByText("Only an admin can reopen or close a commissioner's Weekly Add.")).toBeTruthy();
+    expect(screen.queryByLabelText("Closed week")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen week" })).toBeNull();
+    // The season's list still shows, with Close only on the Member's week.
+    expect(reopenedRows()).toEqual([
+      "Co-Commissioner | Pre-Week 1 | Jun 19, 2026, 12:00 PM EDT",
+      "Member | Week 1 | Jun 20, 2026, 12:00 PM EDT"
+    ]);
+    expect(screen.queryByRole("button", { name: "Close Pre-Week 1 for Co-Commissioner" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close Week 1 for Member" })).toBeTruthy();
+    // Never a question the server refuses.
+    expect(reopeningRequests(mock)).not.toContain(`GET ?owner_user_id=${ownerUserId}`);
+  });
+
+  it("lets an admin reopen a commissioner's week, their own too", async () => {
+    globalThis.fetch = fetchMock({
+      locked: { "user-1": [2] },
+      reopened: [{ owner: "user-3", since: "2026-06-19T16:00:00Z", week: 1 }],
+      roles: ["admin", "member"]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user, "user-1");
+    expect(screen.queryByText(/Your own pool changes only/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Close Pre-Week 1 for Co-Commissioner" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Reopen week" }));
+    await confirmStep(user, "Reopen");
+
+    expect(await screen.findByText("Week 1 reopened for Commissioner.")).toBeTruthy();
+  });
+
+  it("closes a week of a player who isn't the one picked, and keeps the picked player's weeks", async () => {
+    globalThis.fetch = fetchMock({
+      locked: { "user-1": [1, 2, 3] },
+      reopened: [{ owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }],
+      roles: ["admin", "member"]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user, "user-1");
+    await user.click(await screen.findByRole("button", { name: "Close Week 1 for Member" }));
+    await confirmStep(user, "Close week");
+
+    expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
+    const week = screen.getByLabelText("Closed week") as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2", "3"]);
+  });
+
+  // A list as the server had it when it was asked, held back until `answer`.
+  function heldList(owners: string[], lockedWeeks: number[]) {
+    let answer = () => {};
+    const response = new Promise<Response>((resolve) => {
+      answer = () =>
+        resolve(
+          jsonResponse({
+            weekly_reopenings: {
+              season_id: "season-1",
+              reopenings: owners.map((owner) => ({
+                owner: players[owner],
+                week_number: 2,
+                reopened_at: "2026-06-20T16:00:00Z"
+              })),
+              locked_weeks: lockedWeeks
+            }
+          })
+        );
+    });
+    return { answer: () => act(async () => answer()), response };
+  }
+
+  it("keeps a closed week off the list when an older list answers after the Close", async () => {
+    const older = heldList(["user-2"], [1]);
+    let coCommissionerReads = 0;
+    globalThis.fetch = fetchMock({
+      locked: { "user-3": [1, 2] },
+      reopen: (method, url) =>
+        method === "GET" && url.searchParams.get("owner_user_id") === "user-3" && ++coCommissionerReads === 1
+          ? older.response
+          : undefined,
+      reopened: [{ owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }],
+      roles: ["admin", "member"]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await screen.findByRole("button", { name: "Close Week 1 for Member" });
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-3");
+    await waitFor(() => expect(coCommissionerReads).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Close Week 1 for Member" }));
+    await confirmStep(user, "Close week");
+    expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
+    await older.answer();
+
+    expect(screen.queryByRole("button", { name: "Close Week 1 for Member" })).toBeNull();
+    expect(screen.getByText("No week is reopened in this season.")).toBeTruthy();
+    // The picked player's weeks as they are now, not as the older list had them.
+    const week = (await screen.findByLabelText("Closed week")) as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2"]);
+  });
+
+  it("keeps a reopened week on the list when an older list answers after the Reopen", async () => {
+    const older = heldList([], [2]);
+    let posts = 0;
+    let reads = 0;
+    globalThis.fetch = fetchMock({
+      locked: { "user-2": [2] },
+      reopen: (method) => {
+        if (method === "POST") {
+          return ++posts === 1 ? jsonResponse({}, { status: 500 }) : undefined;
+        }
+        // The first Reopen fails, and the list it asks for again is still out when the second goes through.
+        return ++reads === 2 ? older.response : undefined;
+      }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await user.click(await screen.findByRole("button", { name: "Reopen week" }));
+    await confirmStep(user, "Reopen");
+    await within(await findStepDialog("Reopen")).findByRole("alert");
+    await waitFor(() => expect(reads).toBe(2));
+    await confirmStep(user, "Reopen");
+    expect(await screen.findByText("Week 1 reopened for Member.")).toBeTruthy();
+    await older.answer();
+
+    expect(reopenedRows()).toEqual(["Member | Week 1 | Jun 20, 2026, 12:00 PM EDT"]);
+    expect(screen.getByText("Member has no closed week to reopen.")).toBeTruthy();
+  });
+
+  it("keeps the changed list on screen while it loads again", async () => {
+    // Nothing answers after the Close, so only what stays on screen meanwhile shows.
+    let isClosed = false;
+    globalThis.fetch = fetchMock({
+      locked: { "user-2": [1] },
+      reopen: (method) => {
+        if (method === "DELETE") {
+          isClosed = true;
+        }
+        return method === "GET" && isClosed ? new Promise<Response>(() => {}) : undefined;
+      },
+      reopened: [
+        { owner: "user-3", since: "2026-06-19T16:00:00Z", week: 1 },
+        { owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }
+      ]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await user.click(await screen.findByRole("button", { name: "Close Week 1 for Member" }));
+    await confirmStep(user, "Close week");
+
+    expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
+    expect(reopenedRows()).toEqual(["Co-Commissioner | Pre-Week 1 | Jun 19, 2026, 12:00 PM EDT"]);
+    const week = screen.getByLabelText("Closed week") as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2"]);
+    expect(screen.queryByText("We could not load the closed and reopened weeks.")).toBeNull();
+  });
+
+  it.each(["completed", "archived"])("offers nothing to reopen once the season is %s", async (status) => {
+    const mock = fetchMock({ locked: { "user-2": [1, 2] }, season: { status } });
+    globalThis.fetch = mock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await user.selectOptions(await screen.findByLabelText("Season vault owner"), "user-2");
+    await user.click(modeButton("Reopen a Weekly Add"));
+
+    expect(screen.getByText("This season has ended; its pools can't change.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Reopened weeks" })).toBeNull();
+    expect(reopeningRequests(mock)).toEqual([]);
+  });
+
+  it("offers to try again when the weeks can't load", async () => {
+    let fails = true;
+    globalThis.fetch = fetchMock({
+      locked: { "user-2": [2] },
+      reopen: () => (fails ? jsonResponse({}, { status: 500 }) : undefined)
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    expect(await screen.findByText("We could not load the closed and reopened weeks.")).toBeTruthy();
+    expect(screen.queryByText("No week is reopened in this season.")).toBeNull();
+    fails = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("button", { name: "Reopen week" })).toBeTruthy();
+    expect(screen.queryByText("We could not load the closed and reopened weeks.")).toBeNull();
+  });
+
+  it("never offers one player's closed weeks while another's load", async () => {
+    let answerCoCommissioner: (() => void) | undefined;
+    globalThis.fetch = fetchMock({
+      locked: { "user-2": [2], "user-3": [1] },
+      reopen: (method, url) =>
+        method === "GET" && url.searchParams.get("owner_user_id") === "user-3"
+          ? new Promise((resolve) => {
+              answerCoCommissioner = () =>
+                resolve(
+                  jsonResponse({ weekly_reopenings: { season_id: "season-1", reopenings: [], locked_weeks: [1] } })
+                );
+            })
+          : undefined,
+      roles: ["admin", "member"]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    expect(await screen.findByLabelText("Closed week")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-3");
+
+    expect(screen.queryByLabelText("Closed week")).toBeNull();
+    await waitFor(() => expect(answerCoCommissioner).toBeTruthy());
+    answerCoCommissioner?.();
+    const week = (await screen.findByLabelText("Closed week")) as HTMLSelectElement;
+    expect(week.value).toBe("1");
   });
 });

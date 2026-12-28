@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { confirmStep, findStepDialog } from "../confirmStep";
@@ -8,11 +8,14 @@ import { cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
 import {
   BASE_SEARCH_CARDS,
+  importPrinting,
   jsonResponse,
+  previewRow,
   renderSeasonVaultRoute,
   requestUrl,
   resultsCount,
-  vaultRouteFetch
+  vaultRouteFetch,
+  weeklyAddPreviewEnvelope
 } from "./vault-test-support";
 
 // Frames 4 to 6 of PSL mockups/psl-card-search-weekly-add-mockup.html (#702), in the Weekly Add's own window unless a
@@ -29,24 +32,34 @@ function serveWeeklyAdd({
   finishes,
   items = [],
   lockedItems = [],
+  onRequest,
   onSeason
 }: {
   allowance?: Record<string, unknown>;
   finishes?: string[];
   items?: Pick[];
   lockedItems?: Pick[];
+  // Answers an import or a save, or leaves it to the saved picks.
+  onRequest?: (url: URL, init?: RequestInit) => Response | undefined;
   // Answers the season itself, to fail it, change it or hold it back.
   onSeason?: () => Response | Promise<Response>;
 } = {}) {
-  const saved = items.reduce((total, item) => total + item.quantity, 0);
-  const lockedSaved = lockedItems.reduce((total, item) => total + item.quantity, 0);
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
+    const answer = onRequest?.(url, init);
+    if (answer) {
+      return answer;
+    }
+    const saved = items.reduce((total, item) => total + item.quantity, 0);
+    const lockedSaved = lockedItems.reduce((total, item) => total + item.quantity, 0);
     if (url.pathname.endsWith("/seasons/season-1")) {
       return onSeason ? onSeason() : jsonResponse({ season: SEASON });
     }
     if (url.pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
-      const week = Number(url.searchParams.get("week_number"));
+      // A save names its week in the body.
+      const week = init?.body
+        ? (JSON.parse(String(init.body)) as { week_number: number }).week_number
+        : Number(url.searchParams.get("week_number"));
       const isLocked = week === 2;
       return jsonResponse({
         submission: {
@@ -633,6 +646,112 @@ describe("Weekly Add: the season answers after its Weekly Add (#702)", () => {
     expect(within(dialog).getByText(/^3 cards · /)).toBeTruthy();
     await user.selectOptions(week, "1");
     expect(await findStepDialog("Switch without saving")).toBeTruthy();
+  });
+});
+
+describe("Weekly Add: a week the commissioner reopened (#871)", () => {
+  const REOPENED = {
+    locked_weeks: [{ week_number: 1, submitted_cards: 0 }],
+    open_weeks: [
+      { week_number: 2, closes_at: null, closes_with: "commissioner", eligible: true, submitted_cards: 0 },
+      { week_number: 3, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 0 }
+    ]
+  };
+
+  it("says the commissioner reopened it and offers cards, Import and Save like any open week", async () => {
+    const { header, user, tile } = await openPicker({ allowance: REOPENED, week: 2 });
+
+    expect(within(header).getByText("Reopened by the commissioner until they close it")).toBeTruthy();
+    await user.click(within(tile("Lightning Bolt")).getByRole("button", { name: /^Add/ }));
+    expect((within(header).getByRole("button", { name: "Save Weekly Add · 1" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(header).getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("imports cards into it and saves them", async () => {
+    const saved: Pick[] = [];
+    let sent: unknown;
+    const { header, user } = await openPicker({
+      allowance: REOPENED,
+      lockedItems: saved,
+      onRequest: (url, init) => {
+        if (url.pathname.endsWith("/imports/preview")) {
+          const bolt = importPrinting("lightning-bolt-m10-146", "Lightning Bolt", ["nonfoil", "foil"]);
+          return jsonResponse(weeklyAddPreviewEnvelope([previewRow(1, 2, bolt)]));
+        }
+        if (init?.method === "PUT") {
+          sent = JSON.parse(String(init.body));
+          saved.push(pick(BOLT, 2));
+        }
+        return undefined;
+      },
+      week: 2
+    });
+
+    await user.click(within(header).getByRole("button", { name: "Import" }));
+    const wizard = await screen.findByRole("dialog", { name: "Import cards" });
+    await user.type(within(wizard).getByRole("textbox", { name: "Card list" }), "2 Lightning Bolt");
+    await user.click(within(wizard).getByRole("button", { name: "Preview import" }));
+    await user.click(await within(wizard).findByRole("button", { name: "Continue" }));
+    await user.click(within(wizard).getByRole("button", { name: "Add to Weekly Add" }));
+    await user.click(within(header).getByRole("button", { name: "Save Weekly Add · 2" }));
+    await confirmStep(user, "Save Weekly Add");
+
+    expect(await screen.findByText("Weekly Add saved: 2 of 84 cards for Week 1")).toBeTruthy();
+    expect(sent).toMatchObject({
+      items: [{ card_printing_id: "lightning-bolt-m10-146", finish: "nonfoil", quantity: 2 }],
+      week_number: 2
+    });
+  });
+
+  it("refuses a save after the commissioner closed it meanwhile, then shows the unsaved picks read-only", async () => {
+    const allowance: Record<string, unknown> = { ...REOPENED };
+    const { header, tile, user, weeklyAdd } = await openPicker({
+      allowance,
+      onRequest: (_, init) =>
+        init?.method === "PUT"
+          ? jsonResponse(
+              { error: { code: "weekly_intake_window_closed", message: "This week's Weekly Add is closed." } },
+              { status: 422 }
+            )
+          : undefined,
+      week: 2
+    });
+    await user.click(within(tile("Lightning Bolt")).getByRole("button", { name: "Add one Lightning Bolt" }));
+    allowance.locked_weeks = [1, 2].map((week_number) => ({ week_number, submitted_cards: 0 }));
+    allowance.open_weeks = REOPENED.open_weeks.slice(1);
+    await user.click(within(header).getByRole("button", { name: "Save Weekly Add · 1" }));
+    await confirmStep(user, "Save Weekly Add");
+
+    const step = await findStepDialog("Save Weekly Add");
+    expect((await within(step).findByRole("alert")).textContent).toBe("This week's Weekly Add is closed.");
+    expect(screen.queryByText("Weekly Add saved", { exact: false })).toBeNull();
+    await user.click(within(step).getByRole("button", { name: "Cancel" }));
+    expect(within(header).getByRole("button", { name: "Save Weekly Add · 1" })).toBeTruthy();
+
+    // Once the page reads the week again, here as another page's change makes it, the pick stays to be read.
+    const otherPage = new BroadcastChannel("psl");
+    onTestFinished(() => otherPage.close());
+    otherPage.postMessage({ deckIds: [], from: "season-page", seasonId: "season-1", type: "season-pool-changed" });
+    expect(
+      await within(weeklyAdd).findByText(
+        "Your changes to these picks aren't saved, because Week 1 is no longer open. Switching weeks drops them."
+      )
+    ).toBeTruthy();
+    expect(within(header).getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
+    expect(within(weeklyAdd).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "1 × Lightning Bolt (Nonfoil)"
+    ]);
+  });
+
+  it("marks it in the Week list, whichever week is shown", async () => {
+    const { header } = await openPicker({ allowance: REOPENED });
+
+    const week = within(header).getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual([
+      "Pre-Week 1 (locked)",
+      "Week 1 · Nov 29 – Dec 5 (reopened)",
+      "Week 2 · Dec 6 – Dec 12"
+    ]);
   });
 });
 

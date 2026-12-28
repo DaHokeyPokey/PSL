@@ -2804,6 +2804,7 @@ describe("AppShell", () => {
     const onBracket = { resource_type: "season_playoff_bracket", resource_id: "bracket-1" };
     const openMatch = { label: "Open match", href: "/seasons/season-1/matches/match-1" };
     const viewSeason = { label: "View season", href: "/seasons/season-1" };
+    const openWeeklyAdd = { label: "Open Weekly Add", href: "/seasons/season-1" };
     const cases = [
       {
         item: notice("time", {
@@ -2912,6 +2913,35 @@ describe("AppShell", () => {
         action: viewSeason
       },
       {
+        // Both kinds of the one type (#871); in its own window the link opens that week.
+        item: notice("reopened", {
+          type: "weekly_add_reopened",
+          title: "Weekly Add reopened",
+          resource_type: "season",
+          resource_id: "season-1",
+          metadata: { week_number: 2 },
+          body: "Your Week 1 Weekly Add is open again, until the commissioner closes it."
+        }),
+        heading: "Friday Sealed – Weekly Add",
+        phrase: "Commander reopened your Weekly Add",
+        sender: "Commander",
+        action: openWeeklyAdd
+      },
+      {
+        item: notice("closed", {
+          type: "weekly_add_reopened",
+          title: "Weekly Add closed",
+          resource_type: "season",
+          resource_id: "season-1",
+          metadata: { week_number: 2 },
+          body: "Your Week 1 Weekly Add is closed again. The cards you saved stay in your Season Pool."
+        }),
+        heading: "Friday Sealed – Weekly Add",
+        phrase: "Commander closed your Weekly Add",
+        sender: "Commander",
+        action: openWeeklyAdd
+      },
+      {
         item: notice("declined", {
           type: "invite_declined",
           resource_type: "season_invite",
@@ -2998,6 +3028,63 @@ describe("AppShell", () => {
       } else {
         expect(within(detail).queryByRole("link")).toBeNull();
       }
+    }
+  });
+
+  it.each([
+    { blocked: false, name: "opens the reopened week in the Weekly Add's own window" },
+    { blocked: true, name: "goes to the season page when the browser blocks that window" }
+  ])("$name from its notification (#871)", async ({ blocked }) => {
+    const open = vi.spyOn(window, "open").mockReturnValue(blocked ? null : ({ focus: vi.fn() } as unknown as Window));
+    const item = {
+      id: "notification-1",
+      season_id: "season-1",
+      actor_user_id: "user-2",
+      type: "weekly_add_reopened",
+      status: "read",
+      title: "Weekly Add reopened",
+      body: "Your Week 1 Weekly Add is open again, until the commissioner closes it.",
+      resource_type: "season",
+      resource_id: "season-1",
+      invite_actionable: null,
+      season_name: "Friday Sealed",
+      actor_name: "Commander",
+      metadata: { week_number: 2 },
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-06-25T12:00:00Z"
+    };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/auth/me") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me") {
+        return profileResponse();
+      }
+      if (url.startsWith("/api/v1/seasons/notifications")) {
+        return jsonResponse({ items: [item], pagination: { limit: 25, offset: 0, has_more: false } });
+      }
+      return jsonResponse({}, { status: 404 });
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(await screen.findByRole("button", { name: /Commander reopened your Weekly Add/ }));
+    await user.click(screen.getByRole("link", { name: "Open Weekly Add" }));
+
+    expect(open).toHaveBeenCalledWith(
+      "/window/seasons/season-1/weekly-add?week=2",
+      "psl-weekly-add",
+      expect.stringContaining("popup")
+    );
+    if (blocked) {
+      await waitFor(() => expect(screen.queryByRole("link", { name: "Open Weekly Add" })).toBeNull());
+    } else {
+      expect(screen.getByRole("link", { name: "Open Weekly Add" })).toBeTruthy();
     }
   });
 

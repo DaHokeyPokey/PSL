@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.core.errors import ApiError
 from app.db.session import get_db_session
@@ -22,6 +22,8 @@ from app.modules.vault.schemas import (
     CardPoolFinishChangeRequest,
     CardPoolResponse,
     CommissionerWeeklyAdjustmentRequest,
+    WeeklyAddReopeningsEnvelope,
+    WeeklyAddReopenRequest,
     WeeklyIntakeAllowanceEnvelope,
     WeeklyIntakeEnvelope,
     WeeklySubmissionEnvelope,
@@ -200,6 +202,78 @@ async def record_commissioner_weekly_adjustment(
     except card_pool_services.CardPoolServiceError as exc:
         _raise_api_error(exc)
     return WeeklyIntakeEnvelope.from_result(result)
+
+
+@router.get("/{season_id}/card-pool/weekly-reopenings", response_model=WeeklyAddReopeningsEnvelope)
+async def list_weekly_add_reopenings(
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID | None = None,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklyAddReopeningsEnvelope:
+    try:
+        result = await card_pool_services.list_weekly_add_reopenings(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            owner_user_id=owner_user_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklyAddReopeningsEnvelope.from_result(result)
+
+
+@router.post("/{season_id}/card-pool/weekly-reopenings", response_model=WeeklyAddReopeningsEnvelope)
+async def reopen_weekly_add_week(
+    season_id: uuid.UUID,
+    payload: WeeklyAddReopenRequest,
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklyAddReopeningsEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await card_pool_services.reopen_weekly_add_week(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            owner_user_id=payload.owner_user_id,
+            week_number=payload.week_number,
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklyAddReopeningsEnvelope.from_result(result)
+
+
+@router.delete(
+    "/{season_id}/card-pool/weekly-reopenings/{owner_user_id}/{week_number}",
+    response_model=WeeklyAddReopeningsEnvelope,
+)
+async def close_weekly_add_week(
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: Annotated[int, Path(ge=1, le=MAX_WEEK_NUMBER)],
+    request: Request,
+    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
+) -> WeeklyAddReopeningsEnvelope:
+    request_context = request_context_from_request(request)
+    try:
+        result = await card_pool_services.close_weekly_add_week(
+            db,
+            season_id=season_id,
+            actor_user_id=context.user.id,
+            actor_global_roles=context.global_roles,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+            request_id=request_context.request_id,
+        )
+    except card_pool_services.CardPoolServiceError as exc:
+        _raise_api_error(exc)
+    return WeeklyAddReopeningsEnvelope.from_result(result)
 
 
 @router.get("/{season_id}/card-pool/breakdown", response_model=CardPoolBreakdownEnvelope)

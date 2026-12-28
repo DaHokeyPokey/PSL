@@ -470,6 +470,8 @@ def test_entering_a_result_keeps_the_match_open_and_tells_the_other_player() -> 
         [_round(world.match, SeasonScheduleKind.REGULAR_SEASON)],
         [world.one, world.two],
         rounds,
+        # Their reopened weeks: none (#871).
+        [],
         [],
     )
 
