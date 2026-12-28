@@ -41,6 +41,10 @@ _MAX_REQUEST_BODY_BYTES = 1024 * 1024  # Every other route (D-091).
 _MAX_LARGE_REQUEST_BODY_BYTES = 6 * 1024 * 1024
 _LARGE_BODY_PATH_PREFIXES = ("/imports/",)
 _LARGE_BODY_ROUTES = frozenset({("PUT", "/profile/me/avatar"), ("PUT", "/profile/me/vault")})
+# The profile deck cards save sends every copy, about 118 bytes each, and an imported deck may have
+# 10,000 (D-246). The season deck cards save keeps the default.
+_MAX_DECK_CARDS_REQUEST_BODY_BYTES = 2 * 1024 * 1024
+_DECK_CARDS_BODY_PATH = re.compile(r"/profile/me/decks/[^/]+/cards")
 _MAX_AUTH_REQUEST_BODY_BYTES = 16 * 1024  # Sign-in and the other auth forms (D-092).
 _AUTH_BODY_PATH_PREFIX = "/auth/"
 # What a JSON body chunk can end with while a "\u0000" escape is still unfinished, longest first.
@@ -82,6 +86,8 @@ class _RequestBodyCapMiddleware:
                 or (scope["method"], route_path) in _LARGE_BODY_ROUTES
             ):
                 return _MAX_LARGE_REQUEST_BODY_BYTES
+            if scope["method"] == "PUT" and _DECK_CARDS_BODY_PATH.fullmatch(route_path):
+                return _MAX_DECK_CARDS_REQUEST_BODY_BYTES
         return _MAX_REQUEST_BODY_BYTES
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:

@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from itertools import batched
 from typing import Any, Protocol, cast
 
 from sqlalchemy import ColumnElement, delete, func, select
@@ -709,23 +710,28 @@ async def _load_profile_deck_summary_metadata(
     }
 
 
+# asyncpg refuses a query with more than 32,767 bound values, and a 2 MiB deck save can name more
+# cards than that (#815).
+_MAX_IDS_PER_QUERY = 30_000
+
+
 async def _load_card_printings(
     db: DeckDbSession,
     *,
     card_printing_ids: set[uuid.UUID],
 ) -> dict[uuid.UUID, tuple[CardPrinting, ScryfallSet]]:
-    if not card_printing_ids:
-        return {}
-    result = await db.execute(
-        select(CardPrinting, ScryfallSet)
-        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.id.in_(card_printing_ids),
-            CardPrinting.is_allowed_for_beta.is_(True),
-            ScryfallSet.is_allowed_for_beta.is_(True),
+    rows: list[tuple[CardPrinting, ScryfallSet]] = []
+    for batch in batched(card_printing_ids, _MAX_IDS_PER_QUERY):
+        result = await db.execute(
+            select(CardPrinting, ScryfallSet)
+            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+            .where(
+                CardPrinting.id.in_(batch),
+                CardPrinting.is_allowed_for_beta.is_(True),
+                ScryfallSet.is_allowed_for_beta.is_(True),
+            )
         )
-    )
-    rows = cast(list[tuple[CardPrinting, ScryfallSet]], result.all())
+        rows.extend(cast(list[tuple[CardPrinting, ScryfallSet]], result.all()))
     return {card.id: (card, set_record) for card, set_record in rows}
 
 
@@ -735,19 +741,20 @@ async def _load_profile_vault_entries(
     user_id: uuid.UUID,
     card_printing_ids: set[uuid.UUID],
 ) -> list[ProfileVaultEntry]:
-    if not card_printing_ids:
-        return []
-    result = await db.execute(
-        select(ProfileVaultEntry).where(
-            ProfileVaultEntry.user_id == user_id,
-            ProfileVaultEntry.card_printing_id.in_(card_printing_ids),
-            (
-                ProfileVaultEntry.personal_quantity + ProfileVaultEntry.season_floor_quantity
+    entries: list[ProfileVaultEntry] = []
+    for batch in batched(card_printing_ids, _MAX_IDS_PER_QUERY):
+        result = await db.execute(
+            select(ProfileVaultEntry).where(
+                ProfileVaultEntry.user_id == user_id,
+                ProfileVaultEntry.card_printing_id.in_(batch),
+                (
+                    ProfileVaultEntry.personal_quantity + ProfileVaultEntry.season_floor_quantity
+                )
+                > 0,
             )
-            > 0,
         )
-    )
-    return cast(list[ProfileVaultEntry], result.scalars().all())
+        entries.extend(cast(list[ProfileVaultEntry], result.scalars().all()))
+    return entries
 
 
 async def _next_profile_sort_order(
@@ -1295,9 +1302,12 @@ async def _write_profile_deck_cards(
         for selected_card_id in existing_by_selected_card_id
         if selected_card_id not in seen_selected_card_ids
     ]
-    if removed_selected_card_ids:
+    for batch in batched(removed_selected_card_ids, _MAX_IDS_PER_QUERY):
+        # "fetch": the default compares every loaded card with every id, 8 seconds for 10,000.
         await db.execute(
-            delete(ProfileDeckCard).where(ProfileDeckCard.id.in_(removed_selected_card_ids))
+            delete(ProfileDeckCard)
+            .where(ProfileDeckCard.id.in_(batch))
+            .execution_options(synchronize_session="fetch")
         )
 
     deck.updated_at = timestamp

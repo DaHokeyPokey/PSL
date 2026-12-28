@@ -717,6 +717,76 @@ def test_save_profile_deck_cards_replaces_cards_and_groups_warnings() -> None:
     assert audit.metadata_json["card_count"] == 4
 
 
+def test_a_profile_deck_save_binds_fewer_values_than_asyncpg_refuses() -> None:
+    # A 2 MiB save can name 34,951 new cards, and asyncpg refuses a query with more than 32,767
+    # bound values (#815).
+    user_id = uuid.uuid4()
+    deck = make_deck(user_id=user_id)
+    set_record = make_set()
+    card = make_card(set_record.id, name="Lightning Bolt", collector_number="100")
+    ids = {uuid.uuid4() for _ in range(32_768)}
+
+    adding = FakeDeckSession(execute_results=[[deck]])
+    with pytest.raises(profile_decks.ProfileDeckValidationError) as refused:
+        asyncio.run(
+            profile_decks.save_profile_deck_cards(
+                adding,
+                user_id=user_id,
+                deck_id=deck.id,
+                cards=[profile_decks.ProfileDeckSaveCard(None, printing_id) for printing_id in ids],
+                version=profile_decks.deck_cards_version({}),
+            )
+        )
+    assert refused.value.code == "card_printing_not_available"
+
+    copies: list[object] = [
+        (
+            ProfileDeckCard(id=copy_id, profile_deck_id=deck.id, card_printing_id=card.id),
+            card,
+            set_record,
+        )
+        for copy_id in ids
+    ]
+    clearing = FakeDeckSession(execute_results=[[deck], copies])
+    cleared = asyncio.run(
+        profile_decks.save_profile_deck_cards(
+            clearing,
+            user_id=user_id,
+            deck_id=deck.id,
+            cards=[],
+            version=profile_decks.deck_cards_version(dict.fromkeys(ids, card.id)),
+        )
+    )
+    assert cleared.card_count == 0
+
+    # The loaders keep what each query answers.
+    other = make_card(set_record.id, name="Lightning Bolt", collector_number="250")
+    printings = FakeDeckSession(execute_results=[[(card, set_record)], [(other, set_record)]])
+    found = asyncio.run(profile_decks._load_card_printings(printings, card_printing_ids=ids))
+    assert found == {card.id: (card, set_record), other.id: (other, set_record)}
+    entries: list[object] = [
+        make_profile_vault_entry(user_id=user_id, card_printing_id=printing.id, personal_quantity=1)
+        for printing in (card, other)
+    ]
+    vault = FakeDeckSession(execute_results=[[entry] for entry in entries])
+    owned = asyncio.run(
+        profile_decks._load_profile_vault_entries(vault, user_id=user_id, card_printing_ids=ids)
+    )
+    assert owned == entries
+
+    for name, db in {"add": adding, "clear": clearing, "vault": vault}.items():
+        bound = [
+            list(
+                cast(Any, statement)
+                .compile(dialect=POSTGRESQL_DIALECT, compile_kwargs={"render_postcompile": True})
+                .params.values()
+            )
+            for statement in db.executed_statements
+        ]
+        assert max(len(values) for values in bound) <= 32_767, name
+        assert ids <= {value for values in bound for value in values}, name
+
+
 def test_copy_profile_deck_copies_saved_cards() -> None:
     user_id = uuid.uuid4()
     source = make_deck(user_id=user_id, name="League 60", sort_order=0)

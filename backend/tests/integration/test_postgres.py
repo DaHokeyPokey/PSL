@@ -7873,6 +7873,54 @@ async def _seed_open_deck(sessionmaker: Any, kind: str) -> SimpleNamespace:
 
 
 @pytest.mark.usefixtures("postgres_engine")
+def test_a_profile_deck_save_takes_more_ids_than_asyncpg_binds_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+) -> None:
+    # asyncpg refuses a query with more than 32,767 bound values, and a 2 MiB save can name more
+    # cards than that (#815).
+    async def play() -> None:
+        sessionmaker = db_session.get_sessionmaker()
+        page = await _seed_open_deck(sessionmaker, "profile")
+        loaded = await page.load()
+        unknown_ids = {uuid4() for _ in range(32_768)}
+
+        unknown = [ProfileDeckSaveCard(None, printing_id) for printing_id in unknown_ids]
+        with pytest.raises(page.stale) as refused:
+            await page.save([*loaded.draft, *unknown], loaded.version)
+        assert (refused.value.status_code, refused.value.code) == (
+            422,
+            "card_printing_not_available",
+        )
+        assert (await page.load()).version == loaded.version
+
+        async with sessionmaker() as session:
+            owned = await profile_decks._load_profile_vault_entries(
+                session,
+                user_id=page.world.one_id,
+                card_printing_ids={page.cards["a"], *unknown_ids},
+            )
+        assert [entry.card_printing_id for entry in owned] == [page.cards["a"]]
+
+        # 32,768 more copies of card A, which only this deck holds.
+        async with sessionmaker.begin() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO profile_deck_cards (id, profile_deck_id, card_printing_id)"
+                    " SELECT gen_random_uuid(), profile_deck_id, card_printing_id"
+                    " FROM profile_deck_cards CROSS JOIN generate_series(1, 32768)"
+                    " WHERE card_printing_id = :card_id"
+                ),
+                {"card_id": page.cards["a"]},
+            )
+        full = await page.load()
+        assert len(full.letters) == 32_769
+        await page.save([], full.version)
+        assert (await page.load()).letters == []
+
+    integration_loop.run_until_complete(play())
+
+
+@pytest.mark.usefixtures("postgres_engine")
 @pytest.mark.parametrize("kind", ["profile", "season"])
 def test_an_older_tabs_deck_save_keeps_the_card_another_tab_added_in_postgres(
     integration_loop: asyncio.AbstractEventLoop, kind: str
