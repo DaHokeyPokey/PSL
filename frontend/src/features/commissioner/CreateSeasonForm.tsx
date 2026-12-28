@@ -187,10 +187,14 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
   const navigate = useNavigate();
   const [form, setForm] = useState<CreateSeasonFormState>(DEFAULT_FORM);
   const activeDraftIdRef = useRef<string | null>(null);
+  // Fields the commissioner has set since the form started; defaults that arrive late leave them alone (#869).
+  const editedFieldsRef = useRef(new Set<keyof CreateSeasonFormState>());
   const [drafts, setDrafts] = useState<SeasonDetail[]>([]);
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [activeDraftName, setActiveDraftName] = useState<string | null>(null);
   const [createDefaults, setCreateDefaults] = useState<CreateSeasonDefaults | null>(null);
+  // For a reset: its confirm step can have opened before the defaults were in (#869).
+  const createDefaultsRef = useRef<CreateSeasonDefaults | null>(null);
   const [hasEditedPlayoffStartDate, setHasEditedPlayoffStartDate] = useState(false);
   const [selectedDraftId, setSelectedDraftId] = useState("");
   const [primarySetSearchQuery, setPrimarySetSearchQuery] = useState("");
@@ -200,6 +204,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
   const [openSetPicker, setOpenSetPicker] = useState<"primary" | "secondary" | null>(null);
   const [expandedPrimarySetGroups, setExpandedPrimarySetGroups] = useState<string[]>([]);
   const [expandedSecondarySetGroups, setExpandedSecondarySetGroups] = useState<string[]>([]);
+  const [isLoadingDefaults, setIsLoadingDefaults] = useState(true);
   const [isLoadingDrafts, setIsLoadingDrafts] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -225,6 +230,8 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
   const isFormReadyToPublish = unmetPublishChecks.length === 0;
   const publishReadinessError = seasonStartWeekDayError(form, activeDraft);
   const isBusy = isSaving || isPublishing || isDeletingDraft;
+  // A new draft saved before its defaults are in would lose its start date (#869).
+  const isSaveOff = isBusy || (isLoadingDefaults && activeDraftId === null);
 
   // Goes on a render after a publish, once the cleared form no longer holds the leave warning.
   useEffect(() => {
@@ -240,16 +247,27 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
         if (!isMounted) {
           return;
         }
+        createDefaultsRef.current = defaults;
         setCreateDefaults(defaults);
         setForm((current) => {
-          if (activeDraftIdRef.current !== null || current.seasonStartDate) {
+          if (activeDraftIdRef.current !== null) {
             return current;
           }
-          return formWithCreateDefaults(defaults, current);
+          const edited = editedFieldsRef.current;
+          return {
+            ...current,
+            seasonStartDate: edited.has("seasonStartDate") ? current.seasonStartDate : defaults.seasonStartDate,
+            weekStartDay: edited.has("weekStartDay") ? current.weekStartDay : defaults.weekStartDay
+          };
         });
       })
       .catch((caught) => {
         void caught;
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsLoadingDefaults(false);
+        }
       });
 
     return () => {
@@ -349,6 +367,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
     field: K,
     value: CreateSeasonFormState[K]
   ) {
+    editedFieldsRef.current.add(field);
     setForm((current) => ({ ...current, [field]: value }));
   }
 
@@ -370,11 +389,12 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
 
   function resetFormState() {
     activeDraftIdRef.current = null;
+    editedFieldsRef.current.clear();
     setActiveDraftId(null);
     setActiveDraftName(null);
     setSelectedDraftId("");
     setHasEditedPlayoffStartDate(false);
-    setForm(formWithCreateDefaults(createDefaults));
+    setForm(formWithCreateDefaults(createDefaultsRef.current));
     setPrimarySetSearchQuery("");
     setPrimarySetSearchResults(null);
     setSecondarySetSearchQuery("");
@@ -659,14 +679,14 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
           </div>
           <p>Configure the league, sets, schedule dates, deck rules, and playoff settings before publishing.</p>
           <div className="buttons psl-create-season-command-actions">
-            <button className="button psl-vault-action-button" disabled={isBusy} type="submit">
+            <button className="button psl-vault-action-button" disabled={isSaveOff} type="submit">
               <Save aria-hidden="true" size={16} />
               <span>{isSaving ? "Saving" : "Save draft"}</span>
             </button>
             <button
               aria-describedby={publishChecklistId}
               className="button psl-vault-action-button"
-              disabled={isBusy || !canPublishSeason || !isFormReadyToPublish}
+              disabled={isSaveOff || !canPublishSeason || !isFormReadyToPublish}
               onClick={handleSaveAndPublish}
               type="button"
             >
@@ -1347,15 +1367,12 @@ function CreateSeasonSetFilterOption({
   );
 }
 
-function formWithCreateDefaults(
-  defaults: CreateSeasonDefaults | null,
-  base: CreateSeasonFormState = DEFAULT_FORM
-): CreateSeasonFormState {
+function formWithCreateDefaults(defaults: CreateSeasonDefaults | null): CreateSeasonFormState {
   if (defaults === null) {
-    return { ...base };
+    return { ...DEFAULT_FORM };
   }
   return {
-    ...base,
+    ...DEFAULT_FORM,
     seasonStartDate: defaults.seasonStartDate,
     weekStartDay: defaults.weekStartDay
   };

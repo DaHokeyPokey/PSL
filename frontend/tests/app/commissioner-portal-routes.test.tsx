@@ -493,6 +493,13 @@ function setSearchResponse(query = ""): Response {
   });
 }
 
+// Create a Season keeps its save buttons off until the defaults of a new draft are in (#869).
+async function findEnabledButton(name: string): Promise<HTMLElement> {
+  const button = (await screen.findByRole("button", { name })) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  return button;
+}
+
 // Answers the Create a Season page loads, then every set search; any other call is a draft save.
 function createSeasonWithSetSearchFetchMock(drafts: Record<string, unknown>[] = []) {
   return vi
@@ -2338,11 +2345,14 @@ describe("Commissioner portal routes", () => {
   });
 
   it("says nothing is missing when every past match and Weekly Add is in", async () => {
-    catchUpDashboardFetch(jsonResponse({ missing_results: [], missing_weekly_adds: [] }));
+    const fetchMock = catchUpDashboardFetch(jsonResponse({ missing_results: [], missing_weekly_adds: [] }));
 
     renderAt("/commissioner");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Finish catch-up" }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Finish catch-up" }));
     const dialog = await screen.findByRole("dialog", { name: "Finish catch-up" });
     expect(
       await within(dialog).findByText(
@@ -5152,7 +5162,7 @@ describe("Commissioner portal routes", () => {
     expect(includeCommissioner.checked).toBe(true);
     fireEvent.click(includeCommissioner);
     fireEvent.change(seasonName, { target: { value: "Friday Sealed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(await findEnabledButton("Save draft"));
     await fireConfirmStep("Save draft");
 
     await waitFor(() => {
@@ -5197,7 +5207,7 @@ describe("Commissioner portal routes", () => {
     // A value a select does not list leaves the field empty.
     fireEvent.change(screen.getByLabelText("Initial pack count"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(await findEnabledButton("Save draft"));
     await fireConfirmStep("Save draft");
 
     await waitFor(() => {
@@ -5399,7 +5409,7 @@ describe("Commissioner portal routes", () => {
     await user.click(await screen.findByLabelText("Aetherdrift (DFT)"));
     fireEvent.change(screen.getByLabelText("Regular season end date"), { target: { value: "2026-12-05" } });
     fireEvent.change(screen.getByLabelText("Playoff end date"), { target: { value: "2026-12-19" } });
-    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await user.click(await findEnabledButton("Save and publish"));
     await fireConfirmStep("Save and publish");
 
     // The publish fails after the create, so the confirm step stays open for a retry (#636).
@@ -5467,6 +5477,7 @@ describe("Commissioner portal routes", () => {
     await waitFor(() => {
       expect(savedDrafts.disabled).toBe(false);
       expect(savedDrafts.value).toBe("");
+      expect((screen.getByLabelText("Season start date") as HTMLInputElement).value).toBe("2026-09-26");
     });
 
     fireEvent.change(savedDrafts, { target: { value: "season-1" } });
@@ -5588,7 +5599,7 @@ describe("Commissioner portal routes", () => {
     expect(await screen.findByText("Draft form cleared.")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Season name"), { target: { value: "Sunday Sealed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(await findEnabledButton("Save draft"));
     const saveDialog = await findStepDialog("Save draft");
     expect(within(saveDialog).getByText("Save the draft Sunday Sealed?")).toBeTruthy();
     fireEvent.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
@@ -5876,7 +5887,7 @@ describe("Commissioner portal routes", () => {
     expect(((await screen.findByLabelText("Aetherdrift (DFT)")) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("Foundations (FDN)") as HTMLInputElement).checked).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await user.click(await findEnabledButton("Save draft"));
     await fireConfirmStep("Save draft");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -5994,7 +6005,7 @@ describe("Commissioner portal routes", () => {
       expect(screen.getByLabelText(pickerLabel).getAttribute("aria-expanded")).toBe("true");
       expect((screen.getByLabelText(filterLabel) as HTMLInputElement).value).toBe("Foun");
 
-      await user.click(screen.getByRole("button", { name: "Save draft" }));
+      await user.click(await findEnabledButton("Save draft"));
       await fireConfirmStep("Save draft");
 
       await waitFor(() => {
@@ -6175,7 +6186,7 @@ describe("Commissioner portal routes", () => {
     renderAt("/commissioner/create-season");
 
     fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Friday Sealed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(await findEnabledButton("Save draft"));
     await fireConfirmStep("Save draft");
 
     const refused = await findStepDialog("Save draft");
@@ -6461,7 +6472,7 @@ describe("Commissioner portal routes", () => {
     await user.click(await screen.findByLabelText("Aetherdrift (DFT)"));
     fireEvent.change(screen.getByLabelText("Regular season end date"), { target: { value: "2026-12-05" } });
     fireEvent.change(screen.getByLabelText("Playoff end date"), { target: { value: "2026-12-19" } });
-    await user.click(screen.getByRole("button", { name: "Save and publish" }));
+    await user.click(await findEnabledButton("Save and publish"));
     await fireConfirmStep("Save and publish");
     // The create saved the season as a draft before the publish failed (#636).
     const refused = await findStepDialog("Save and publish");
@@ -6507,13 +6518,16 @@ describe("Commissioner portal routes", () => {
 
   describe("Create a Season's saved drafts and date order (#727)", () => {
     // Answers by path; a save answers with the settings it was sent, as the server does.
-    function createPageFetchMock(draftPage: (path: string) => Promise<Response>) {
+    function createPageFetchMock(
+      draftPage: (path: string) => Promise<Response>,
+      defaults = () => Promise.resolve(createSeasonDefaultsResponse())
+    ) {
       return vi.fn((path: string, init?: RequestInit) => {
         if (path === "/api/v1/auth/me") {
           return Promise.resolve(verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]));
         }
         if (path === "/api/v1/seasons/defaults/create") {
-          return Promise.resolve(createSeasonDefaultsResponse());
+          return defaults();
         }
         if (path.startsWith("/api/v1/seasons/drafts")) {
           return draftPage(path);
@@ -6523,6 +6537,9 @@ describe("Commissioner portal routes", () => {
         }
         if (init?.method === "POST" || init?.method === "PUT") {
           return Promise.resolve(seasonEnvelope({ selected_set: null, ...JSON.parse(String(init.body)) }));
+        }
+        if (init?.method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 204 }));
         }
         return Promise.resolve(jsonResponse({ detail: "Not found" }, { status: 404 }));
       });
@@ -6774,6 +6791,153 @@ describe("Commissioner portal routes", () => {
       // Still the open draft, with nothing unsaved.
       fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
       await waitFor(() => expect(screen.queryByLabelText("Season name")).toBeNull());
+    });
+
+    describe("before the defaults are in (#869)", () => {
+      function button(name: string): HTMLButtonElement {
+        return screen.getByRole("button", { name }) as HTMLButtonElement;
+      }
+
+      function savedSettings(fetchMock: ReturnType<typeof createPageFetchMock>): unknown {
+        const save = fetchMock.mock.calls.find(([, init]) => init?.method === "POST" || init?.method === "PUT");
+        return JSON.parse(String(save?.[1]?.body));
+      }
+
+      // The defaults stay unanswered until the test answers them.
+      async function openFormWithoutDefaults(drafts: Record<string, unknown>[] = []) {
+        const defaults = deferredResponse();
+        const fetchMock = createPageFetchMock(
+          () => Promise.resolve(draftListResponse(drafts)),
+          () => defaults.promise
+        );
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        renderAt("/commissioner/create-season");
+        await screen.findByLabelText("Season name");
+        return {
+          answerDefaults: (response = createSeasonDefaultsResponse()) => answerLate(defaults.answer, response),
+          fetchMock
+        };
+      }
+
+      it("keeps Save draft off, then saves the start date the form shows", async () => {
+        const { answerDefaults, fetchMock } = await openFormWithoutDefaults();
+        setField("Season name", "Friday Sealed");
+        fireEvent.click(button("Save draft"));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(button("Save draft").disabled).toBe(true);
+
+        await answerDefaults();
+        expect(field("Season start date").value).toBe("2026-09-26");
+        await saveDraft();
+        expect(savedSettings(fetchMock)).toMatchObject({
+          season_start_date: "2026-09-26",
+          week_start_day: "saturday"
+        });
+      });
+
+      it("keeps Save and publish off for a complete form, and keeps the start date set in it", async () => {
+        const { answerDefaults } = await openFormWithoutDefaults();
+        setField("Season name", "Friday Sealed");
+        fireEvent.click(screen.getByLabelText("Primary deck set"));
+        fireEvent.click(await screen.findByLabelText("Aetherdrift (DFT)"));
+        setField("Season start date", "2026-10-03");
+        setField("Regular season end date", "2026-12-05");
+        setField("Playoff end date", "2026-12-19");
+        expect(button("Save and publish").disabled).toBe(true);
+
+        await answerDefaults();
+        expect(field("Season start date").value).toBe("2026-10-03");
+        expect(button("Save and publish").disabled).toBe(false);
+      });
+
+      it("keeps a week start day picked early, and saves without a start date cleared on purpose", async () => {
+        const { answerDefaults, fetchMock } = await openFormWithoutDefaults();
+        setField("Season name", "Friday Sealed");
+        setField("Week starts on", "sunday");
+
+        await answerDefaults();
+        expect(field("Week starts on").value).toBe("sunday");
+        expect(field("Season start date").value).toBe("2026-09-26");
+
+        setField("Season start date", "");
+        await saveDraft();
+        expect(savedSettings(fetchMock)).toMatchObject({ season_start_date: null, week_start_day: "sunday" });
+      });
+
+      it("leaves a start date set and cleared early blank, until Clear draft starts the form over", async () => {
+        const { answerDefaults } = await openFormWithoutDefaults();
+        setField("Season start date", "2026-10-03");
+        setField("Season start date", "");
+
+        await answerDefaults(createSeasonDefaultsResponse({ season_start_date: "2026-09-27", week_start_day: "sunday" }));
+        expect(field("Season start date").value).toBe("");
+        expect(field("Week starts on").value).toBe("sunday");
+
+        fireEvent.click(button("Clear draft"));
+        await fireConfirmStep("Clear draft");
+        expect(field("Season start date").value).toBe("2026-09-27");
+      });
+
+      it("fills in the defaults after an early edit is cleared with Clear draft", async () => {
+        const { answerDefaults } = await openFormWithoutDefaults();
+        setField("Season start date", "2026-10-04");
+        setField("Week starts on", "sunday");
+        fireEvent.click(button("Clear draft"));
+        await fireConfirmStep("Clear draft");
+        expect(button("Save draft").disabled).toBe(true);
+
+        await answerDefaults();
+        expect(field("Season start date").value).toBe("2026-09-26");
+        expect(field("Week starts on").value).toBe("saturday");
+      });
+
+      it.each([
+        { confirmStep: "Clear draft", drafts: [], opener: "Clear draft" },
+        { confirmStep: "Delete draft", drafts: [seasonDetail()], opener: "Delete" }
+      ])("starts over with defaults that arrive while $confirmStep asks to confirm", async (reset) => {
+        const { answerDefaults, fetchMock } = await openFormWithoutDefaults(reset.drafts);
+        if (reset.drafts.length > 0) {
+          await loadDraft("season-1");
+          setField("Saved drafts", "season-1");
+        }
+        fireEvent.click(button(reset.opener));
+        // Sunday defaults, so a week start day left at the form's own Saturday shows.
+        await answerDefaults(createSeasonDefaultsResponse({ season_start_date: "2026-09-27", week_start_day: "sunday" }));
+        await fireConfirmStep(reset.confirmStep);
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+        expect(screen.getByText("New season draft")).toBeTruthy();
+        expect(field("Season start date").value).toBe("2026-09-27");
+        expect(field("Week starts on").value).toBe("sunday");
+        expect(leaveWarns()).toBe(false);
+        setField("Season name", "Friday Sealed");
+        await saveDraft();
+        expect(savedSettings(fetchMock)).toMatchObject({ season_start_date: "2026-09-27", week_start_day: "sunday" });
+      });
+
+      it("saves what the form shows when the defaults can't be loaded", async () => {
+        const { answerDefaults, fetchMock } = await openFormWithoutDefaults();
+        setField("Season name", "Friday Sealed");
+        await answerDefaults(jsonResponse({ detail: "Server error" }, { status: 500 }));
+
+        expect(field("Season start date").value).toBe("");
+        await saveDraft();
+        expect(savedSettings(fetchMock)).toMatchObject({ season_start_date: null, week_start_day: "saturday" });
+      });
+
+      it("doesn't hold back a loaded draft, which keeps its own dates", async () => {
+        const { answerDefaults, fetchMock } = await openFormWithoutDefaults([
+          seasonDetail({ season_start_date: "2026-06-07", week_start_day: "sunday" })
+        ]);
+        await loadDraft("season-1");
+        expect(button("Save and publish").disabled).toBe(false);
+        await saveDraft();
+        expect(writes(fetchMock)).toEqual(["PUT /api/v1/seasons/season-1/settings"]);
+
+        await answerDefaults();
+        expect(field("Season start date").value).toBe("2026-06-07");
+        expect(field("Week starts on").value).toBe("sunday");
+      });
     });
   });
 });
@@ -7643,7 +7807,7 @@ describe("Commissioner season rules", () => {
       })
     ).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await user.click(await findEnabledButton("Save draft"));
     await fireConfirmStep("Save draft");
 
     await waitFor(() => {
