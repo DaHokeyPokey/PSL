@@ -313,8 +313,18 @@ def _ordinal(value: int) -> str:
     return f"{value}{suffix}"
 
 
-async def _load_user(db: ProfileDbSession, *, user_id: uuid.UUID) -> User | None:
-    result = await db.execute(select(User).where(User.id == user_id))
+async def _load_user(
+    db: ProfileDbSession, *, user_id: uuid.UUID, for_update: bool = False
+) -> User | None:
+    statement = select(User).where(User.id == user_id)
+    if for_update:
+        # FOR NO KEY UPDATE: FOR UPDATE would block writers that insert rows naming the player
+        # (see save_profile_vault). Refreshed: the sign-in check may have put the row in this
+        # session before the lock's wait.
+        statement = statement.with_for_update(key_share=True).execution_options(
+            populate_existing=True
+        )
+    result = await db.execute(statement)
     return cast(User | None, result.scalars().first())
 
 
@@ -1141,7 +1151,8 @@ async def upload_avatar(
     new_avatar_path: Path | None = None
 
     try:
-        user = await _load_user(db, user_id=user_id)
+        # Overlapping picture changes queue here, so each one deletes the file it replaces (#819).
+        user = await _load_user(db, user_id=user_id, for_update=True)
         if user is None:
             raise ProfileNotFoundError()
 
@@ -1194,7 +1205,7 @@ async def remove_avatar(
     actor_global_roles: tuple[GlobalRole, ...] = (),
 ) -> ProfileView:
     try:
-        user = await _load_user(db, user_id=user_id)
+        user = await _load_user(db, user_id=user_id, for_update=True)
         if user is None:
             raise ProfileNotFoundError()
         if user.avatar_path is None:
