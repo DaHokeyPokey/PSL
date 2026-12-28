@@ -6,11 +6,11 @@ Create Date: 2026-12-28 12:00:00.000000
 
 season_weekly_add_reopenings holds one row per season, player and stored week a commissioner
 opened again (#871, D-250), with who did it and when. Closing the week deletes the row, and the
-audit log keeps both events. No existing row changes.
+audit log keeps both events.
 
 The upgrade also adds the weekly_add_reopened notification type in its own committed step, as
-20261204_0039 does, and moves system notices with its titles, left by the downgrade below, back
-onto it.
+20261204_0039 does. The only existing rows it changes are system notices with its two titles,
+which the downgrade below leaves: upgrading again moves them back onto the type.
 
 The downgrade drops the table. It deletes nothing (D-146): while any week is reopened, it
 refuses; close those weeks first, or restore a backup taken before this revision. PostgreSQL

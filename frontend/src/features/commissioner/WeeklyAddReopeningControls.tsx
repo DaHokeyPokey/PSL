@@ -71,9 +71,11 @@ export function WeeklyAddReopeningControls({
       }));
       return lists;
     } catch (caught) {
-      // Another commissioner may have been first, so show the weeks as they are now.
-      setReloads((count) => count + 1);
       throw new Error(safeSeasonError(caught, "We could not change this Weekly Add."), { cause: caught });
+    } finally {
+      // Another commissioner may have been first, and a list still on its way may be from before this change: load the
+      // weeks as they are now, which drops it.
+      setReloads((count) => count + 1);
     }
   }
 

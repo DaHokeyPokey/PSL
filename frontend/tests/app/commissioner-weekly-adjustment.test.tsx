@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -684,10 +684,13 @@ describe("Commissioner Reopen a Weekly Add (#871)", () => {
     // The row and its button are gone, so the list's heading takes the focus.
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reopened weeks" }));
     expect(Array.from(week.options).map((option) => option.textContent)).toEqual(["Pre-Week 1", "Week 1"]);
+    // The weeks load again after each change.
     expect(reopeningRequests(mock)).toEqual([
       "GET ?owner_user_id=user-2",
       'POST {"owner_user_id":"user-2","week_number":2}',
-      "DELETE /user-2/2"
+      "GET ?owner_user_id=user-2",
+      "DELETE /user-2/2",
+      "GET ?owner_user_id=user-2"
     ]);
   });
 
@@ -813,6 +816,119 @@ describe("Commissioner Reopen a Weekly Add (#871)", () => {
     expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
     const week = screen.getByLabelText("Closed week") as HTMLSelectElement;
     expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2", "3"]);
+  });
+
+  // A list as the server had it when it was asked, held back until `answer`.
+  function heldList(owners: string[], lockedWeeks: number[]) {
+    let answer = () => {};
+    const response = new Promise<Response>((resolve) => {
+      answer = () =>
+        resolve(
+          jsonResponse({
+            weekly_reopenings: {
+              season_id: "season-1",
+              reopenings: owners.map((owner) => ({
+                owner: players[owner],
+                week_number: 2,
+                reopened_at: "2026-06-20T16:00:00Z"
+              })),
+              locked_weeks: lockedWeeks
+            }
+          })
+        );
+    });
+    return { answer: () => act(async () => answer()), response };
+  }
+
+  it("keeps a closed week off the list when an older list answers after the Close", async () => {
+    const older = heldList(["user-2"], [1]);
+    let coCommissionerReads = 0;
+    globalThis.fetch = fetchMock({
+      locked: { "user-3": [1, 2] },
+      reopen: (method, url) =>
+        method === "GET" && url.searchParams.get("owner_user_id") === "user-3" && ++coCommissionerReads === 1
+          ? older.response
+          : undefined,
+      reopened: [{ owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }],
+      roles: ["admin", "member"]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await screen.findByRole("button", { name: "Close Week 1 for Member" });
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-3");
+    await waitFor(() => expect(coCommissionerReads).toBe(1));
+    await user.click(screen.getByRole("button", { name: "Close Week 1 for Member" }));
+    await confirmStep(user, "Close week");
+    expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
+    await older.answer();
+
+    expect(screen.queryByRole("button", { name: "Close Week 1 for Member" })).toBeNull();
+    expect(screen.getByText("No week is reopened in this season.")).toBeTruthy();
+    // The picked player's weeks as they are now, not as the older list had them.
+    const week = (await screen.findByLabelText("Closed week")) as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2"]);
+  });
+
+  it("keeps a reopened week on the list when an older list answers after the Reopen", async () => {
+    const older = heldList([], [2]);
+    let posts = 0;
+    let reads = 0;
+    globalThis.fetch = fetchMock({
+      locked: { "user-2": [2] },
+      reopen: (method) => {
+        if (method === "POST") {
+          return ++posts === 1 ? jsonResponse({}, { status: 500 }) : undefined;
+        }
+        // The first Reopen fails, and the list it asks for again is still out when the second goes through.
+        return ++reads === 2 ? older.response : undefined;
+      }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await user.click(await screen.findByRole("button", { name: "Reopen week" }));
+    await confirmStep(user, "Reopen");
+    await within(await findStepDialog("Reopen")).findByRole("alert");
+    await waitFor(() => expect(reads).toBe(2));
+    await confirmStep(user, "Reopen");
+    expect(await screen.findByText("Week 1 reopened for Member.")).toBeTruthy();
+    await older.answer();
+
+    expect(reopenedRows()).toEqual(["Member | Week 1 | Jun 20, 2026, 12:00 PM EDT"]);
+    expect(screen.getByText("Member has no closed week to reopen.")).toBeTruthy();
+  });
+
+  it("keeps the changed list on screen while it loads again", async () => {
+    // Nothing answers after the Close, so only what stays on screen meanwhile shows.
+    let isClosed = false;
+    globalThis.fetch = fetchMock({
+      locked: { "user-2": [1] },
+      reopen: (method) => {
+        if (method === "DELETE") {
+          isClosed = true;
+        }
+        return method === "GET" && isClosed ? new Promise<Response>(() => {}) : undefined;
+      },
+      reopened: [
+        { owner: "user-3", since: "2026-06-19T16:00:00Z", week: 1 },
+        { owner: "user-2", since: "2026-06-20T16:00:00Z", week: 2 }
+      ]
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openReopenFor(user);
+    await user.click(await screen.findByRole("button", { name: "Close Week 1 for Member" }));
+    await confirmStep(user, "Close week");
+
+    expect(await screen.findByText("Week 1 closed for Member.")).toBeTruthy();
+    expect(reopenedRows()).toEqual(["Co-Commissioner | Pre-Week 1 | Jun 19, 2026, 12:00 PM EDT"]);
+    const week = screen.getByLabelText("Closed week") as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2"]);
+    expect(screen.queryByText("We could not load the closed and reopened weeks.")).toBeNull();
   });
 
   it.each(["completed", "archived"])("offers nothing to reopen once the season is %s", async (status) => {

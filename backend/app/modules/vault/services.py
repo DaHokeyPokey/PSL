@@ -1397,6 +1397,37 @@ async def _load_card_for_season(
     return card, set_record
 
 
+async def _load_weekly_add_picks(
+    db: CardPoolDbSession, *, season: Season, owner_user_id: uuid.UUID
+) -> dict[tuple[uuid.UUID, CardFinish], dict[int, int]]:
+    """The owner's picks by week, for each card and finish, over all their weeks."""
+    # Net each week on its own, as its saved picks are: one week's removal frees none of another's picks.
+    quantity_sum = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
+    result = await db.execute(
+        select(
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish,
+            SeasonCardPoolWeeklyIntakeEntry.week_number,
+            quantity_sum,
+        )
+        .where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
+            SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
+            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
+        )
+        .group_by(
+            SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+            SeasonCardPoolWeeklyIntakeEntry.finish,
+            SeasonCardPoolWeeklyIntakeEntry.week_number,
+        )
+        .having(quantity_sum > 0)
+    )
+    picks: dict[tuple[uuid.UUID, CardFinish], dict[int, int]] = {}
+    for card_printing_id, finish, week_number, quantity in result.all():
+        picks.setdefault((card_printing_id, finish), {})[week_number] = int(quantity)
+    return picks
+
+
 async def _load_open_weekly_add_picks(
     db: CardPoolDbSession,
     *,
@@ -1406,7 +1437,9 @@ async def _load_open_weekly_add_picks(
     finish: CardFinish,
     timestamp: datetime,
 ) -> int:
-    """The owner's picks of this card and finish in Weekly Adds that are still open."""
+    """The copies of this card and finish the owner's Weekly Adds keep in the pool: their picks in
+    the weeks still open, or in all their weeks while one the commissioner reopened lists it, as
+    that week could otherwise remove another week's copy (AID-857)."""
     if season.season_start_date is None:
         # No Weekly Add opens without a start date (see _week_end_date).
         return 0
@@ -1414,24 +1447,11 @@ async def _load_open_weekly_add_picks(
     # catch-up keeps every week up to the current one open.
     rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
     open_weeks, _ = _weekly_windows(season=season, rounds=rounds, timestamp=timestamp)
-    # Net each week on its own, as its saved picks are: one week's removal frees none of another's picks.
-    quantity_sum = func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta)
-    result = await db.execute(
-        select(quantity_sum)
-        .where(
-            SeasonCardPoolWeeklyIntakeEntry.season_id == season.id,
-            SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
-            SeasonCardPoolWeeklyIntakeEntry.card_printing_id == card_printing_id,
-            SeasonCardPoolWeeklyIntakeEntry.finish == finish,
-            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
-            SeasonCardPoolWeeklyIntakeEntry.week_number.in_(
-                [week_number for week_number, _ in open_weeks]
-            ),
-        )
-        .group_by(SeasonCardPoolWeeklyIntakeEntry.week_number)
-        .having(quantity_sum > 0)
-    )
-    return sum(int(quantity) for quantity in result.scalars().all())
+    all_picks = await _load_weekly_add_picks(db, season=season, owner_user_id=owner_user_id)
+    picks = all_picks.get((card_printing_id, finish), {})
+    if any(week in picks and close.closes_with == "commissioner" for week, close in open_weeks):
+        return sum(picks.values())
+    return sum(picks.get(week, 0) for week, _ in open_weeks)
 
 
 async def _refuse_lowering_below_open_weekly_add_picks(
@@ -2801,6 +2821,48 @@ async def _record_weekly_add_reopening(
     )
 
 
+async def _refuse_reopening_without_its_picks_in_pool(
+    db: CardPoolDbSession, *, season: Season, owner_user_id: uuid.UUID, week_number: int
+) -> None:
+    """A pool correction or finish change can take a locked week's picks out of the pool. Open
+    again, the week could then remove another week's copy, so the pool needs a copy for every
+    week's pick of the week's cards first (AID-856)."""
+    picks = await _load_weekly_add_picks(db, season=season, owner_user_id=owner_user_id)
+    missing = {key: sum(weeks.values()) for key, weeks in picks.items() if week_number in weeks}
+    if not missing:
+        return
+    pool = await db.execute(
+        select(
+            SeasonCardPoolEntry.card_printing_id,
+            SeasonCardPoolEntry.finish,
+            SeasonCardPoolEntry.quantity,
+        ).where(
+            SeasonCardPoolEntry.season_id == season.id,
+            SeasonCardPoolEntry.user_id == owner_user_id,
+        )
+    )
+    for card_printing_id, finish, quantity in pool.all():
+        if (card_printing_id, finish) in missing:
+            missing[card_printing_id, finish] -= quantity
+    short = [key for key, copies in missing.items() if copies > 0]
+    if not short:
+        return
+    cards = await _load_cards_and_sets(
+        db, card_printing_ids={card_printing_id for card_printing_id, _ in short}
+    )
+    names = []
+    for card_printing_id, finish in short:
+        card, set_record = cards[card_printing_id]
+        printing = f"{set_record.code.upper()} {card.collector_number}, {finish.value}"
+        names.append(f"{card.name} ({printing}) is missing {missing[card_printing_id, finish]}")
+    raise CardPoolValidationError(
+        code="weekly_add_picks_not_in_pool",
+        message="This player's pool has fewer copies than their saved Weekly Adds: "
+        f"{'; '.join(sorted(names))}. Put the copies back in Card pool corrections, or have the "
+        "player change the finish back, then reopen the week.",
+    )
+
+
 async def reopen_weekly_add_week(
     db: CardPoolDbSession,
     *,
@@ -2837,6 +2899,9 @@ async def reopen_weekly_add_week(
                 code="weekly_intake_not_open",
                 message="This week's Weekly Add is not open yet.",
             )
+        await _refuse_reopening_without_its_picks_in_pool(
+            db, season=season, owner_user_id=owner_user_id, week_number=week_number
+        )
         reopening = SeasonWeeklyAddReopening(
             id=uuid.uuid4(),
             season_id=season.id,

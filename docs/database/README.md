@@ -359,7 +359,7 @@ Rolling back only the image is not safe once any Collection exists: an older ima
 
 ### Migration 0047 reopened Weekly Add weeks
 
-Migration `20261228_0047` adds `season_weekly_add_reopenings` (#871, D-250): one row per season, player and stored week a commissioner opened again, with who did it and when. Closing the week deletes the row; the audit log keeps both events. It also adds the `weekly_add_reopened` notification type. It changes no existing row.
+Migration `20261228_0047` adds `season_weekly_add_reopenings` (#871, D-250): one row per season, player and stored week a commissioner opened again, with who did it and when. Closing the week deletes the row; the audit log keeps both events. It also adds the `weekly_add_reopened` notification type. A first upgrade changes no existing row; upgrading again after the downgrade below turns the `system` notifications titled "Weekly Add reopened" or "Weekly Add closed" back into `weekly_add_reopened`.
 
 In each environment:
 
