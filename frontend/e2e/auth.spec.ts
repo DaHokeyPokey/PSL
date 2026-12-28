@@ -33,7 +33,7 @@ test.describe("authentication", () => {
     await page.getByRole("button", { name: "Log in" }).click();
 
     await expect(page).toHaveURL(/\/verification-required$/);
-    await expect(page.getByRole("heading", { name: "Verification required" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
     await expect(page.getByText(users.pending.email)).toBeVisible();
   });
 });

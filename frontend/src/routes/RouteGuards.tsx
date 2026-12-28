@@ -4,7 +4,7 @@ import { Navigate, Outlet, useLocation, type Path } from "react-router-dom";
 import { useAuthSession } from "../app/AuthSessionContext";
 import { isViewerWindowPath, ViewerWindowFrame, viewerWindowTitle } from "../app/viewerWindows";
 import { hasAnyPermission } from "../auth/permissions";
-import { DisabledSessionCard, FailedSessionCard } from "../features/auth/AuthResultCard";
+import { DisabledSessionCard, FailedSessionCard, SessionCheckCard } from "../features/auth/AuthResultCard";
 
 export function RequireAuthenticated() {
   const session = useAuthSession();
@@ -17,7 +17,7 @@ export function RequireAuthenticated() {
   }
 
   if (session.status === "loading") {
-    return <RouteStatus message="Checking your PSL session..." />;
+    return <SessionCheckCard />;
   }
 
   if (session.status === "unauthenticated") {
@@ -57,7 +57,7 @@ export function RedirectAuthenticated() {
   const location = useLocation();
 
   if (session.status === "loading") {
-    return <RouteStatus message="Checking your PSL session..." />;
+    return <SessionCheckCard crest="small" />;
   }
 
   if (session.status === "authenticated") {
@@ -85,27 +85,27 @@ export function RequireAnyPermission({
   const session = useAuthSession();
 
   if (session.status === "loading") {
-    return <RouteStatus message="Checking your PSL session..." />;
+    return <SessionCheckCard />;
   }
 
   if (session.status !== "authenticated") {
-    return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
+    return <NoPermission />;
   }
 
   const hasAllowedRole = allowedRoles.some((role) => session.user.roles.includes(role));
 
   if (!hasAllowedRole && !hasAnyPermission(session.user.permissions, permissions)) {
-    return <RouteStatus message="You do not have permission to view this page." tone="warning" />;
+    return <NoPermission />;
   }
 
   return <Outlet />;
 }
 
-export function RouteStatus({ message, tone = "info" }: { message: string; tone?: "info" | "warning" }) {
+function NoPermission() {
   const { pathname } = useLocation();
   const status = (
-    <div className={`notification is-${tone} is-light`} role="status">
-      {message}
+    <div className="notification is-warning is-light" role="status">
+      You do not have permission to view this page.
     </div>
   );
   // A window keeps its frame and title around the message, not a bare page (#755).

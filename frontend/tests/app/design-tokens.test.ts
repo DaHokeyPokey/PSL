@@ -397,7 +397,7 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-vault-mana-choice", "400", undefined],
       [".psl-folder-tab", "400", undefined],
       // Copy, like the sign-in card's .ac-sub and the profile's .empty: Cormorant regular.
-      [".login-slogan", "400", "1.0625rem"],
+      [".psl-auth-card .psl-auth-sub", "400", "1.0625rem"],
       [".psl-profile-league-insights-empty", "400", "1.08rem"],
       // Panel titles, like the mockups' .ph3: Cinzel regular at 15px.
       [".psl-season-panel-title", "400", "0.9375rem"],
@@ -606,7 +606,6 @@ describe("mockup fonts and buttons (#784)", () => {
       <div class="psl-playoff-week-select"><div class="select"><select id="week"></select></div></div>
       <div class="psl-admin-member-role-control"><div class="select"><select id="role"></select></div></div>
       <div class="psl-sandbox-toolbar"><div class="select"><select id="sandbox"></select></div></div>
-      <input class="input arcane-input" id="sign-in" />
       <input class="input psl-profile-sidebar-input" id="username" />
       <div class="select psl-profile-sidebar-select"><select id="title"></select></div>`);
     // [properties, value]: a shorthand and its longhands count together, so whichever wins in the browser is checked.

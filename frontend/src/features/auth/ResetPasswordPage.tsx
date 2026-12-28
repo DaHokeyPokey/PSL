@@ -5,7 +5,6 @@ import { requestPasswordReset, resetPasswordWithToken } from "../../api/auth";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
 import {
   AuthField,
   isLinkRefused,
@@ -15,6 +14,8 @@ import {
   refusedFields,
   type FieldErrors
 } from "./authForm";
+import { AuthPage } from "./AuthPage";
+import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
 
 const EMAIL_INCOMPLETE = "Enter a full email address, like name@example.com.";
 
@@ -137,8 +138,8 @@ export function ResetPasswordPage() {
         tone="info"
       >
         <BackToLogin className="button psl-button-wide" />
-        <div className="psl-auth-result-alt">
-          No email?
+        <div className="psl-auth-alt">
+          No email?{" "}
           <Link onClick={requestAgain} to="/reset-password">
             Send it again
           </Link>
@@ -167,7 +168,7 @@ export function ResetPasswordPage() {
         <Link className="button is-primary psl-button-wide" onClick={requestAgain} to="/reset-password">
           Send a new link
         </Link>
-        <div className="psl-auth-result-alt">
+        <div className="psl-auth-alt">
           <BackToLogin />
         </div>
       </AuthResultCard>
@@ -176,17 +177,13 @@ export function ResetPasswordPage() {
 
   if (resetToken) {
     return (
-      <section className="section psl-page-section psl-auth-page">
+      <AuthPage crest="small">
         {confirmElements}
         {leaveWarning}
-        <div className="content">
-          <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account recovery</p>
+        {/* noValidate: the form marks its own field, with its reason, in place of the browser's bubble (#752). */}
+        <form className="psl-auth-card" noValidate onSubmit={submitNewPassword}>
           <h1>Set new password</h1>
           <p>Choose a new PSL password from your reset link.</p>
-        </div>
-
-        {/* noValidate: the form marks its own field, with its reason, in place of the browser's bubble (#752). */}
-        <form className="box psl-auth-form" noValidate onSubmit={submitNewPassword}>
           <MarkedFieldsAlert errors={fieldErrors} />
 
           <AuthField
@@ -197,34 +194,29 @@ export function ResetPasswordPage() {
             label="New password"
             minLength={8}
             onChange={(event) => setNewPassword(event.target.value)}
+            placeholder="New password"
             type="password"
             value={newPassword}
           />
 
-          <div className="field is-grouped is-align-items-center psl-form-actions">
-            <div className="control">
-              <button className="button is-primary" disabled={isSubmitting} type="submit">
-                {isSubmitting ? "Resetting password" : "Reset password"}
-              </button>
-            </div>
-            <Link to="/login">Back to log in</Link>
+          <button className="button is-primary psl-button-wide" disabled={isSubmitting} type="submit">
+            {isSubmitting ? "Resetting password" : "Reset password"}
+          </button>
+          <div className="psl-auth-alt">
+            <BackToLogin />
           </div>
         </form>
-      </section>
+      </AuthPage>
     );
   }
 
   return (
-    <section className="section psl-page-section psl-auth-page">
+    <AuthPage crest="small">
       {confirmElements}
       {leaveWarning}
-      <div className="content">
-        <p className="is-size-7 has-text-weight-semibold psl-eyebrow">Account recovery</p>
+      <form className="psl-auth-card" noValidate onSubmit={submitResetRequest}>
         <h1>Reset password</h1>
         <p>Enter your PSL email and we will send reset instructions if an account exists.</p>
-      </div>
-
-      <form className="box psl-auth-form" noValidate onSubmit={submitResetRequest}>
         <MarkedFieldsAlert errors={fieldErrors} />
 
         <AuthField
@@ -235,19 +227,18 @@ export function ResetPasswordPage() {
           label="Email"
           maxLength={320}
           onChange={(event) => setEmail(event.target.value)}
+          placeholder="name@example.com"
           type="email"
           value={email}
         />
 
-        <div className="field is-grouped is-align-items-center psl-form-actions">
-          <div className="control">
-            <button className="button is-primary" disabled={isSubmitting} type="submit">
-              {isSubmitting ? "Sending reset instructions" : "Send reset instructions"}
-            </button>
-          </div>
-          <Link to="/login">Back to log in</Link>
+        <button className="button is-primary psl-button-wide" disabled={isSubmitting} type="submit">
+          {isSubmitting ? "Sending reset instructions" : "Send reset instructions"}
+        </button>
+        <div className="psl-auth-alt">
+          <BackToLogin />
         </div>
       </form>
-    </section>
+    </AuthPage>
   );
 }

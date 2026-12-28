@@ -17,7 +17,8 @@ test("unauthenticated shell and deep links land on login without console errors"
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("form", { name: "Log in" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Log in" })).toHaveCSS("display", "inline-flex");
+  // The stylesheet's .button is inline-flex, which its place in the card's column makes flex (#750).
+  await expect(page.getByRole("button", { name: "Log in" })).toHaveCSS("display", "flex");
 
   await page.goto("/vault");
   await expect(page).toHaveURL(/\/login$/);

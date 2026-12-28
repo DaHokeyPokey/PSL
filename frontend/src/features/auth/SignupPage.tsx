@@ -4,7 +4,6 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { registerUser } from "../../api/auth";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
 import {
   AuthField,
   isLinkRefused,
@@ -14,6 +13,8 @@ import {
   refusedFields,
   type FieldErrors
 } from "./authForm";
+import { AuthPage } from "./AuthPage";
+import { AuthResultCard, BackToLogin, LogInResultCard } from "./AuthResultCard";
 
 const USERNAME_HELP = '6 to 15 letters or numbers. It can\'t contain "admin" or "commissioner".';
 
@@ -115,49 +116,27 @@ export function SignupPage() {
   }
 
   return (
-    <section className="section psl-page-section psl-auth-page">
+    <AuthPage crest="small">
       {confirmElements}
       {leaveWarning}
       {!inviteToken ? (
-        <div className="box psl-auth-form arcane-card">
-          <div className="has-text-centered mb-5">
-            <div className="login-symbol-frame">
-              <img
-                alt="PSL league symbol"
-                className="login-symbol-image"
-                height="320"
-                src="/psl-symbol.png"
-                width="320"
-              />
-            </div>
-            <h1 className="title is-3 login-form-title">Sign up</h1>
-            <p className="subtitle login-slogan">PSL beta signup is invite-only.</p>
-          </div>
-          <Link className="button login-secondary-button mt-4" to="/login">
-            Return to login
-          </Link>
+        <div className="psl-auth-card">
+          <h1>Sign up</h1>
+          <p className="psl-auth-sub">PSL beta signup is invite-only.</p>
+          <p className="psl-auth-how">
+            A league commissioner or admin sends invites by email. Open the sign-up link in that email to create your
+            account.
+          </p>
+          <BackToLogin className="button psl-button-wide" />
         </div>
       ) : (
-        <form className="box psl-auth-form arcane-card" onSubmit={handleSubmit}>
-          <div className="has-text-centered mb-5">
-            <div className="login-symbol-frame">
-              <img
-                alt="PSL league symbol"
-                className="login-symbol-image"
-                height="320"
-                src="/psl-symbol.png"
-                width="320"
-              />
-            </div>
-            <h1 className="title is-3 login-form-title">Sign up</h1>
-            <p className="subtitle login-slogan">Build your Deck. Battle each season. Become a legend.</p>
-          </div>
-
+        <form className="psl-auth-card" onSubmit={handleSubmit}>
+          <h1>Sign up</h1>
+          <p className="psl-auth-sub">You're invited to PSL. Choose your username and password.</p>
           <MarkedFieldsAlert errors={fieldErrors} />
 
           <AuthField
             autoComplete="username"
-            className="input arcane-input"
             error={fieldErrors.username}
             help={USERNAME_HELP}
             id="signup-username"
@@ -171,7 +150,6 @@ export function SignupPage() {
 
           <AuthField
             autoComplete="new-password"
-            className="input arcane-input"
             error={fieldErrors.password}
             help={PASSWORD_HELP}
             id="signup-password"
@@ -184,7 +162,6 @@ export function SignupPage() {
 
           <AuthField
             autoComplete="new-password"
-            className="input arcane-input"
             error={fieldErrors.confirmPassword}
             id="signup-confirm-password"
             label="Confirm password"
@@ -194,21 +171,16 @@ export function SignupPage() {
             value={confirmPassword}
           />
 
-          <div className="field is-grouped is-align-items-center psl-form-actions login-action-row">
-            <div className="control">
-              <button className="button is-primary psl-login-button login-button" disabled={isSubmitting} type="submit">
-                <span>{isSubmitting ? "Creating account" : "Create account"}</span>
-              </button>
-            </div>
-            <div className="control">
-              <Link className="button login-secondary-button" to="/login">
-                Log in instead
-              </Link>
-            </div>
+          <button className="button is-primary psl-button-wide" disabled={isSubmitting} type="submit">
+            {isSubmitting ? "Creating account" : "Create account"}
+          </button>
+          <div className="psl-auth-alt">
+            Already have an account?{" "}
+            <Link to="/login">Log in</Link>
           </div>
         </form>
       )}
-    </section>
+    </AuthPage>
   );
 }
 

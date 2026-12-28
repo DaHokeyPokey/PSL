@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { browserCascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT, shownText } from "../cssCascade";
 import { headingProblems } from "../headings";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -275,6 +276,9 @@ function expectToastTone(message: HTMLElement, tone: "info" | "success") {
   expect(message.closest(".psl-toast-notification")?.classList).toContain(`psl-toast-notification-${tone}`);
 }
 
+// Verify's one field, under the emailed link (#750).
+const CODE_LABEL = "Or paste the code from that email";
+
 // A refused field is marked, and described by its reason (#752).
 function expectMarked(label: string, reason: string) {
   const field = screen.getByLabelText(label);
@@ -301,15 +305,16 @@ describe("auth route behavior", () => {
       renderAt(path);
 
       const page = await waitFor(() => {
-        const section = document.querySelector(".psl-auth-page");
-        expect(section).not.toBeNull();
+        // The page itself, not the session check before it.
+        const section = document.querySelector(".psl-auth-card:not(.psl-auth-checking)")?.parentElement;
+        expect(section?.className).toBe("psl-auth-page");
         return section as HTMLElement;
       });
       // The rules below follow the page up through the shell: .container, main, .psl-app.
       const main = page.parentElement?.parentElement;
       expect(page.parentElement?.className).toBe("container");
       expect(main?.className).toBe("psl-main");
-      expect(main?.parentElement?.className).toBe("psl-app");
+      expect(main?.parentElement?.className).toBe("psl-app psl-app-sign-in");
       // A signed-in, unverified player has the navbar above the page.
       expect(main?.previousElementSibling?.tagName ?? null).toBe(isUnverified ? "NAV" : null);
       // The shell is a column that the page fills under the navbar: no viewport-tall min-height and no bottom
@@ -321,7 +326,12 @@ describe("auth route behavior", () => {
       expect(cssRule(".psl-main:has(.psl-auth-page) > .container")).toBe(
         "  display: flex;\n  flex: 1 0 auto;\n  flex-direction: column;"
       );
-      expect(cssRule(".psl-auth-page")).toBe("  flex: 1 0 auto;\n  width: 100%;\n  justify-content: center;\n  max-width: 42rem;");
+      expect(browserCascadedValue(page, "flex")).toBe("1 0 auto");
+      expect(browserCascadedValue(page, "justify-content")).toBe("center");
+      expect(browserCascadedValue(page, "padding")).toBe("1.75rem 0");
+      // Phones start at the top, as the mockup's do, 14px in from the sides: 12px of them the page frame's.
+      expect(browserCascadedValue(page, "justify-content", [], PHONE_VIEWPORT)).toBe("flex-start");
+      expect(browserCascadedValue(page, "padding", [], PHONE_VIEWPORT)).toBe("1.375rem 0.125rem");
     }
   );
 
@@ -338,12 +348,11 @@ describe("auth route behavior", () => {
     expect(screen.queryByText("Account access")).toBeNull();
     expect(screen.queryByText("Use your PSL email or username to continue.")).toBeNull();
     expect(screen.getByRole("img", { name: "PSL league symbol" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Reset password" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Forgot your password?" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Create an account" })).toBeNull();
     expect(screen.queryByRole("link", { name: /home/i })).toBeNull();
     expect(screen.queryByText("Progressive Sealed League")).toBeNull();
-    expect(document.querySelectorAll(".login-mana-row .psl-mana-token").length).toBe(0);
   });
 
   it("presents accessible login form states", async () => {
@@ -355,21 +364,19 @@ describe("auth route behavior", () => {
     renderAt("/login");
 
     const form = await screen.findByRole("form", { name: "Log in" });
-    expect(form.closest(".psl-login-page")?.classList.contains("arcane-login-surface")).toBe(true);
     const identifier = within(form).getByLabelText("Username or email");
     const password = within(form).getByLabelText("Password");
 
     expect(identifier.getAttribute("aria-describedby")).toBe("login-identifier-help");
     expect(screen.getByText("Use your PSL username or account email.")).toBeTruthy();
 
-    const actions = within(form).getByRole("button", { name: "Log in" }).closest(".login-action-row");
-    expect(actions).not.toBeNull();
-    expect(actions?.classList.contains("is-justify-content-center")).toBe(true);
-
     await user.tab();
     expect(document.activeElement).toBe(identifier);
     await user.tab();
     expect(document.activeElement).toBe(password);
+    // Beside the Password label to the eye, after the field for the keyboard: the name still leads to the password (#750).
+    await user.tab();
+    expect(document.activeElement).toBe(within(form).getByRole("link", { name: "Forgot your password?" }));
     await user.tab();
     expect(document.activeElement).toBe(within(form).getByRole("button", { name: "Log in" }));
 
@@ -394,7 +401,7 @@ describe("auth route behavior", () => {
 
     renderAt("/login");
 
-    await user.click(await screen.findByRole("link", { name: "Reset password" }));
+    await user.click(await screen.findByRole("link", { name: "Forgot your password?" }));
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Reset password" })).toBeTruthy();
@@ -565,7 +572,7 @@ describe("auth route behavior", () => {
 
     globalThis.fetch = vi.fn(async () => unverifiedUserResponse()) as unknown as typeof fetch;
     renderAt("/missing");
-    expect(await screen.findByRole("heading", { name: "Verification required" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Verify your email" })).toBeTruthy();
   });
 
   it("redirects unauthenticated users from /profile to the login page", async () => {
@@ -600,7 +607,7 @@ describe("auth route behavior", () => {
     renderAt("/profile");
 
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Verification required" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Verify your email" })).toBeTruthy();
     });
     expect(screen.getByText(/pending@example\.test/i)).toBeTruthy();
   });
@@ -869,6 +876,8 @@ describe("auth route behavior", () => {
     renderAt("/verify-email#token=raw-verification-token", (path) => paths.push(path));
 
     expect(await screen.findByDisplayValue("raw-verification-token")).toBeTruthy();
+    // The link's page says where the code in the field came from.
+    expect(screen.getByText("Opening the link in your verification email fills this in.")).toBeTruthy();
     await waitFor(() => {
       expect(paths.at(-1)).toBe("/verify-email");
     });
@@ -887,9 +896,9 @@ describe("auth route behavior", () => {
 
     renderAt("/verify-email");
 
-    await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
-    // Plain words: no "token" or "local email preview" (#686).
-    expect(screen.getByText("Opening the link in your verification email fills this in.")).toBeTruthy();
+    await user.type(await screen.findByLabelText(CODE_LABEL), "typed-verification-token");
+    // Plain words: no "token" or "local email preview" (#686), and nothing about a link no one opened (#750).
+    expect(screen.queryByText("Opening the link in your verification email fills this in.")).toBeNull();
     expect(screen.queryByText(/token|email preview/i)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Verify email" }));
     const dialog = await findStepDialog("Verify email");
@@ -913,7 +922,7 @@ describe("auth route behavior", () => {
       </MemoryDataRouter>
     );
 
-    expect(await screen.findByRole("heading", { name: "Verification required" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Verify your email" })).toBeTruthy();
     expect(screen.queryByText(/someone@example\.test/)).toBeNull();
   });
 
@@ -1150,7 +1159,7 @@ describe("auth route behavior", () => {
       const user = userEvent.setup();
       renderAt("/verify-email");
 
-      const field = (await screen.findByLabelText("Verification code")) as HTMLInputElement;
+      const field = (await screen.findByLabelText(CODE_LABEL)) as HTMLInputElement;
       expect(field.maxLength).toBe(512);
       if (code) {
         await user.type(field, code);
@@ -1158,7 +1167,7 @@ describe("auth route behavior", () => {
       await user.click(screen.getByRole("button", { name: "Verify email" }));
 
       expect(screen.getByRole("alert").textContent).toBe("Fix the marked field.");
-      expectMarked("Verification code", reason);
+      expectMarked(CODE_LABEL, reason);
       expect(document.activeElement).toBe(field);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -1172,14 +1181,14 @@ describe("auth route behavior", () => {
       const user = userEvent.setup();
       renderAt("/verify-email");
 
-      await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
+      await user.type(await screen.findByLabelText(CODE_LABEL), "typed-verification-token");
       await user.click(screen.getByRole("button", { name: "Verify email" }));
       await confirmStep(user, "Verify email");
 
       expect((await screen.findByRole("alert")).textContent).toBe("Fix the marked field.");
       expect(screen.queryByRole("dialog")).toBeNull();
-      expectMarked("Verification code", reason);
-      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Verification code")));
+      expectMarked(CODE_LABEL, reason);
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(CODE_LABEL)));
     });
 
     it.each([
@@ -1293,19 +1302,253 @@ describe("auth route behavior", () => {
     });
 
     it("draws the result card, the marked field and the alert as the sign-in mockup does", () => {
-      const card = cssRule(".psl-auth-result");
+      const card = cssRule(".psl-auth-card");
       expect(card).toContain("max-width: 26.25rem;");
       expect(card).toContain("gap: 0.75rem;");
       expect(card).toContain("padding: 1.375rem 1.5rem 1.25rem;");
       expect(card).toContain("border-radius: 16px;");
-      expect(cssRule(".psl-auth-result h1")).toContain("font-size: 1.5rem;");
+      expect(cssRule(".psl-auth-card h1")).toContain("font-size: 1.5rem;");
       expect(cssRule(".psl-auth-result-icon")).toContain("width: 3rem;");
-      // Frame 5's cards, with their button in the middle: "Couldn't load your session" stays on one line (#753).
-      expect(cssRule(".psl-auth-result:has(> .buttons) :is(h1, h2)")).toBe("  font-size: 1.25rem;");
+      // Frame 5's cards, with their buttons in the middle: "Couldn't load your session" stays on one line (#753).
+      expect(cssRule(".psl-auth-card:has(> .psl-auth-actions) :is(h1, h2)")).toBe("  font-size: 1.25rem;");
+      expect(cssRule(".psl-auth-card:has(> .psl-auth-actions)")).toBe("  padding: 1.25rem 1.125rem 1.125rem;\n  box-shadow: none;");
       expect(cssRule(".button.psl-button-wide")).toContain("min-block-size: 2.625rem;");
-      expect(cssRule(".psl-auth-form .input.is-refused")).toContain("border-color: var(--psl-dot-bad);");
-      expect(cssRule(".psl-auth-form .psl-field-reason")).toContain("color: var(--psl-field-reason-text);");
+      expect(cssRule(".psl-auth-card .input.is-refused")).toContain("border-color: var(--psl-dot-bad);");
+      expect(cssRule(".psl-auth-card .psl-field-reason")).toBe("  color: var(--psl-field-reason-text);");
       expect(cssRule(".psl-match-inline.psl-auth-alert")).toContain("padding: 0.5625rem 0.75rem;");
+    });
+  });
+
+  describe("one layout for the sign-in pages (#750)", () => {
+    const signedOut = () => jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+    const follows = (first: Element, second: Element) =>
+      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    // The page's card, once the session check has answered this.
+    async function openCard(path: string, title: string, me: () => Response = signedOut): Promise<HTMLElement> {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) =>
+        String(input) === "/api/v1/auth/me" ? me() : jsonResponse({ error: { code: "not_found" } }, { status: 404 })
+      ) as unknown as typeof fetch;
+      renderAt(path);
+      return (await screen.findByRole("heading", { name: title })).closest<HTMLElement>(".psl-auth-card")!;
+    }
+
+    it.each([
+      ["Log in", "/login", signedOut, "5.25rem"],
+      ["Sign up", "/signup#token=signup-invite-token", signedOut, "3.5rem"],
+      ["Sign up", "/signup", signedOut, "3.5rem"],
+      ["Reset password", "/reset-password", signedOut, "3.5rem"],
+      ["Set new password", "/reset-password#token=raw-reset-token", signedOut, "3.5rem"],
+      ["Verify your email", "/verify-email", signedOut, "3.5rem"],
+      ["Verify your email", "/verification-required", unverifiedUserResponse, "3.5rem"]
+    ])("draws %s at %s as the crest above one centered card", async (title, path, me, crestWidth) => {
+      const card = await openCard(path, title, me);
+
+      expect(card.parentElement?.className).toBe("psl-auth-page");
+      expect(browserCascadedValue(card, "width")).toBe("100%");
+      expect(browserCascadedValue(card, "max-width")).toBe("26.25rem");
+      expect(browserCascadedValue(card, "margin")).toBe("0 auto");
+      const crest = card.previousElementSibling!;
+      expect([crest.tagName, crest.getAttribute("alt")]).toEqual(["IMG", "PSL league symbol"]);
+      expect(browserCascadedValue(crest, "width")).toBe(crestWidth);
+      expect(browserCascadedValue(crest, "width", [], PHONE_VIEWPORT)).toBe("3.5rem");
+      expect(document.querySelector(".psl-app-sign-in")).not.toBeNull();
+      expect(headingProblems()).toEqual([]);
+    });
+
+    it("asks for a forgotten password beside the Password label and says how sign-up works", async () => {
+      const card = await openCard("/login", "Log in");
+
+      const password = within(card).getByLabelText("Password");
+      const forgot = within(card).getByRole("link", { name: "Forgot your password?" });
+      expect(forgot.getAttribute("href")).toBe("/reset-password");
+      expect(forgot.closest(".field")).toBe(password.closest(".field"));
+      expect(browserCascadedValue(forgot, "grid-area")).toBe("1 / 2");
+      expect(follows(password, forgot)).toBe(true);
+      expect(within(card).queryByRole("link", { name: "Reset password" })).toBeNull();
+
+      const newHere = card.lastElementChild!;
+      expect(shownText(newHere, DESKTOP_VIEWPORT)).toBe(
+        "New to PSL? Sign-up is by invite. Open the link in your invite email."
+      );
+      // The phone frame leaves out the invite email, the line above and the first field's help, which still describes it.
+      expect(shownText(newHere, PHONE_VIEWPORT)).toBe("New to PSL? Sign-up is by invite.");
+      const help = document.getElementById("login-identifier-help")!;
+      for (const element of [help, card.querySelector("hr")!]) {
+        expect(browserCascadedValue(element, "display", [], PHONE_VIEWPORT)).toBe("none");
+        expect(browserCascadedValue(element, "display")).not.toBe("none");
+      }
+      expect(within(card).getByLabelText("Username or email").getAttribute("aria-describedby")).toBe(help.id);
+    });
+
+    it("says a refused sign-in in the alert at the top of the card", async () => {
+      answerSignedOut("/auth/login", () => refused(429, "rate_limit_exceeded", "Too many requests. Please try again later."));
+      const user = userEvent.setup();
+      renderAt("/login");
+
+      const identifier = await screen.findByLabelText("Username or email");
+      await user.type(identifier, "data");
+      await user.type(screen.getByLabelText("Password"), "wrong-password");
+      await user.click(screen.getByRole("button", { name: "Log in" }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe("Too many requests. Please try again later.");
+      expect(alert.className).toBe("psl-match-inline is-error psl-auth-alert");
+      expect(alert.nextElementSibling).toBe(identifier.closest(".field"));
+      expect(follows(screen.getByRole("heading", { name: "Log in" }), alert)).toBe(true);
+    });
+
+    it("welcomes an invited player to Sign up and points a player with an account to Log in", async () => {
+      const card = await openCard("/signup#token=signup-invite-token", "Sign up");
+
+      expect(within(card).getByText("You're invited to PSL. Choose your username and password.")).toBeTruthy();
+      expect(within(card).queryByText(/Become a legend/)).toBeNull();
+      expect(card.lastElementChild?.textContent).toBe("Already have an account? Log in");
+      expect(within(card).getByRole("link", { name: "Log in" }).getAttribute("href")).toBe("/login");
+    });
+
+    it("says how invites arrive on Sign up without one", async () => {
+      const card = await openCard("/signup", "Sign up");
+
+      expect(within(card).getByText("PSL beta signup is invite-only.")).toBeTruthy();
+      const how = within(card).getByText(
+        "A league commissioner or admin sends invites by email. Open the sign-up link in that email to create your account."
+      );
+      // The mockup's one paragraph that isn't centered.
+      expect(browserCascadedValue(how, "text-align")).toBe("start");
+      const back = within(card).getByRole("link", { name: "Back to log in" });
+      expect(back.textContent).toBe("‹ Back to log in");
+      expect(back.className).toBe("button psl-button-wide");
+    });
+
+    it.each([
+      ["Reset password", "/reset-password", "Email", "name@example.com"],
+      ["Set new password", "/reset-password#token=raw-reset-token", "New password", "New password"]
+    ])("draws %s without an eyebrow, with the one way back", async (title, path, label, placeholder) => {
+      const card = await openCard(path, title);
+
+      expect(screen.queryByText("Account recovery")).toBeNull();
+      expect(within(card).getByLabelText(label).getAttribute("placeholder")).toBe(placeholder);
+      expect(card.lastElementChild?.textContent).toBe("‹ Back to log in");
+      expect(within(card).getByRole("link", { name: "Back to log in" }).getAttribute("href")).toBe("/login");
+    });
+
+    it.each([
+      [
+        "signed in",
+        "/verification-required",
+        unverifiedUserResponse,
+        "Check your email at pending@example.test for the PSL verification message, then open its link.",
+        "Wrong account? Sign out"
+      ],
+      [
+        "signed out",
+        "/verify-email",
+        signedOut,
+        "Check your email for the PSL verification message, then open its link.",
+        "‹ Back to log in"
+      ]
+    ])("puts the emailed link before the code on Verify, %s", async (_who, path, me, message, lastLine) => {
+      const card = await openCard(path, "Verify your email", me);
+
+      const lead = within(card).getByText(hasText(message));
+      const code = within(card).getByLabelText(CODE_LABEL);
+      expect(code.getAttribute("placeholder")).toBe("Verification code");
+      expect(follows(lead, card.querySelector("hr")!)).toBe(true);
+      expect(follows(card.querySelector("hr")!, code)).toBe(true);
+      // The link is the way in, so the code's button isn't the primary one.
+      expect(within(card).getByRole("button", { name: "Verify email" }).className).toBe("button psl-button-wide");
+      expect(card.lastElementChild?.textContent).toBe(lastLine);
+      // Sign out stays beside its question, not at the card's right edge like the Match page's links.
+      const signOut = within(card).queryByRole("button", { name: "Sign out" });
+      expect(signOut && browserCascadedValue(signOut, "margin-left")).toBe(signOut && "0");
+      expect(screen.queryByText("Email verification")).toBeNull();
+    });
+
+    it("offers Back and Go to Home on Page not found", async () => {
+      const paths: string[] = [];
+      globalThis.fetch = sessionAwareFetch({ loggedIn: true });
+      const user = userEvent.setup();
+      renderAt("/missing", (path) => paths.push(path));
+
+      const card = (await screen.findByRole("heading", { level: 1, name: "Page not found" })).closest<HTMLElement>(".psl-auth-card")!;
+      // Frame 5 draws this page's crest inside its card, unlike the sign-in pages'.
+      const crest = within(card).getByRole("img", { name: "PSL league symbol" });
+      expect(card.firstElementChild).toBe(crest);
+      expect(crest.nextElementSibling?.textContent).toBe("404");
+      expect(document.querySelectorAll(".psl-auth-crest")).toHaveLength(1);
+      expect(
+        within(card).getByText("That page doesn't exist or has moved. Check the address, or head back.")
+      ).toBeTruthy();
+      expect(screen.queryByText("Requested page does not exist.")).toBeNull();
+      expect(within(card).getByRole("button", { name: "Back" }).textContent).toBe("‹ Back");
+      await user.click(within(card).getByRole("link", { name: "Go to Home" }));
+      await waitFor(() => expect(paths.at(-1)).toBe("/home"));
+    });
+
+    // Frame 2 draws the check on the sign-in pages under the crest; frame 5, elsewhere, without one.
+    it.each([
+      ["/login", true],
+      ["/vault", false],
+      ["/missing", false]
+    ])("draws the session check at %s in the card", async (path, hasCrest) => {
+      globalThis.fetch = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+      renderAt(path);
+
+      const check = await screen.findByText("Checking your PSL session...");
+      expect(check.getAttribute("role")).toBe("status");
+      expect(check.classList).toContain("psl-auth-card");
+      expect(check.querySelector(".psl-auth-spinner")?.getAttribute("aria-hidden")).toBe("true");
+      expect(document.querySelector(".psl-auth-crest") !== null).toBe(hasCrest);
+      expect(browserCascadedValue(check, "padding")).toBe(hasCrest ? "1.625rem 1.5rem" : "1.25rem 1.125rem 1.125rem");
+    });
+
+    it("sizes the card's text, fields and buttons as the mockup does", async () => {
+      const card = await openCard("/login", "Log in");
+      const password = within(card).getByLabelText("Password");
+      const looks: [string, Element, Record<string, string>][] = [
+        ["title", within(card).getByRole("heading", { name: "Log in" }), { "font-size": "1.5rem", "font-weight": "700", "letter-spacing": "0.04em" }],
+        ["slogan", card.querySelector(".psl-auth-sub")!, { "font-size": "1.0625rem", "line-height": "1.35", margin: "-0.25rem 0 0.125rem" }],
+        ["field", password.closest(".field")!, { gap: "0.3125rem 0", margin: "0" }],
+        ["label", card.querySelector("label")!, { "font-size": "0.84375rem", "font-weight": "600", margin: "0" }],
+        ["input", password, { "border-radius": "8px", "font-size": "0.90625rem", "min-block-size": "2.5rem", "padding-inline": "0.75rem" }],
+        ["help", document.getElementById("login-identifier-help")!, { "font-size": "0.78125rem", "line-height": "1.4", margin: "0", "text-wrap": "wrap" }],
+        // Its 24px to tap mustn't make the label's 18px line any taller.
+        ["forgot", within(card).getByRole("link", { name: "Forgot your password?" }), { color: "var(--accent-gold-hover)", "font-size": "0.8125rem", "margin-bottom": "-0.375rem" }],
+        ["button", within(card).getByRole("button", { name: "Log in" }), { "font-size": "0.875rem", "min-block-size": "2.625rem", width: "100%" }],
+        ["last line", card.querySelector(".psl-auth-alt")!, { "font-size": "0.84375rem", "text-align": "center" }]
+      ];
+      for (const [name, element, look] of looks) {
+        for (const [property, value] of Object.entries(look)) {
+          expect(browserCascadedValue(element, property), `${name} ${property}`).toBe(value);
+        }
+      }
+      // The keyboard lights a field gold, as the mockup's .ac-in.focus, not the shared fields' blue.
+      expect(browserCascadedValue(password, "border-color", [":focus"])).toBe("var(--accent-gold)");
+      // The old sign-in styles went with the old layout.
+      expect(appStyles).not.toMatch(/\.(arcane-|login-|psl-login-|psl-auth-brand|psl-form-actions)/);
+    });
+
+    it("sizes Page not found as the mockup's frame 5", async () => {
+      const card = await openCard("/missing", "Page not found", verifiedUserResponse);
+
+      expect(browserCascadedValue(card, "max-width")).toBe("28.75rem");
+      expect(browserCascadedValue(card, "padding", [], PHONE_VIEWPORT)).toBe("1.625rem 1.625rem 1.375rem");
+      // As wide as a phone's page frame allows, 12px from its sides.
+      expect(browserCascadedValue(card.parentElement!, "padding", [], PHONE_VIEWPORT)).toBe("1.875rem 0 2.5rem");
+      const crest = within(card).getByRole("img", { name: "PSL league symbol" });
+      expect(browserCascadedValue(crest, "width")).toBe("3.5rem");
+      expect(browserCascadedValue(crest, "align-self")).toBe("center");
+      // Only the sign-in pages have the mockup's sign-in background.
+      expect(document.querySelector(".psl-app-sign-in")).toBeNull();
+      expect(browserCascadedValue(within(card).getByRole("heading"), "font-size")).toBe("1.625rem");
+      expect(browserCascadedValue(within(card).getByText(/^That page/), "font-size")).toBe("0.90625rem");
+      expect(browserCascadedValue(within(card).getByText("404"), "color")).toBe("var(--accent-gold)");
+      for (const button of [within(card).getByRole("button", { name: "Back" }), within(card).getByRole("link", { name: "Go to Home" })]) {
+        expect(browserCascadedValue(button, "min-block-size")).toBe("2.5rem");
+        expect(browserCascadedValue(button, "padding")).toBe("0 1rem");
+        expect(browserCascadedValue(button, "font-size")).toBe("0.8125rem");
+      }
     });
   });
 
@@ -1508,7 +1751,7 @@ describe("auth route behavior", () => {
     }
 
     async function verifyCode(user: ReturnType<typeof userEvent.setup>) {
-      await user.type(await screen.findByLabelText("Verification code"), "typed-verification-token");
+      await user.type(await screen.findByLabelText(CODE_LABEL), "typed-verification-token");
       await user.click(screen.getByRole("button", { name: "Verify email" }));
       await confirmStep(user, "Verify email");
     }
@@ -1727,7 +1970,8 @@ describe("auth route behavior", () => {
       await expectResultPage("Couldn't load your session");
       expect(screen.getByText("We could not load your session. Please try again.")).toBeTruthy();
       expect(screen.queryByText("This page is unavailable.")).toBeNull();
-      expect(document.querySelector(".psl-auth-result-icon.is-warn .lucide-circle-alert")).not.toBeNull();
+      // Frame 5 draws this card without an icon (#750).
+      expect(document.querySelector(".psl-auth-result-icon")).toBeNull();
       expect(headingProblems()).toEqual([]);
 
       await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -1838,7 +2082,7 @@ describe("auth route behavior", () => {
       const user = userEvent.setup();
       renderAt("/verify-email");
 
-      expect(await screen.findByLabelText("Verification code")).toBeTruthy();
+      expect(await screen.findByLabelText(CODE_LABEL)).toBeTruthy();
       expect(screen.queryByRole("link", { name: "Back to log in" })).toBeNull();
       answerSession(jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 }));
       await user.click(await screen.findByRole("link", { name: "Back to log in" }));

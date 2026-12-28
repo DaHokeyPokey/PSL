@@ -1,5 +1,5 @@
 import { AlertCircle } from "lucide-react";
-import { useEffect, useRef, type ComponentProps } from "react";
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 
 import { ApiClientError } from "../../api/client";
 
@@ -49,6 +49,16 @@ export function refusedFields(error: unknown, reasons: Record<string, string>): 
   return Object.fromEntries(refused);
 }
 
+// Why a form was refused, at the top of its card.
+export function AuthAlert({ children, ...line }: ComponentProps<"p">) {
+  return (
+    <p {...line} className="psl-match-inline is-error psl-auth-alert" role="alert">
+      <AlertCircle aria-hidden="true" size={16} />
+      {children}
+    </p>
+  );
+}
+
 // The line at the top of a form with marked fields. New errors put the focus on the first one.
 export function MarkedFieldsAlert({ errors }: { errors: FieldErrors }) {
   const alertRef = useRef<HTMLParagraphElement>(null);
@@ -62,14 +72,15 @@ export function MarkedFieldsAlert({ errors }: { errors: FieldErrors }) {
     return null;
   }
   return (
-    <p className="psl-match-inline is-error psl-auth-alert" ref={alertRef} role="alert">
-      <AlertCircle aria-hidden="true" size={16} />
+    <AuthAlert ref={alertRef}>
       {count === 1 ? "Fix the marked field." : `Fix the ${count} marked fields.`}
-    </p>
+    </AuthAlert>
   );
 }
 
 interface AuthFieldProps extends ComponentProps<"input"> {
+  // A .psl-auth-field-action link beside the label. The keyboard reaches it after the field.
+  action?: ReactNode;
   // Why it was refused; takes the help's place and marks the field.
   error?: string;
   help?: string;
@@ -77,7 +88,7 @@ interface AuthFieldProps extends ComponentProps<"input"> {
   label: string;
 }
 
-export function AuthField({ className = "input", error, help, id, label, ...input }: AuthFieldProps) {
+export function AuthField({ action, error, help, id, label, ...input }: AuthFieldProps) {
   const note = error ?? help;
   return (
     <div className="field">
@@ -89,7 +100,7 @@ export function AuthField({ className = "input", error, help, id, label, ...inpu
           {...input}
           aria-describedby={note ? `${id}-help` : input["aria-describedby"]}
           aria-invalid={error ? true : input["aria-invalid"]}
-          className={error ? `${className} is-refused` : className}
+          className={error ? "input is-refused" : "input"}
           id={id}
         />
       </div>
@@ -98,6 +109,7 @@ export function AuthField({ className = "input", error, help, id, label, ...inpu
           {note}
         </p>
       ) : null}
+      {action}
     </div>
   );
 }
