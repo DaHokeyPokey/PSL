@@ -192,6 +192,7 @@ def test_remove_participant_blocks_after_season_start() -> None:
         )
 
     assert exc_info.value.code == "participant_removal_window_closed"
+    assert exc_info.value.message == "Participants can only be removed before the season starts."
     assert db.commit_count == 0
     assert db.rollback_count == 1
 

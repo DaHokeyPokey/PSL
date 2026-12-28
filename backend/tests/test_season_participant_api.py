@@ -1186,10 +1186,47 @@ def test_commissioner_cannot_invite_once_a_schedule_is_published() -> None:
     assert capabilities.can_invite_users is False
 
 
-def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
+STARTED_REFUSAL = "Participants can only be removed before the season starts."
+SCHEDULE_REFUSAL = (
+    "Participants can't be removed after the regular-season schedule is published."
+)
+
+
+@pytest.mark.parametrize(
+    ("season_values", "now", "message"),
+    [
+        pytest.param(
+            {"status": SeasonStatus.SCHEDULED},
+            datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+            SCHEDULE_REFUSAL,
+            id="not_started",
+        ),
+        pytest.param(
+            {"status": SeasonStatus.ACTIVE, "catch_up": True},
+            EXPIRED_AT,
+            SCHEDULE_REFUSAL,
+            id="catch_up",
+        ),
+        pytest.param({"status": SeasonStatus.ACTIVE}, EXPIRED_AT, STARTED_REFUSAL, id="started"),
+        pytest.param(
+            {
+                "status": SeasonStatus.ACTIVE,
+                "catch_up": True,
+                "catch_up_finished_at": datetime(2026, 6, 20, 12, 0, tzinfo=UTC),
+            },
+            EXPIRED_AT,
+            STARTED_REFUSAL,
+            id="catch_up_finished",
+        ),
+    ],
+)
+def test_participant_cannot_be_removed_once_a_schedule_is_published(
+    season_values: dict[str, object], now: datetime, message: str
+) -> None:
+    # The season starts 2026-06-01: after the first case's now, before EXPIRED_AT.
     commissioner = _user(username="commish")
     member = _user(username="member")
-    season = _scheduled_future_season(commissioner.id)
+    season = _season(_set_record().id, commissioner.id, **season_values)
     member_row = SeasonParticipant(
         id=uuid.uuid4(),
         season_id=season.id,
@@ -1202,7 +1239,7 @@ def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
         execute_results=[[season], [_commissioner_row(season, commissioner.id)], [member_row]]
     )
 
-    with pytest.raises(season_services.SeasonParticipantRemovalWindowError):
+    with pytest.raises(season_services.SeasonParticipantRemovalWindowError) as raised:
         asyncio.run(
             season_services.remove_season_participant(
                 db,
@@ -1211,10 +1248,15 @@ def test_participant_cannot_be_removed_once_a_schedule_is_published() -> None:
                 actor_is_admin=False,
                 participant_user_id=member.id,
                 request_id="request-remove",
-                now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+                now=now,
             )
         )
 
+    assert (raised.value.status_code, raised.value.code, raised.value.message) == (
+        409,
+        "participant_removal_window_closed",
+        message,
+    )
     assert member_row.status is SeasonParticipantStatus.ACTIVE
     assert "FOR UPDATE" in str(db.executed_statements[0])
 

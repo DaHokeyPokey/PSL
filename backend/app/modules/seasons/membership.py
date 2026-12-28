@@ -69,6 +69,7 @@ from .shared import (
     _notify_active_commissioners,
     _notify_user,
     _participant_available_actions,
+    _participant_removal_window_open,
     _participation_capabilities,
     _require_commissioner_or_admin,
     _require_season_viewer,
@@ -306,7 +307,9 @@ async def remove_season_participant(
             actor_is_admin=actor_is_admin,
         )
         if not await _season_removal_open(db, season=season, now=timestamp):
-            raise SeasonParticipantRemovalWindowError()
+            raise SeasonParticipantRemovalWindowError(
+                season_started=not _participant_removal_window_open(season, now=timestamp)
+            )
         participant = await _load_active_participant(
             db,
             season_id=season.id,
