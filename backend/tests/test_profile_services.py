@@ -15,6 +15,7 @@ from typing import Any, cast
 
 import pytest
 from PIL import Image
+from sqlalchemy import event, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1428,6 +1429,121 @@ def test_remove_avatar_deletes_previous_file_after_commit(
     assert db.rollback_count == 0
     assert user.avatar_path is None
     assert not previous_avatar.exists()
+
+
+async def _change_picture(
+    change: str, db: object, *, user_id: uuid.UUID, settings: Settings
+) -> profile_services.ProfileView:
+    session = cast(profile_services.ProfileDbSession, db)
+    if change == "remove":
+        return await profile_services.remove_avatar(session, user_id=user_id, settings=settings)
+    return await profile_services.upload_avatar(
+        session,
+        user_id=user_id,
+        settings=settings,
+        data=make_png(96, 96),
+        declared_content_type="image/png",
+    )
+
+
+@pytest.mark.parametrize("change", ["upload", "remove"])
+def test_a_picture_change_locks_the_player_and_deletes_the_picture_stored_now(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change: str,
+) -> None:
+    for name in ("read-before.png", "stored-now.png"):
+        (tmp_path / name).write_bytes(make_png(64, 64))
+
+    async def fake_build_profile_view(
+        *args: object, user: User, **kwargs: object
+    ) -> profile_services.ProfileView:
+        del args, kwargs
+        return make_profile_view(user)
+
+    monkeypatch.setattr(profile_services, "_build_profile_view", fake_build_profile_view)
+    statements: list[Any] = []
+
+    with Session(_cancel_cleanup_engine(), expire_on_commit=False) as session:
+        _create_cancel_cleanup_sqlite_tables(session, (User,))
+        user = make_user()
+        user.avatar_path = "read-before.png"
+        session.add(user)
+        session.commit()
+        # An overlapping change commits after this session's sign-in check read the player (#819).
+        session.execute(
+            update(User).values(avatar_path="stored-now.png"),
+            execution_options={"synchronize_session": False},
+        )
+        session.commit()
+        assert user.avatar_path == "read-before.png"
+        event.listen(session, "do_orm_execute", lambda state: statements.append(state.statement))
+
+        asyncio.run(
+            _change_picture(
+                change,
+                SQLiteSeasonSession(session),
+                user_id=user.id,
+                settings=Settings(profile_avatar_storage_dir=tmp_path),
+            )
+        )
+
+    kept = {"read-before.png"} if change == "remove" else {"read-before.png", user.avatar_path}
+    assert {file.name for file in tmp_path.iterdir()} == kept
+    (load,) = statements
+    # Not FOR UPDATE, which would block writers that insert rows naming the player.
+    assert str(load.compile(dialect=POSTGRESQL_DIALECT)).endswith("FOR NO KEY UPDATE")
+
+
+def test_reading_a_picture_does_not_lock_the_player(tmp_path: Path) -> None:
+    user = make_user()
+    user.avatar_path = "stored.png"
+    (tmp_path / "stored.png").write_bytes(make_png(64, 64))
+    db = FakeSession([[user]])
+
+    asyncio.run(
+        profile_services.get_avatar_file(
+            cast(profile_services.ProfileDbSession, db),
+            user_id=user.id,
+            settings=Settings(profile_avatar_storage_dir=tmp_path),
+        )
+    )
+
+    (load,) = cast(list[Any], db.executed_statements)
+    assert "FOR " not in str(load.compile(dialect=POSTGRESQL_DIALECT))
+
+
+@pytest.mark.parametrize("failing_call", ["execute", "commit"])
+@pytest.mark.parametrize("change", ["upload", "remove"])
+def test_a_picture_change_that_fails_at_its_lock_or_commit_keeps_only_the_old_picture(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change: str,
+    failing_call: str,
+) -> None:
+    user = make_user()
+    user.avatar_path = "previous.png"
+    (tmp_path / "previous.png").write_bytes(make_png(64, 64))
+    db = FakeSession([[user]])
+
+    async def fail(*args: object) -> None:
+        del args
+        raise RuntimeError(f"{failing_call} failed")
+
+    monkeypatch.setattr(db, failing_call, fail)
+
+    with pytest.raises(RuntimeError, match=f"{failing_call} failed"):
+        asyncio.run(
+            _change_picture(
+                change,
+                db,
+                user_id=user.id,
+                settings=Settings(profile_avatar_storage_dir=tmp_path),
+            )
+        )
+
+    assert db.rollback_count == 1
+    assert [file.name for file in tmp_path.iterdir()] == ["previous.png"]
 
 
 def test_get_profile_vault_returns_saved_items_with_total_quantities() -> None:
