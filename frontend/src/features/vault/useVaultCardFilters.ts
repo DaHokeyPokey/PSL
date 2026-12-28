@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 
 import { VAULT_DEFAULT_CARD_ORDER, VAULT_DEFAULT_PAGE_SIZE, type VaultCardOrder } from "./vaultDeckBuilderTypes";
 
@@ -66,13 +66,11 @@ export function useVaultCardFilters<TOrder extends VaultCardOrder = VaultCardOrd
   const [page, setPage] = useState(1);
   // Card-number order is in every window's order list, the card search API's included.
   const [order, setOrder] = useState<TOrder>(VAULT_DEFAULT_CARD_ORDER as TOrder);
-  const snapshot = {
-    manaColors,
-    manaValues,
-    query,
-    rarities,
-    setCodes: selectedSetCodes
-  };
+  // The same object until a filter changes, so a list filtered by it is worked out again only then (#551).
+  const snapshot = useMemo(
+    () => ({ manaColors, manaValues, query, rarities, setCodes: selectedSetCodes }),
+    [manaColors, manaValues, query, rarities, selectedSetCodes]
+  );
 
   return {
     expandedSetGroups,

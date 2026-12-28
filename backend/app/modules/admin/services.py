@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
@@ -810,6 +811,50 @@ async def list_user_roles(
     )
 
 
+async def _load_listed_rbac_states(
+    db: AdminDbSession, *, user_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, rbac.UserRbacState]:
+    """The listed users' roles and permissions, read as rbac.load_user_rbac_state reads one
+    user's. Only shown: requests are checked with that function."""
+    if not user_ids:
+        return {}
+    roles_result = await db.execute(
+        select(UserRole.user_id, Role.slug)
+        .join(Role, UserRole.role_id == Role.id)
+        .where(
+            UserRole.user_id.in_(user_ids),
+            UserRole.revoked_at.is_(None),
+            Role.deleted_at.is_(None),
+        )
+    )
+    roles: dict[uuid.UUID, set[str]] = defaultdict(set)
+    for user_id, slug in roles_result.all():
+        roles[user_id].add(slug)
+
+    permissions_result = await db.execute(
+        select(UserRole.user_id, ModulePermission.permission_key)
+        .join(Role, UserRole.role_id == Role.id)
+        .join(RolePermission, RolePermission.role_id == Role.id)
+        .join(ModulePermission, RolePermission.permission_id == ModulePermission.id)
+        .where(
+            UserRole.user_id.in_(user_ids),
+            UserRole.revoked_at.is_(None),
+            RolePermission.revoked_at.is_(None),
+            Role.deleted_at.is_(None),
+        )
+    )
+    permissions: dict[uuid.UUID, set[str]] = defaultdict(set)
+    for user_id, permission_key in permissions_result.all():
+        permissions[user_id].add(permission_key)
+
+    return {
+        user_id: rbac.UserRbacState(
+            roles=tuple(sorted(roles[user_id])), permissions=tuple(sorted(permissions[user_id]))
+        )
+        for user_id in user_ids
+    }
+
+
 async def list_admin_members(
     db: AdminDbSession,
     *,
@@ -838,19 +883,17 @@ async def list_admin_members(
     users = tuple(cast(list[User], result.scalars().all()))
     visible_users = users[:limit]
 
-    member_views: list[AdminMemberView] = []
-    for user in visible_users:
-        state = await rbac.load_user_rbac_state(db, user_id=user.id)
-        member_views.append(
-            AdminMemberView(
-                user=user,
-                roles=state.roles,
-                effective_permissions=state.permissions,
-            )
-        )
+    states = await _load_listed_rbac_states(db, user_ids=[user.id for user in visible_users])
 
     return AdminMemberPage(
-        results=tuple(member_views),
+        results=tuple(
+            AdminMemberView(
+                user=user,
+                roles=states[user.id].roles,
+                effective_permissions=states[user.id].permissions,
+            )
+            for user in visible_users
+        ),
         limit=limit,
         offset=offset,
         has_more=len(users) > limit,

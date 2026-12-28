@@ -766,6 +766,8 @@ export function VaultCardFilterBar({
   setSearchAriaLabel?: string;
   totalManaSummaryOptionCount?: number;
 }) {
+  // A closed Set menu shows nothing, so it builds no row per set on each render (#551).
+  const openSetFilterItems = filterState === "set" ? setFilterItems : [];
   const searchButton = searchAction ? (
     <button
       className={paneLayout ? "button is-primary psl-button-inline psl-vault-search-inner-button" : "button psl-vault-toolbar-button"}
@@ -831,8 +833,8 @@ export function VaultCardFilterBar({
           />
         </div>
         <div className="psl-filter-option-list">
-          {setFilterItems.length > 0 ? (
-            setFilterItems.map((item) =>
+          {openSetFilterItems.length > 0 ? (
+            openSetFilterItems.map((item) =>
               item.kind === "group" ? (
                 <SetFilterGroup
                   expanded={expandedSetGroups.includes(item.groupKey)}
@@ -1100,9 +1102,9 @@ function vaultFilterChips({
   selectedSetCodes: string[];
   sets: readonly VaultSetSearchItem[];
 }): Array<{ key: string; label: string; onClear: () => void }> {
-  const setNames = new Map(sets.map((set) => [set.code, set.name] as const));
   const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
   if (selectedSetCodes.length > 0) {
+    const setNames = new Map(sets.map((set) => [set.code, set.name] as const));
     const names = selectedSetCodes.map((code) => setNames.get(code) ?? code.toLocaleUpperCase());
     chips.push({ key: "set", label: `Set: ${names.join(", ")}`, onClear: onClearSetCodes });
   }

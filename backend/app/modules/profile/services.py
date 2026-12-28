@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -540,7 +541,6 @@ def _league_stats_for_finalized_seasons(
     season_contexts: tuple[
         tuple[
             Season,
-            tuple[SeasonScheduleRound, ...],
             tuple[tuple[SeasonParticipant, User], ...],
             tuple[SeasonMatch, ...],
             tuple[SeasonMatchResult, ...],
@@ -560,7 +560,7 @@ def _league_stats_for_finalized_seasons(
     best_rank: tuple[int, int] | None = None
     longest_win_streak = 0
 
-    for season, _rounds, participants, matches, results in season_contexts:
+    for season, participants, matches, results in season_contexts:
         season_records = [record for record in records if record.season_id == season.id]
         most_wins_in_a_season = max(
             most_wins_in_a_season, sum(1 for record in season_records if record.won)
@@ -740,6 +740,72 @@ async def _build_current_season(
     )
 
 
+async def _load_finalized_season_contexts(
+    db: ProfileDbSession, *, seasons: tuple[Season, ...]
+) -> tuple[
+    tuple[
+        Season,
+        tuple[tuple[SeasonParticipant, User], ...],
+        tuple[SeasonMatch, ...],
+        tuple[SeasonMatchResult, ...],
+    ],
+    ...,
+]:
+    """The seasons with a published regular-season schedule, each with what its League Table is
+    built from, in the same statements for one season or many. A player's finalized seasons are
+    few, so the id lists stay far under PostgreSQL's 32,767 values."""
+    if not seasons:
+        return ()
+    schedule_result = await db.execute(
+        select(SeasonSchedule).where(
+            SeasonSchedule.season_id.in_([season.id for season in seasons]),
+            SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
+            SeasonSchedule.status == SeasonScheduleStatus.PUBLISHED,
+        )
+    )
+    # One at most per season (season_schedules_published_uq).
+    schedule_ids = {
+        schedule.season_id: schedule.id
+        for schedule in cast(list[SeasonSchedule], schedule_result.scalars().all())
+    }
+    if not schedule_ids:
+        return ()
+    participant_result = await db.execute(
+        select(SeasonParticipant, User)
+        .join(User, SeasonParticipant.user_id == User.id)
+        .where(
+            SeasonParticipant.season_id.in_(schedule_ids),
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+        .order_by(User.username.asc())
+    )
+    match_result = await db.execute(
+        select(SeasonMatch).where(SeasonMatch.schedule_id.in_(schedule_ids.values()))
+    )
+    outcome_result = await db.execute(
+        select(SeasonMatchResult).where(SeasonMatchResult.schedule_id.in_(schedule_ids.values()))
+    )
+    participants: dict[uuid.UUID, list[tuple[SeasonParticipant, User]]] = defaultdict(list)
+    for participant, user in participant_result.all():
+        participants[participant.season_id].append((participant, user))
+    matches: dict[uuid.UUID, list[SeasonMatch]] = defaultdict(list)
+    for match in cast(list[SeasonMatch], match_result.scalars().all()):
+        matches[match.schedule_id].append(match)
+    outcomes: dict[uuid.UUID, list[SeasonMatchResult]] = defaultdict(list)
+    for outcome in cast(list[SeasonMatchResult], outcome_result.scalars().all()):
+        outcomes[outcome.schedule_id].append(outcome)
+    return tuple(
+        (
+            season,
+            tuple(participants[season.id]),
+            tuple(matches[schedule_ids[season.id]]),
+            tuple(outcomes[schedule_ids[season.id]]),
+        )
+        for season in seasons
+        if season.id in schedule_ids
+    )
+
+
 async def _build_league_stats(
     db: ProfileDbSession,
     *,
@@ -756,35 +822,12 @@ async def _build_league_stats(
         .order_by(Season.season_start_date.asc(), Season.created_at.asc())
     )
     seasons = tuple(cast(list[Season], result.scalars().all()))
-    season_contexts: list[
-        tuple[
-            Season,
-            tuple[SeasonScheduleRound, ...],
-            tuple[tuple[SeasonParticipant, User], ...],
-            tuple[SeasonMatch, ...],
-            tuple[SeasonMatchResult, ...],
-        ]
-    ] = []
-    for season in seasons:
-        schedule = await _load_published_schedule(db, season_id=season.id)
-        if schedule is None:
-            continue
-        season_contexts.append(
-            (
-                season,
-                *await _load_schedule_context(
-                    db,
-                    schedule_id=schedule.id,
-                    season_id=season.id,
-                ),
-            )
-        )
     # Imported here: the dashboard imports this module. The records the dashboard reads (#461).
     from app.modules.profile.dashboard import _load_match_records
 
     return _league_stats_for_finalized_seasons(
         user_id=user_id,
-        season_contexts=tuple(season_contexts),
+        season_contexts=await _load_finalized_season_contexts(db, seasons=seasons),
         records=await _load_match_records(
             db, Season.regular_season_finalized_at.is_not(None), user_id=user_id
         ),
