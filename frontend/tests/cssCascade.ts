@@ -208,6 +208,16 @@ export function browserCascadedValue(
   return cascade(browserRules, element, property, states, viewport);
 }
 
+// browserCascadedValue for many properties or screens of one element. Matching the selectors is the slow part and is the
+// same for all of them, so each rule is matched once; ask for a new lookup when the page has changed.
+export function browserCascade(
+  element: Element,
+  states: string[] = []
+): (property: string | string[], viewport?: Viewport) => string | undefined {
+  const matched: RuleMatches = new Map();
+  return (property, viewport = DESKTOP_VIEWPORT) => cascade(browserRules, element, property, states, viewport, matched);
+}
+
 // The value app.css (after Bulma) gives the element, or else its nearest ancestor that has one: an inherited property.
 export function inheritedValue(element: Element, property: string, viewport: Viewport = DESKTOP_VIEWPORT): string | undefined {
   for (let current: Element | null = element; current; current = current.parentElement) {
@@ -234,30 +244,51 @@ export function shownText(element: Element, viewport: Viewport): string {
   return Array.from(element.childNodes, text).join("").replace(/\s+/g, " ").trim();
 }
 
+type Setter = { rule: CssRule; value: string };
+const settersByProperty = new Map<readonly CssRule[], Map<string, Setter[]>>();
+
+// The rules that set the property, each with the value that counts in it. Read once: the stylesheets don't change.
+function settersOf(rules: readonly CssRule[], property: string | string[]): Setter[] {
+  const known = settersByProperty.get(rules) ?? new Map<string, Setter[]>();
+  settersByProperty.set(rules, known);
+  const key = String(property);
+  let setters = known.get(key);
+  if (!setters) {
+    const pattern = propertyPattern(property);
+    setters = rules.flatMap((rule) => {
+      const value = [...rule.body.matchAll(pattern)].pop()?.[1].trim();
+      return value === undefined ? [] : [{ rule, value }];
+    });
+    known.set(key, setters);
+  }
+  return setters;
+}
+
+// The specificity each rule has for one element, or undefined for a rule that doesn't match it.
+type RuleMatches = Map<CssRule, number | undefined>;
+
 function cascade(
   rules: readonly CssRule[],
   element: Element,
   property: string | string[],
   states: string[],
-  viewport: Viewport
+  viewport: Viewport,
+  matched: RuleMatches = new Map()
 ): string | undefined {
-  const pattern = propertyPattern(property);
   let winner: { important: boolean; specificity: number; value: string } | undefined;
-  for (const rule of rules) {
-    const value = [...rule.body.matchAll(pattern)].pop()?.[1].trim();
-    // Only a rule that sets the property needs its media and selectors matched, the slow part.
-    if (value === undefined || !rule.media.every((prelude) => mediaMatches(prelude, viewport))) {
+  for (const { rule, value } of settersOf(rules, property)) {
+    if (!rule.media.every((prelude) => mediaMatches(prelude, viewport))) {
       continue;
     }
-    const matching = selectorList(rule.selector).filter((selector) => matches(element, withStates(selector, states)));
-    if (matching.length === 0) {
+    if (!matched.has(rule)) {
+      const matching = selectorList(rule.selector).filter((selector) => matches(element, withStates(selector, states)));
+      matched.set(rule, matching.length > 0 ? Math.max(...matching.map(specificity)) : undefined);
+    }
+    const ruleSpecificity = matched.get(rule);
+    if (ruleSpecificity === undefined) {
       continue;
     }
-    const candidate = {
-      important: value.endsWith("!important"),
-      specificity: Math.max(...matching.map(specificity)),
-      value
-    };
+    const candidate = { important: value.endsWith("!important"), specificity: ruleSpecificity, value };
     if (
       !winner ||
       (candidate.important && !winner.important) ||

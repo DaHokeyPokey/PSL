@@ -44,5 +44,6 @@ The first frontend dependency audit reported 7 findings: 1 low, 1 moderate, 4 hi
 | `vite` | `GHSA-v6wh-96g9-6wx3`, `GHSA-fx2h-pf6j-xcff` | `vite` and `vitest > vite` | Dev-only | Fixed at `6.4.3` |
 | `vitest` | `GHSA-5xrq-8626-4rwp` | `vitest` | Dev-only | Fixed at `3.2.7` |
 | `vite` | `GHSA-8g5g-mxqh-grgj` | `vite` and `vitest > vite` | Dev-only | Fixed at `6.4.6` |
+| `parse5` | `GHSA-wp8c-jm64-5g84` | `jsdom > parse5` | Dev-only | Fixed at `8.1.1` |
 
 The first backend audit found `GHSA-4xgf-cpjx-pc3j` in direct runtime `pydantic-settings` and `PYSEC-2026-248` / `PYSEC-2026-249` in transitive runtime `fastapi > starlette`; `backend/uv.lock` was moved to the fixed `pydantic-settings==2.15.0` and `starlette==1.4.1`.
