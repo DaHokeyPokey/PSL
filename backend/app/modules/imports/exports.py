@@ -5,7 +5,10 @@ file. Nothing here reads the database: the export routes pass the rows they read
 the vault and deck services.
 
 - PSL CSV and Excel: the columns the CSV import reads (`csv_parser._FIELD_ALIASES`), so a
-  PSL export re-imports through the import preview; decks add a Section column.
+  PSL export re-imports through the import preview; decks add a Section column. A quantity
+  over the import's row limit (`limits.MAX_ROW_QUANTITY`) takes several rows, which the
+  import sums (#816). No copy is dropped: a file past `limits.MAX_ROWS` is still written,
+  and the import refuses it whole.
 - Moxfield and Archidekt: for a collection, a CSV in the layout the CSV import reads
   (Moxfield's own collection export header; Archidekt's plain columns); for a deck, the
   deck text `text_parser` reads (`1 Name (SET) 123`, `1x Name (set) 123`). Not checked
@@ -31,6 +34,7 @@ from openpyxl import Workbook
 
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks.profile_decks import ProfileDeckCardGroupResult
+from app.modules.imports import limits
 
 
 class ExportFormat(StrEnum):
@@ -162,17 +166,18 @@ def _psl_records(rows: Sequence[ExportRow], *, deck: bool) -> list[list[str | in
     header: list[str | int] = [*_PSL_HEADER, "Section"] if deck else [*_PSL_HEADER]
     records = [header]
     for row in rows:
-        record: list[str | int] = [
-            row.quantity,
-            row.name,
-            row.set_code,
-            row.set_name,
-            row.collector_number,
-            row.finish.value if row.finish else "",
-            str(row.scryfall_id),
-        ]
-        # The label `section_from_label` reads as the main deck.
-        records.append([*record, "Mainboard"] if deck else record)
+        for written in range(0, row.quantity, limits.MAX_ROW_QUANTITY):
+            record: list[str | int] = [
+                min(row.quantity - written, limits.MAX_ROW_QUANTITY),
+                row.name,
+                row.set_code,
+                row.set_name,
+                row.collector_number,
+                row.finish.value if row.finish else "",
+                str(row.scryfall_id),
+            ]
+            # The label `section_from_label` reads as the main deck.
+            records.append([*record, "Mainboard"] if deck else record)
     return records
 
 

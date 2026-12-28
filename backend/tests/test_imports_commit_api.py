@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from starlette.types import Message
@@ -27,8 +27,9 @@ from app.main import app
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import AuditWriteError, write_audit_event
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
-from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.imports import limits, routes
+from app.modules.imports.exports import ExportFormat, ExportRow, build_export
 from app.modules.seasons.models import Season
 from app.modules.users.models import User
 from app.modules.vault import profile_vault
@@ -315,6 +316,63 @@ def test_a_rows_finish_is_kept_and_a_missing_or_impossible_one_takes_the_preferr
         for item in response.json()["vault"]["items"]
         if item["card"]["name"] in {"Shock", "Spark"}
     ) == [("Shock", "foil", 3), ("Shock", "nonfoil", 1), ("Spark", "etched", 1), ("Spark", "foil", 1)]
+
+
+@pytest.mark.parametrize("export_format", [ExportFormat.CSV, ExportFormat.XLSX])
+@pytest.mark.parametrize("quantity", [10_000, 10_001, 100_000])
+def test_a_psl_vault_export_commits_back_into_an_empty_vault_with_its_totals(
+    vault: Vault, export_format: ExportFormat, quantity: int
+) -> None:
+    # A Vault entry holds more copies than one import row may add (#816).
+    set_record = vault.session.get_one(ScryfallSet, vault.printings["opt"].set_id)
+    shock = _printing(set_record.id, "10", "Shock", finishes=["nonfoil", "foil"])
+    vault.session.add(shock)
+    vault.session.execute(delete(ProfileVaultEntry))
+    vault.session.commit()
+    exported = build_export(
+        [
+            ExportRow.of(shock, set_record, quantity, CardFinish.FOIL),
+            ExportRow.of(shock, set_record, quantity - 1, CardFinish.NONFOIL),
+        ],
+        export_format=export_format,
+        title="PSL Vault",
+        deck=False,
+    )
+
+    preview = TestClient(app).post(
+        "/api/v1/imports/preview/file",
+        params={"destination": "profile_vault", "filename": exported.filename},
+        content=exported.content,
+        headers={"content-type": "application/octet-stream"},
+    )
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["preview"]["rows"]
+    assert {row["status"] for row in rows} == {"exact"}
+    response = _commit(
+        *(
+            {
+                "card_printing_id": row["printing"]["id"],
+                "quantity": row["quantity"],
+                "line_number": row["line_number"],
+                "finish_hint": row["finish_hint"],
+            }
+            for row in rows
+        )
+    )
+
+    assert response.status_code == 200, response.text
+    stored = vault.session.execute(
+        select(
+            ProfileVaultEntry.user_id,
+            ProfileVaultEntry.card_printing_id,
+            ProfileVaultEntry.finish,
+            ProfileVaultEntry.personal_quantity,
+        )
+    ).all()
+    assert sorted(tuple(entry) for entry in stored) == [
+        (vault.user.id, shock.id, CardFinish.FOIL, quantity),
+        (vault.user.id, shock.id, CardFinish.NONFOIL, quantity - 1),
+    ]
 
 
 def test_a_commit_writes_one_summary_audit_event_without_the_card_list(vault: Vault) -> None:
