@@ -7,14 +7,15 @@ import {
   loadScryfallSyncStatus,
   triggerScryfallSync
 } from "../../api/admin";
-import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
 import { canAccessAdminSection } from "../../auth/permissions";
 import { DisabledReason } from "../../components/DisabledReason";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { safeSeasonError } from "../seasons/seasonErrors";
 
+const SYNC_STATUS_ERROR = "We could not load Scryfall sync status.";
 const SYNC_STATUS_POLL_MS = 5000;
 
 export function AdminSyncPage() {
@@ -53,7 +54,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeAdminError(caught));
+          setError(safeSeasonError(caught, SYNC_STATUS_ERROR));
         }
       })
       .finally(() => {
@@ -95,7 +96,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
             if (!isActive) {
               return;
             }
-            setError(safeAdminError(caught));
+            setError(safeSeasonError(caught, SYNC_STATUS_ERROR));
             scheduleCheck();
           });
       }, SYNC_STATUS_POLL_MS);
@@ -122,7 +123,7 @@ export function AdminSyncPanel({ showHeader = true }: { showHeader?: boolean } =
             latestRun: currentStatus?.latestRun ?? null
           }));
         } catch (caught) {
-          throw new Error(safeAdminError(caught));
+          throw new Error(safeSeasonError(caught, "We could not start the card sync. Try again."));
         } finally {
           setIsRunningSync(false);
         }
@@ -227,7 +228,7 @@ function SyncRunDetails({ run }: { run: ScryfallSyncRunSummary | null }) {
       <div>
         <div className="psl-admin-sync-run-title">
           <StatusIcon aria-hidden="true" size={22} />
-          <h3 className="title is-5">{formatSyncStatus(run.status)}</h3>
+          <h3 className="title is-5">Latest run</h3>
           <span className={`psl-admin-status-badge ${statusBadgeClass(run.status)}`}>
             {formatSyncStatus(run.status)}
           </span>
@@ -287,11 +288,4 @@ function statusBadgeClass(status: ScryfallSyncRunSummary["status"]): string {
     return "is-info";
   }
   return "is-warning";
-}
-
-function safeAdminError(error: unknown): string {
-  if (error instanceof ApiClientError) {
-    return error.userMessage;
-  }
-  return "We could not load Scryfall sync status.";
 }

@@ -14,6 +14,7 @@ import {
 import { countLabel } from "../../app/formatCount";
 import { DisabledReason } from "../../components/DisabledReason";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { safeSeasonError } from "../seasons/seasonErrors";
 
 type PermissionAction = "read" | "write";
 
@@ -31,9 +32,10 @@ interface PermissionTreeGroup {
 
 export interface AdminMembersSectionProps {
   canWrite: boolean;
-  formatError: (error: unknown) => string;
 }
 
+export const ADMIN_LOAD_ERROR = "We could not load Admin portal data.";
+const ROLE_CHANGE_ERROR = "We could not save this role change. Try again.";
 const MEMBERS_PER_PAGE = 10;
 const PERMISSION_MODULE_DISPLAY: Record<string, { group: string; label: string }> = {
   audit: { group: "Admin", label: "Website logs" },
@@ -63,7 +65,7 @@ const PERMISSION_ACTION_DISPLAY: Record<string, { group: string; label: string }
 };
 const PERMISSION_GROUP_ORDER = ["Admin", "Commissioner", "Profile", "Season", "Vault", "History"];
 
-export function AdminMembersSection({ canWrite, formatError }: AdminMembersSectionProps) {
+export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
   const readOnlyReasonId = useId();
   // Spread after a control's own disabled.
   const readOnlyProps = canWrite ? {} : { "aria-describedby": readOnlyReasonId, disabled: true };
@@ -78,6 +80,8 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
   const [isMutating, setIsMutating] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
   const [error, setError] = useState<string | null>(null);
+  // What an empty list says. Null while a list loads and after a failed load, even once its error is gone.
+  const [emptyText, setEmptyText] = useState<string | null>(null);
   const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
   // The search whose results are listed. A ref, because it can change while a confirm step is open.
   const listedSearchRef = useRef("");
@@ -102,10 +106,11 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
         setMembers(allMembers);
         setRoles(roleResponse.roles);
         setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+        setEmptyText("No members yet.");
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(formatError(caught));
+          setError(safeSeasonError(caught, ADMIN_LOAD_ERROR));
         }
       })
       .finally(() => {
@@ -117,7 +122,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
     return () => {
       isMounted = false;
     };
-  }, [formatError]);
+  }, []);
 
   useEffect(() => {
     setCurrentMemberPage((current) => Math.min(current, totalMemberPages));
@@ -138,11 +143,14 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       confirmLabel: "Send invite",
       message: `Send a signup invite to ${normalizedEmail}?`,
       run: () =>
-        mutate(async () => {
-          const response = await sendAdminAccountInvite(normalizedEmail);
-          setInviteEmail("");
-          return `Signup invite sent to ${response.email}.`;
-        }),
+        mutate(
+          "We could not send this signup invite. Try again.",
+          () => sendAdminAccountInvite(normalizedEmail),
+          (response) => {
+            setInviteEmail("");
+            return `Signup invite sent to ${response.email}.`;
+          }
+        ),
       title: "Send signup invite"
     });
   }
@@ -152,34 +160,46 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
     setIsLoading(true);
     setError(null);
     try {
-      const allMembers = await loadAllAdminMembers(searchQuery);
-      listedSearchRef.current = searchQuery;
-      setMembers(allMembers);
+      await listMembers(searchQuery);
       setCurrentMemberPage(1);
-      setSelectedRoleByUserId(defaultRoleSelections(allMembers));
     } catch (caught) {
-      setError(formatError(caught));
+      setError(safeSeasonError(caught, ADMIN_LOAD_ERROR));
     } finally {
       setIsLoading(false);
     }
   }
 
+  async function listMembers(search: string) {
+    setEmptyText(null);
+    const allMembers = await loadAllAdminMembers(search);
+    listedSearchRef.current = search;
+    setMembers(allMembers);
+    setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+    setEmptyText(search.trim() ? "No members match this search." : "No members yet.");
+  }
+
   async function reloadMembers() {
     // A search still running decides what is listed. It handles its own error, so this never throws.
     await runningSearchRef.current;
-    const allMembers = await loadAllAdminMembers(listedSearchRef.current);
-    setMembers(allMembers);
-    setSelectedRoleByUserId(defaultRoleSelections(allMembers));
+    await listMembers(listedSearchRef.current);
   }
 
-  // Runs a confirmed change; a failure stays in the confirm step with the safe error.
-  async function mutate(change: () => Promise<string>): Promise<string> {
+  // Runs a confirmed change; a failure stays in the confirm step with the safe error. `changeError` is only for the
+  // change itself: once it is saved, what can still fail is the reload in `finish`.
+  async function mutate<T>(
+    changeError: string,
+    change: () => Promise<T>,
+    finish: (result: T) => Promise<string> | string
+  ): Promise<string> {
     setIsMutating(true);
     setError(null);
+    let fallback = changeError;
     try {
-      return await change();
+      const result = await change();
+      fallback = ADMIN_LOAD_ERROR;
+      return await finish(result);
     } catch (caught) {
-      throw new Error(formatError(caught));
+      throw new Error(safeSeasonError(caught, fallback));
     } finally {
       setIsMutating(false);
     }
@@ -197,8 +217,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       confirmLabel: "Assign role",
       message: `Assign ${role.displayName} to ${member.username}? This may immediately change which Admin or Commissioner surfaces this member can access.`,
       run: () =>
-        mutate(async () => {
-          await grantAdminMemberRole(member.id, role.slug);
+        mutate(ROLE_CHANGE_ERROR, () => grantAdminMemberRole(member.id, role.slug), async () => {
           await reloadMembers();
           return `Role assigned to ${member.username}.`;
         }),
@@ -213,8 +232,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       danger: true,
       message: `Remove ${roleSlug} from ${member.username}? Their access may change immediately.`,
       run: () =>
-        mutate(async () => {
-          await revokeAdminMemberRole(member.id, roleSlug);
+        mutate(ROLE_CHANGE_ERROR, () => revokeAdminMemberRole(member.id, roleSlug), async () => {
           await reloadMembers();
           queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
           return `Role removed from ${member.username}.`;
@@ -230,13 +248,16 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
       danger: true,
       message: `Delete the signup invite for ${member.inviteEmail ?? member.username}? The invite link stops working. You can send a new invite to the same email later.`,
       run: () =>
-        mutate(async () => {
-          await deleteAdminAccountInvite(member.id);
-          await reloadMembers();
-          // The row and its button are gone, so move focus somewhere stable.
-          queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
-          return "Signup invite deleted.";
-        }),
+        mutate(
+          "We could not delete this signup invite. Try again.",
+          () => deleteAdminAccountInvite(member.id),
+          async () => {
+            await reloadMembers();
+            // The row and its button are gone, so move focus somewhere stable.
+            queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
+            return "Signup invite deleted.";
+          }
+        ),
       title: "Delete signup invite"
     });
   }
@@ -316,9 +337,7 @@ export function AdminMembersSection({ canWrite, formatError }: AdminMembersSecti
           </button>
         </form>
 
-        {!isLoading && members.length === 0 ? (
-          <p className="psl-admin-empty">No members match the current filters.</p>
-        ) : null}
+        {emptyText && members.length === 0 ? <p className="psl-admin-empty">{emptyText}</p> : null}
         {members.length > 0 ? (
           <>
             <div className="psl-admin-member-table-wrap">
