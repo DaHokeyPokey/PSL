@@ -60,8 +60,9 @@ from tests.test_profile_services import (
 
 
 def test_every_season_notification_goes_through_one_sender() -> None:
-    # Result, bye, agreed-time, invite, rules, settings, playoff and commissioner notifications.
-    for module in (results, schedules, lifecycle, membership, playoffs):
+    # Result, bye, agreed-time, invite, rules, settings, playoff, commissioner and reopened
+    # Weekly Add notifications.
+    for module in (results, schedules, lifecycle, membership, playoffs, vault_services):
         assert vars(module)["_notify_user"] is shared._notify_user
     # No module builds a notification row of its own (AID-377).
     assert "Notification" not in vars(playoffs)

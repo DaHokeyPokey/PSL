@@ -16,6 +16,7 @@ from app.modules.vault.services import (
     CardPoolEntryResult,
     CardPoolPage,
     WeeklyAddCloses,
+    WeeklyAddReopenings,
     WeeklyIntakeAllowance,
     WeeklyIntakeResult,
     WeeklySubmission,
@@ -40,6 +41,11 @@ class CommissionerWeeklyAdjustmentRequest(BaseModel):
     finish: CardFinish = CardFinish.NONFOIL
     quantity_delta: int = Field(ge=-MAX_PROFILE_VAULT_QUANTITY, le=MAX_PROFILE_VAULT_QUANTITY)
     owner_user_id: uuid.UUID
+
+
+class WeeklyAddReopenRequest(BaseModel):
+    owner_user_id: uuid.UUID
+    week_number: int = Field(ge=1, le=MAX_WEEK_NUMBER)
 
 
 class WeeklySubmissionItemRequest(BaseModel):
@@ -195,7 +201,7 @@ class WeeklyIntakeOpenWeekResponse(BaseModel):
     # The stored week: 1 is Pre-Week 1, N + 1 is Week N (#451).
     week_number: int
     # When the week locks, if known (#527): None until the player's next match has an agreed
-    # date or time, and while only catch-up keeps it open.
+    # date or time, and while only catch-up or the commissioner's reopening keeps it open.
     closes_at: datetime | None
     closes_with: WeeklyAddCloses
     eligible: bool
@@ -361,6 +367,32 @@ class CardPoolResponse(BaseModel):
         return cls(pool=CardPoolDetailResponse.from_page(page))
 
 
+class WeeklyAddReopeningResponse(BaseModel):
+    owner: CardPoolOwnerResponse
+    week_number: int
+    reopened_at: datetime
+
+
+class WeeklyAddReopeningsResponse(BaseModel):
+    season_id: uuid.UUID
+    # Every reopened week of the season, oldest first (#871).
+    reopenings: list[WeeklyAddReopeningResponse]
+    # The chosen player's weeks a commissioner can reopen; empty without a player.
+    locked_weeks: list[int]
+
+
+class WeeklyAddReopeningsEnvelope(BaseModel):
+    weekly_reopenings: WeeklyAddReopeningsResponse
+
+    @classmethod
+    def from_result(cls, result: WeeklyAddReopenings) -> Self:
+        return cls(
+            weekly_reopenings=WeeklyAddReopeningsResponse.model_validate(
+                result, from_attributes=True
+            )
+        )
+
+
 class CardPoolBreakdownPlayerResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -401,6 +433,10 @@ __all__ = [
     "CardPoolResponse",
     "CommissionerWeeklyAdjustmentRequest",
     "SeasonDeckChangeResponse",
+    "WeeklyAddReopenRequest",
+    "WeeklyAddReopeningResponse",
+    "WeeklyAddReopeningsEnvelope",
+    "WeeklyAddReopeningsResponse",
     "WeeklyIntakeAllowanceEnvelope",
     "WeeklyIntakeAllowanceResponse",
     "WeeklyIntakeEnvelope",

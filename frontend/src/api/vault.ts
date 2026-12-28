@@ -130,13 +130,15 @@ export interface WeeklySubmissionAllowance {
 
 // What locks an open week (#527): Pre-Week 1's round end, catch-up being finished, the next match's
 // agreed time or date, the next match starting, or, with no regular-season match left, the first playoff match.
+// A week the commissioner reopened stays open until they close it (#871).
 const WEEKLY_ADD_CLOSES = [
   "round_end",
   "catch_up",
   "agreed_time",
   "agreed_date",
   "next_match",
-  "first_playoff_match"
+  "first_playoff_match",
+  "commissioner"
 ] as const;
 export type WeeklyAddCloses = (typeof WEEKLY_ADD_CLOSES)[number];
 
@@ -144,7 +146,7 @@ export interface WeeklyAddOpenWeek {
   // The stored week: 1 is Pre-Week 1, N + 1 is Week N.
   weekNumber: number;
   // When the week locks, if known: null until the next match has an agreed date or time, and while only
-  // catch-up keeps it open.
+  // catch-up or the commissioner keeps it open.
   closesAt: string | null;
   closesWith: WeeklyAddCloses;
   eligible: boolean;
@@ -307,6 +309,55 @@ export async function recordCommissionerWeeklyAdjustment({
   return normalizeCardPoolEntryEnvelope(response);
 }
 
+// The season's reopened Weekly Add weeks, and one player's closed weeks: the ones that can be reopened (#871).
+export interface WeeklyAddReopenings {
+  lockedWeeks: number[];
+  reopenings: { owner: CardPoolOwner; reopenedAt: string; weekNumber: number }[];
+}
+
+export interface WeeklyAddReopeningRequest {
+  ownerUserId: string;
+  seasonId: string;
+  weekNumber: number;
+}
+
+const weeklyReopeningsPath = (seasonId: string) =>
+  `/seasons/${encodeURIComponent(readSeasonId(seasonId))}/card-pool/weekly-reopenings`;
+
+// Without a player only the season's reopened weeks come back.
+export async function loadWeeklyAddReopenings(
+  seasonId: string,
+  ownerUserId: string | null
+): Promise<WeeklyAddReopenings> {
+  const query = ownerUserId === null ? "" : `?owner_user_id=${encodeURIComponent(ownerUserId)}`;
+  return normalizeWeeklyAddReopenings(await apiFetch<unknown>(`${weeklyReopeningsPath(seasonId)}${query}`));
+}
+
+export async function reopenWeeklyAddWeek({
+  ownerUserId,
+  seasonId,
+  weekNumber
+}: WeeklyAddReopeningRequest): Promise<WeeklyAddReopenings> {
+  return normalizeWeeklyAddReopenings(
+    await apiFetch<unknown>(weeklyReopeningsPath(seasonId), {
+      body: { owner_user_id: ownerUserId, week_number: weekNumber },
+      method: "POST"
+    })
+  );
+}
+
+export async function closeWeeklyAddWeek({
+  ownerUserId,
+  seasonId,
+  weekNumber
+}: WeeklyAddReopeningRequest): Promise<WeeklyAddReopenings> {
+  return normalizeWeeklyAddReopenings(
+    await apiFetch<unknown>(`${weeklyReopeningsPath(seasonId)}/${encodeURIComponent(ownerUserId)}/${weekNumber}`, {
+      method: "DELETE"
+    })
+  );
+}
+
 // Moves copies in the current user's own pool to another finish of the same printing.
 export async function changeCardPoolFinish({
   cardPrintingId,
@@ -373,6 +424,32 @@ export async function upsertWeeklySubmission({
 function normalizeCardPoolEnvelope(response: unknown): CardPoolDetail {
   const body = requireRecord(response, "Invalid card pool response.");
   return normalizeCardPoolDetail(body.pool);
+}
+
+function normalizeWeeklyAddReopenings(value: unknown): WeeklyAddReopenings {
+  const message = "Invalid weekly reopenings response.";
+  const lists = requireRecord(requireRecord(value, message).weekly_reopenings, message);
+  return {
+    lockedWeeks: readArray(lists, "locked_weeks").map((week) => {
+      if (typeof week !== "number") {
+        throw new Error(message);
+      }
+      return week;
+    }),
+    reopenings: readArray(lists, "reopenings").map((item) => {
+      const reopening = requireRecord(item, message);
+      const owner = requireRecord(reopening.owner, message);
+      return {
+        owner: {
+          id: readString(owner, "id", message),
+          username: readString(owner, "username", message),
+          displayName: readNullableString(owner, "display_name")
+        },
+        reopenedAt: readString(reopening, "reopened_at", message),
+        weekNumber: readNumber(reopening, "week_number", message)
+      };
+    })
+  };
 }
 
 function normalizeCardPoolDetail(value: unknown): CardPoolDetail {

@@ -35,6 +35,7 @@ from app.modules.cards.services import load_included_basic_lands
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.decks.profile_decks import _is_basic_land
 from app.modules.seasons.models import (
+    NotificationType,
     Season,
     SeasonAdditionalSet,
     SeasonMatch,
@@ -58,6 +59,7 @@ from app.modules.seasons.shared import (
     _business_today,
     _catch_up_current_week,
     _current_round,
+    _notify_user,
     agreed_match_start,
     season_pool_row_conditions,
     season_set_ids,
@@ -67,6 +69,7 @@ from app.modules.vault.models import (
     ProfileVaultEntry,
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
+    SeasonWeeklyAddReopening,
 )
 from app.modules.vault.profile_vault import (
     MAX_PROFILE_VAULT_QUANTITY,
@@ -134,9 +137,16 @@ class WeeklyIntakeResult:
 
 # What locks an open week (#527): Pre-Week 1's round end; catch-up being finished; the next
 # match's agreed time or agreed date; the next match starting (no agreed date yet); or, with no
-# regular-season match left, the player's first playoff match.
+# regular-season match left, the player's first playoff match. A week the commissioner reopened
+# locks only when they close it (#871).
 WeeklyAddCloses = Literal[
-    "round_end", "catch_up", "agreed_time", "agreed_date", "next_match", "first_playoff_match"
+    "round_end",
+    "catch_up",
+    "agreed_time",
+    "agreed_date",
+    "next_match",
+    "first_playoff_match",
+    "commissioner",
 ]
 
 
@@ -146,7 +156,7 @@ class WeeklyIntakeOpenWeek:
 
     week_number: int
     # When the week locks, if known: None until the next match has an agreed date or time, and
-    # while only catch-up keeps it open.
+    # while only catch-up or the commissioner's reopening keeps it open.
     closes_at: datetime | None
     closes_with: WeeklyAddCloses
     eligible: bool
@@ -206,7 +216,7 @@ class _PlayerRounds:
     """A player's regular-season rounds: their byes (not cancelled), their matches (cancelled
     ones too), and which of those matches have an entered result or were cancelled; when each
     round's first match that is not cancelled starts, and when their first playoff match does
-    (#527, #812)."""
+    (#527, #812); and the stored weeks the commissioner reopened for them (#871)."""
 
     byes: frozenset[int] = frozenset()
     results: frozenset[int] = frozenset()
@@ -214,6 +224,7 @@ class _PlayerRounds:
     cancelled: frozenset[int] = frozenset()
     starts: Mapping[int, _MatchStart] = field(default_factory=dict)
     first_playoff_match: _MatchStart | None = None
+    reopened: frozenset[int] = frozenset()
 
     def passes_over(self, round_number: int) -> bool:
         """A bye, or a round before the player's last one with no match for them, which counts
@@ -636,7 +647,10 @@ def _week_close(*, season: Season, rounds: _PlayerRounds, week_number: int) -> _
     """Pre-Week 1 closes when round 1 ends, as before. Week N, and the bye weeks that open with
     it, lock when the player's next match that is not cancelled starts, past their byes and
     rounds without their match (AID-329); with no regular-season match left, their first playoff
-    match (D-154). Pre-Week 1 waits for that match too when round 1 is passed over."""
+    match (D-154). Pre-Week 1 waits for that match too when round 1 is passed over. A week the
+    commissioner reopened has no lock of its own until they close it (#871)."""
+    if week_number in rounds.reopened:
+        return _WeekClose("commissioner")
     round_number = week_number - 1
     if round_number == 0 and not rounds.passes_over(1):
         closes_on = _week_end_date(season=season, week_number=1)
@@ -789,8 +803,10 @@ def _player_matches(season_id: uuid.UUID, user_ids: Collection[uuid.UUID]) -> Se
     )
 
 
-def _player_rounds(rows: Sequence[Any], user_id: uuid.UUID) -> _PlayerRounds:
-    """One player's rounds, from _player_matches rows."""
+def _player_rounds(
+    rows: Sequence[Any], user_id: uuid.UUID, reopened: Mapping[uuid.UUID, frozenset[int]]
+) -> _PlayerRounds:
+    """One player's rounds, from _player_matches rows and _load_reopened_weeks."""
     byes: set[int] = set()
     results: set[int] = set()
     matches: set[int] = set()
@@ -843,7 +859,24 @@ def _player_rounds(rows: Sequence[Any], user_id: uuid.UUID) -> _PlayerRounds:
         cancelled=frozenset(cancelled),
         starts=starts,
         first_playoff_match=playoff_starts[min(playoff_starts)] if playoff_starts else None,
+        reopened=reopened.get(user_id, frozenset()),
     )
+
+
+async def _load_reopened_weeks(
+    db: CardPoolDbSession, *, season_id: uuid.UUID, user_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, frozenset[int]]:
+    """The stored weeks the commissioner reopened for each of the players (#871)."""
+    result = await db.execute(
+        select(SeasonWeeklyAddReopening.user_id, SeasonWeeklyAddReopening.week_number).where(
+            SeasonWeeklyAddReopening.season_id == season_id,
+            SeasonWeeklyAddReopening.user_id.in_(user_ids),
+        )
+    )
+    weeks: defaultdict[uuid.UUID, set[int]] = defaultdict(set)
+    for user_id, week_number in result.all():
+        weeks[user_id].add(week_number)
+    return {user_id: frozenset(numbers) for user_id, numbers in weeks.items()}
 
 
 async def _load_player_rounds(
@@ -852,8 +885,11 @@ async def _load_player_rounds(
     season_id: uuid.UUID,
     owner_user_id: uuid.UUID,
 ) -> _PlayerRounds:
+    """A write that depends on an open week reads this under the owner's intake lock, so the
+    commissioner closing the week can't cross it (#871)."""
     result = await db.execute(_player_matches(season_id, (owner_user_id,)))
-    return _player_rounds(result.all(), owner_user_id)
+    reopened = await _load_reopened_weeks(db, season_id=season_id, user_ids=(owner_user_id,))
+    return _player_rounds(result.all(), owner_user_id, reopened)
 
 
 async def weekly_adds_opened_by_result(
@@ -866,30 +902,33 @@ async def weekly_adds_opened_by_result(
     """The stored weeks a regular-season match's first entered result opens for each player
     (#451, #527): its own week and every bye week right after it, past rounds without their
     match (AID-329), while they are still open."""
-    players = {match.player_one_user_id, match.player_two_user_id} - {None}
+    players = cast(set[uuid.UUID], {match.player_one_user_id, match.player_two_user_id} - {None})
     if season.season_start_date is None or not players:
         return {}
-    rows = (await db.execute(_player_matches(season.id, cast(set[uuid.UUID], players)))).all()
+    rows = (await db.execute(_player_matches(season.id, players))).all()
     round_number = next((row[1] for row in rows if row[2] == match.id), None)
     if round_number is None:
         return {}
+    reopened = await _load_reopened_weeks(db, season_id=season.id, user_ids=players)
     today = _business_today(timestamp)
     opened: dict[uuid.UUID, tuple[int, ...]] = {}
-    for user_id in cast(set[uuid.UUID], players):
-        rounds = _player_rounds(rows, user_id)
+    for user_id in players:
+        rounds = _player_rounds(rows, user_id, reopened)
         weeks = [round_number + 1]
         following = round_number + 1
         while rounds.passes_over(following):
             if following in rounds.byes:
                 weeks.append(following + 1)
             following += 1
-        # The bye weeks open and lock with the result's week.
-        if _week_opened(
-            season=season, rounds=rounds, week_number=weeks[0], today=today
-        ) and not _week_close(season=season, rounds=rounds, week_number=weeks[0]).locked(
-            timestamp
-        ):
-            opened[user_id] = tuple(weeks)
+        # The bye weeks open and lock with the result's week, but each is reopened on its own.
+        open_weeks = tuple(
+            week
+            for week in weeks
+            if _week_opened(season=season, rounds=rounds, week_number=week, today=today)
+            and not _week_close(season=season, rounds=rounds, week_number=week).locked(timestamp)
+        )
+        if open_weeks:
+            opened[user_id] = open_weeks
     return opened
 
 
@@ -2319,15 +2358,15 @@ async def upsert_weekly_submission(
         # The caller's own Weekly Add only (D-189): an admin outside the season has none here.
         if await _load_active_membership(db, season_id=season.id, user_id=actor_user_id) is None:
             raise CardPoolNotFoundError()
+        # Before reading the saved picks, so two saves at once never diff against the same
+        # ones and record the change twice (#405).
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         _ensure_player_weekly_intake_window_open(
             season=season,
             rounds=await _load_player_rounds(db, season_id=season.id, owner_user_id=actor_user_id),
             week_number=week_number,
             timestamp=timestamp,
         )
-        # Before reading the saved picks, so two saves at once never diff against the same
-        # ones and record the change twice (#405).
-        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         desired: dict[tuple[uuid.UUID, CardFinish], int] = {}
         for item in items:
             quantity = int(cast(int, item["quantity"]))
@@ -2474,13 +2513,13 @@ async def record_weekly_intake(
         # The caller's own pool only (D-189): an admin outside the season has none here.
         if await _load_active_membership(db, season_id=season.id, user_id=actor_user_id) is None:
             raise CardPoolNotFoundError()
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         _ensure_player_weekly_intake_window_open(
             season=season,
             rounds=await _load_player_rounds(db, season_id=season.id, owner_user_id=actor_user_id),
             week_number=week_number,
             timestamp=timestamp,
         )
-        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         result = await _record_weekly_intake_for_owner(
             db,
             season=season,
@@ -2512,6 +2551,39 @@ async def record_weekly_intake(
         raise
 
 
+async def _require_weekly_add_manager(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    owner_user_id: uuid.UUID | None,
+) -> None:
+    """Only the season's commissioners and Admins manage its players' Weekly Adds, and only an
+    Admin a commissioner's, their own included."""
+    actor_membership = await _require_member_or_admin(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+    )
+    owner_membership = None
+    if owner_user_id is not None:
+        owner_membership = await _load_active_membership(
+            db,
+            season_id=season.id,
+            user_id=owner_user_id,
+        )
+        if owner_membership is None:
+            raise CardPoolNotFoundError()
+    if _is_admin(actor_global_roles):
+        return
+    if actor_membership is None or actor_membership.role is not SeasonParticipantRole.COMMISSIONER:
+        raise CardPoolForbiddenError()
+    if owner_membership is not None and owner_membership.role is SeasonParticipantRole.COMMISSIONER:
+        raise CardPoolForbiddenError()
+
+
 async def record_commissioner_weekly_adjustment(
     db: CardPoolDbSession,
     *,
@@ -2533,27 +2605,13 @@ async def record_commissioner_weekly_adjustment(
         season = await _load_season(db, season_id=season_id, for_share=True)
         if season is None:
             raise CardPoolNotFoundError()
-        actor_membership = await _require_member_or_admin(
+        await _require_weekly_add_manager(
             db,
             season=season,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            owner_user_id=owner_user_id,
         )
-        owner_membership = await _load_active_membership(
-            db,
-            season_id=season.id,
-            user_id=owner_user_id,
-        )
-        if owner_membership is None:
-            raise CardPoolNotFoundError()
-        if not _is_admin(actor_global_roles):
-            if (
-                actor_membership is None
-                or actor_membership.role is not SeasonParticipantRole.COMMISSIONER
-            ):
-                raise CardPoolForbiddenError()
-            if owner_membership.role is SeasonParticipantRole.COMMISSIONER:
-                raise CardPoolForbiddenError()
         _refuse_ended_season(season)
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
         result = await _record_weekly_intake_for_owner(
@@ -2580,6 +2638,290 @@ async def record_commissioner_weekly_adjustment(
             request_id=request_id,
             timestamp=timestamp,
         )
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+
+
+@dataclass(frozen=True)
+class WeeklyAddReopeningResult:
+    owner: User
+    week_number: int
+    reopened_at: datetime
+
+
+@dataclass(frozen=True)
+class WeeklyAddReopenings:
+    """The season's reopened weeks, oldest first, and the chosen player's locked weeks: the ones
+    a commissioner can reopen (#871)."""
+
+    season_id: uuid.UUID
+    reopenings: tuple[WeeklyAddReopeningResult, ...] = ()
+    locked_weeks: tuple[int, ...] = ()
+
+
+async def _weekly_add_reopenings(
+    db: CardPoolDbSession, *, season: Season, locked_weeks: Sequence[int] = ()
+) -> WeeklyAddReopenings:
+    result = await db.execute(
+        select(SeasonWeeklyAddReopening, User)
+        .join(User, User.id == SeasonWeeklyAddReopening.user_id)
+        # A player who left the season has no Weekly Add to close.
+        .join(
+            SeasonParticipant,
+            and_(
+                SeasonParticipant.season_id == SeasonWeeklyAddReopening.season_id,
+                SeasonParticipant.user_id == SeasonWeeklyAddReopening.user_id,
+                SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+            ),
+        )
+        .where(SeasonWeeklyAddReopening.season_id == season.id)
+        .order_by(
+            SeasonWeeklyAddReopening.reopened_at,
+            SeasonWeeklyAddReopening.week_number,
+            SeasonWeeklyAddReopening.id,
+        )
+    )
+    return WeeklyAddReopenings(
+        season_id=season.id,
+        reopenings=tuple(
+            WeeklyAddReopeningResult(
+                owner=owner, week_number=row.week_number, reopened_at=row.reopened_at
+            )
+            for row, owner in result.all()
+        ),
+        locked_weeks=tuple(locked_weeks),
+    )
+
+
+async def list_weekly_add_reopenings(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    owner_user_id: uuid.UUID | None = None,
+    now: datetime | None = None,
+) -> WeeklyAddReopenings:
+    season = await _load_season(db, season_id=season_id)
+    if season is None:
+        raise CardPoolNotFoundError()
+    await _require_weekly_add_manager(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+        owner_user_id=owner_user_id,
+    )
+    if season.status in ENDED_SEASON_STATUSES:
+        # Its weeks are all closed for good.
+        return WeeklyAddReopenings(season_id=season.id)
+    locked_weeks: list[int] = []
+    if owner_user_id is not None:
+        rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
+        _, locked_weeks = _weekly_windows(season=season, rounds=rounds, timestamp=now or utc_now())
+    return await _weekly_add_reopenings(db, season=season, locked_weeks=locked_weeks)
+
+
+async def _load_season_to_change_weekly_adds(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...],
+    owner_user_id: uuid.UUID,
+) -> Season:
+    """The season a commissioner reopens or closes a player's week in. It holds the locks of a
+    save by that player, so neither crosses the other."""
+    season = await _load_season(db, season_id=season_id, for_share=True)
+    if season is None:
+        raise CardPoolNotFoundError()
+    await _require_weekly_add_manager(
+        db,
+        season=season,
+        actor_user_id=actor_user_id,
+        actor_global_roles=actor_global_roles,
+        owner_user_id=owner_user_id,
+    )
+    _refuse_ended_season(season)
+    await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
+    return season
+
+
+async def _record_weekly_add_reopening(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    reopening_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    week_number: int,
+    event: Literal["reopen", "close"],
+    request_id: str | None,
+    notify: bool,
+) -> None:
+    """Audits a week reopened or closed, and tells its player."""
+    metadata: dict[str, object] = {"week_number": week_number}
+    await write_audit_event(
+        db,
+        action=f"card_pool.weekly_add_{event}",
+        outcome=AuditOutcome.SUCCEEDED,
+        actor_user_id=actor_user_id,
+        resource_type="season_weekly_add_reopening",
+        resource_id=reopening_id,
+        season_id=season.id,
+        request_id=request_id,
+        metadata={"owner_user_id": str(owner_user_id), **metadata},
+    )
+    if not notify:
+        return
+    # Stored week 1 is Pre-Week 1; stored week N + 1 is Week N.
+    week = "Pre-Week 1" if week_number == 1 else f"Week {week_number - 1}"
+    if event == "reopen":
+        title = "Weekly Add reopened"
+        body = f"Your {week} Weekly Add is open again, until the commissioner closes it."
+    else:
+        title = "Weekly Add closed"
+        body = (
+            f"Your {week} Weekly Add is closed again. The cards you saved stay in your Season Pool."
+        )
+    await _notify_user(
+        db,
+        user_id=owner_user_id,
+        season_id=season.id,
+        actor_user_id=actor_user_id,
+        notification_type=NotificationType.WEEKLY_ADD_REOPENED,
+        title=title,
+        body=body,
+        resource_type="season",
+        resource_id=season.id,
+        metadata=metadata,
+    )
+
+
+async def reopen_weekly_add_week(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    owner_user_id: uuid.UUID,
+    week_number: int,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> WeeklyAddReopenings:
+    """Opens a player's locked week again, until close_weekly_add_week (#871)."""
+    timestamp = now or utc_now()
+    try:
+        _validate_week_number(week_number)
+        season = await _load_season_to_change_weekly_adds(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+            owner_user_id=owner_user_id,
+        )
+        rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
+        open_weeks, locked_weeks = _weekly_windows(
+            season=season, rounds=rounds, timestamp=timestamp
+        )
+        if any(week == week_number for week, _ in open_weeks):
+            raise CardPoolValidationError(
+                code="weekly_add_already_open",
+                message="This player's Weekly Add for that week is already open.",
+            )
+        if week_number not in locked_weeks:
+            raise CardPoolValidationError(
+                code="weekly_intake_not_open",
+                message="This week's Weekly Add is not open yet.",
+            )
+        reopening = SeasonWeeklyAddReopening(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            user_id=owner_user_id,
+            week_number=week_number,
+            reopened_by_user_id=actor_user_id,
+            reopened_at=timestamp,
+        )
+        db.add(reopening)
+        await db.flush()
+        await _record_weekly_add_reopening(
+            db,
+            season=season,
+            reopening_id=reopening.id,
+            actor_user_id=actor_user_id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+            event="reopen",
+            request_id=request_id,
+            notify=True,
+        )
+        result = await _weekly_add_reopenings(
+            db, season=season, locked_weeks=[week for week in locked_weeks if week != week_number]
+        )
+        await db.commit()
+        return result
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def close_weekly_add_week(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    actor_global_roles: tuple[GlobalRole, ...] = (),
+    owner_user_id: uuid.UUID,
+    week_number: int,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> WeeklyAddReopenings:
+    """Closes a week reopen_weekly_add_week opened; what the player saved stays (#871)."""
+    timestamp = now or utc_now()
+    try:
+        _validate_week_number(week_number)
+        season = await _load_season_to_change_weekly_adds(
+            db,
+            season_id=season_id,
+            actor_user_id=actor_user_id,
+            actor_global_roles=actor_global_roles,
+            owner_user_id=owner_user_id,
+        )
+        deleted = await db.execute(
+            delete(SeasonWeeklyAddReopening)
+            .where(
+                SeasonWeeklyAddReopening.season_id == season.id,
+                SeasonWeeklyAddReopening.user_id == owner_user_id,
+                SeasonWeeklyAddReopening.week_number == week_number,
+            )
+            .returning(SeasonWeeklyAddReopening.id)
+        )
+        reopening_id = cast(uuid.UUID | None, deleted.scalars().first())
+        if reopening_id is None:
+            raise CardPoolValidationError(
+                code="weekly_add_not_reopened",
+                message="This player's Weekly Add for that week isn't reopened, so there's "
+                "nothing to close.",
+            )
+        # The week as it stands without the reopening: it stays open if the match that locked it
+        # was cancelled or moved meanwhile, and the player then hears nothing.
+        rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
+        _, locked_weeks = _weekly_windows(season=season, rounds=rounds, timestamp=timestamp)
+        await _record_weekly_add_reopening(
+            db,
+            season=season,
+            reopening_id=reopening_id,
+            actor_user_id=actor_user_id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+            event="close",
+            request_id=request_id,
+            notify=week_number in locked_weeks,
+        )
+        result = await _weekly_add_reopenings(db, season=season, locked_weeks=locked_weeks)
         await db.commit()
         return result
     except Exception:
@@ -3021,20 +3363,25 @@ __all__ = [
     "SeasonDeckChange",
     "SeasonPoolCardNames",
     "WeeklyAddCloses",
+    "WeeklyAddReopeningResult",
+    "WeeklyAddReopenings",
     "WeeklyIntakeAllowance",
     "WeeklyIntakeLockedWeek",
     "WeeklyIntakeOpenWeek",
     "WeeklyIntakeResult",
     "change_card_pool_finish",
+    "close_weekly_add_week",
     "get_weekly_add_import_set_ids",
     "get_weekly_intake_allowance",
     "list_card_pool",
     "list_card_pool_breakdown",
+    "list_weekly_add_reopenings",
     "load_packs_earned",
     "load_season_card_allowance",
     "load_season_pool_card_names",
     "record_commissioner_weekly_adjustment",
     "record_weekly_intake",
+    "reopen_weekly_add_week",
     "update_card_pool_entry",
     "weekly_adds_opened_by_result",
 ]

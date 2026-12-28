@@ -636,6 +636,36 @@ describe("Weekly Add: the season answers after its Weekly Add (#702)", () => {
   });
 });
 
+describe("Weekly Add: a week the commissioner reopened (#871)", () => {
+  const REOPENED = {
+    locked_weeks: [{ week_number: 1, submitted_cards: 0 }],
+    open_weeks: [
+      { week_number: 2, closes_at: null, closes_with: "commissioner", eligible: true, submitted_cards: 0 },
+      { week_number: 3, closes_at: null, closes_with: "next_match", eligible: true, submitted_cards: 0 }
+    ]
+  };
+
+  it("says the commissioner reopened it and takes cards, imports and saves like any open week", async () => {
+    const { header, user, tile } = await openPicker({ allowance: REOPENED, week: 2 });
+
+    expect(within(header).getByText("Reopened by the commissioner until they close it")).toBeTruthy();
+    await user.click(within(tile("Lightning Bolt")).getByRole("button", { name: /^Add/ }));
+    expect((within(header).getByRole("button", { name: "Save Weekly Add · 1" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(header).getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("marks it in the Week list, whichever week is shown", async () => {
+    const { header } = await openPicker({ allowance: REOPENED });
+
+    const week = within(header).getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+    expect(Array.from(week.options).map((option) => option.textContent)).toEqual([
+      "Pre-Week 1 (locked)",
+      "Week 1 · Nov 29 – Dec 5 (reopened)",
+      "Week 2 · Dec 6 – Dec 12"
+    ]);
+  });
+});
+
 describe("Weekly Add: a locked week (frame 6, #702)", () => {
   it.each([
     { name: "once the season is over", season: { status: "completed" }, week: 2 },

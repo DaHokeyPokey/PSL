@@ -81,6 +81,7 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
         "season_deck_cards": uuid.uuid4(),
         "season_card_pool_entries": uuid.uuid4(),
         "season_card_pool_weekly_intake_entries": uuid.uuid4(),
+        "season_weekly_add_reopenings": uuid.uuid4(),
         "season_final_snapshots": uuid.uuid4(),
         "season_weekly_snapshots": uuid.uuid4(),
         "season_history_events": uuid.uuid4(),
@@ -103,6 +104,7 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
         "season_deck_cards": uuid.uuid4(),
         "season_card_pool_entries": uuid.uuid4(),
         "season_card_pool_weekly_intake_entries": uuid.uuid4(),
+        "season_weekly_add_reopenings": uuid.uuid4(),
         "season_final_snapshots": uuid.uuid4(),
         "season_weekly_snapshots": uuid.uuid4(),
         "season_history_events": uuid.uuid4(),
@@ -292,6 +294,7 @@ def test_commissioner_cancel_upcoming_season_deletes_scheduled_season_and_releas
         for table_name in (
             "season_card_pool_entries",
             "season_card_pool_weekly_intake_entries",
+            "season_weekly_add_reopenings",
             "season_final_snapshots",
             "season_weekly_snapshots",
             "season_history_events",

@@ -778,6 +778,8 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             [participant],
             # The player's rounds: none, so only Pre-Week 1 is open.
             [],
+            # Their reopened weeks: none (#871).
+            [],
             [(card.id, CardFinish.NONFOIL, 2)],
             [(card, set_record)],
             [pool_entry],
@@ -789,6 +791,8 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             [1],
             [1],
             # The open weeks: the rounds again; Pre-Week 1's allowance is the one just read.
+            [],
+            # Their reopened weeks: none (#871).
             [],
         ]
     )
@@ -840,6 +844,8 @@ def test_upsert_weekly_submission_rejects_allowance_overage() -> None:
             [season],
             [participant],
             [],
+            # Their reopened weeks: none (#871).
+            [],
             [],
             [(card, set_record)],
             [0],
@@ -883,6 +889,8 @@ def test_upsert_weekly_submission_rejects_season_card_cap_overage() -> None:
             [season],
             [participant],
             [],
+            # Their reopened weeks: none (#871).
+            [],
             [],
             [(card, set_record)],
             [0],
@@ -921,7 +929,7 @@ def test_upsert_weekly_submission_rejects_player_edit_after_week_end() -> None:
     season = _season(set_record.id, actor.id)
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], []])
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [], []])
 
     with pytest.raises(CardPoolValidationError) as exc_info:
         asyncio.run(
@@ -952,23 +960,30 @@ def test_upsert_weekly_submission_locks_owner_intake_before_reading_saved_picks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Two saves at once must not both diff against the same saved picks, even when only one
-    # card changes (#405). The save stops at the read, so only the order before it counts.
+    # card changes (#405), and the commissioner closing a reopened week must not cross a save
+    # that already took it for open (#871). The save stops at the last read, so only the order
+    # before it counts.
     actor = _user()
     set_record = _set_record()
     season = _season(set_record.id, actor.id)
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], []])
+    db = FakeCardPoolSession(execute_results=[[season], [participant]])
     calls: list[str] = []
 
     async def lock_owner_intake(*args: object, **kwargs: object) -> None:
         calls.append("lock owner intake")
+
+    async def read_rounds(*args: object, **kwargs: object) -> object:
+        calls.append("read the open weeks")
+        return card_pool_services._PlayerRounds()
 
     async def read_saved_picks(*args: object, **kwargs: object) -> None:
         calls.append("read saved picks")
         raise RuntimeError("stop after the read")
 
     monkeypatch.setattr(card_pool_services, "_lock_owner_intake", lock_owner_intake)
+    monkeypatch.setattr(card_pool_services, "_load_player_rounds", read_rounds)
     monkeypatch.setattr(card_pool_services, "_load_weekly_submission_quantities", read_saved_picks)
 
     with pytest.raises(RuntimeError, match="stop after the read"):
@@ -991,7 +1006,7 @@ def test_upsert_weekly_submission_locks_owner_intake_before_reading_saved_picks(
             )
         )
 
-    assert calls == ["lock owner intake", "read saved picks"]
+    assert calls == ["lock owner intake", "read the open weeks", "read saved picks"]
     assert db.rollback_count == 1
 
 
@@ -1418,6 +1433,8 @@ def test_record_weekly_intake_adds_history_and_increments_current_totals() -> No
             [participant],
             # The round 1 result is in, so week 2 is open.
             [_round_row(1, actor.id, SeasonMatchResultStatus.CONFIRMED)],
+            # Their reopened weeks: none (#871).
+            [],
             [(card, set_record)],
             [(actor.id, actor.id, uuid.uuid4())],
             [0],
@@ -1491,7 +1508,7 @@ def test_record_weekly_intake_rejects_weekly_allowance_overage() -> None:
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [], [(card, set_record)], [], [85]]
+        execute_results=[[season], [participant], [], [], [(card, set_record)], [], [85]]
     )
 
     with pytest.raises(CardPoolValidationError) as exc_info:
@@ -1530,6 +1547,8 @@ def test_weekly_intake_allowance_uses_prior_match_win_loss_and_season_cap() -> N
             [],
             # The player's rounds, for the open weeks: none.
             [],
+            # Their reopened weeks: none (#871).
+            [],
             # Pre-Week 1 opened and locked when round 1 ended: its cards.
             [0],
         ]
@@ -1562,6 +1581,8 @@ def test_weekly_intake_allowance_uses_prior_match_win_loss_and_season_cap() -> N
             [209],
             [],
             [],
+            # Their reopened weeks: none (#871).
+            [],
             [0],
         ]
     )
@@ -1587,7 +1608,7 @@ def test_weekly_intake_allowance_queries_current_published_regular_schedule() ->
     set_record = _set_record()
     season = _season(set_record.id, actor.id, initial_pack_count=6, season_pack_count=15)
     participant = _participant(season_id=season.id, user_id=actor.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], [], [0], [0], [], [], [0]])
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [], [0], [0], [], [], [], [0]])
 
     allowance = asyncio.run(
         get_weekly_intake_allowance(
@@ -3376,7 +3397,7 @@ def test_a_week_locks_at_the_earliest_agreed_start_of_the_next_rounds_matches(
     season = _season(_set_record().id, uuid.uuid4())
     player = uuid.uuid4()
     rows = [_match_row(player, 1, entered=True), *(_match_row(player, 2, **m) for m in round_two)]
-    rounds = card_pool_services._player_rounds(rows[::-1] if reverse else rows, player)
+    rounds = card_pool_services._player_rounds(rows[::-1] if reverse else rows, player, {})
 
     # What the page shows for Week 1 (stored week 2).
     close = card_pool_services._week_close(season=season, rounds=rounds, week_number=2)
@@ -3701,7 +3722,7 @@ def test_record_weekly_intake_rejects_season_card_cap_overage() -> None:
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [], [(card, set_record)], [0], [83]]
+        execute_results=[[season], [participant], [], [], [(card, set_record)], [0], [83]]
     )
 
     with pytest.raises(CardPoolValidationError) as exc_info:
@@ -3736,6 +3757,8 @@ def test_record_weekly_intake_rejects_card_outside_selected_set() -> None:
             [season],
             [participant],
             [_round_row(1, actor.id, SeasonMatchResultStatus.CONFIRMED)],
+            # Their reopened weeks: none (#871).
+            [],
             [(other_card, other_set)],
             [],
         ]
@@ -3767,7 +3790,7 @@ def test_record_weekly_intake_rejects_player_edit_after_week_end() -> None:
     season = _season(set_record.id, actor.id)
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
-    db = FakeCardPoolSession(execute_results=[[season], [participant], []])
+    db = FakeCardPoolSession(execute_results=[[season], [participant], [], []])
 
     with pytest.raises(CardPoolValidationError) as exc_info:
         asyncio.run(
@@ -3899,6 +3922,8 @@ def test_record_commissioner_weekly_adjustment_syncs_profile_at_zero_floor(
             [(card, set_record)],
             [pool_entry],
             # The owner's rounds and open Weekly Add picks: none (#537).
+            [],
+            # Their reopened weeks: none (#871).
             [],
             [],
             [],
@@ -4082,6 +4107,8 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             [pool_entry],
             # The owner's rounds and open Weekly Add picks: none (#537).
             [],
+            # Their reopened weeks: none (#871).
+            [],
             [],
             [profile_entry],
             [1],
@@ -4151,6 +4178,8 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             [(card, set_record)],
             [pool_entry],
             # The owner's rounds and open Weekly Add picks: none (#537).
+            [],
+            # Their reopened weeks: none (#871).
             [],
             [],
             [],
@@ -5044,7 +5073,7 @@ def test_weekly_submission_refuses_a_finish_the_printing_does_not_have() -> None
     participant = _participant(season_id=season.id, user_id=actor.id)
     card = _card_record(set_record.id)
     db = FakeCardPoolSession(
-        execute_results=[[season], [participant], [], [], [(card, set_record)]]
+        execute_results=[[season], [participant], [], [], [], [(card, set_record)]]
     )
 
     with pytest.raises(CardPoolValidationError) as raised:

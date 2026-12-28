@@ -119,6 +119,8 @@ class NotificationType(StrEnum):
     PLAYOFFS = "playoffs"
     SEASON_FINALIZED = "season_finalized"
     SEASON_SETTINGS_UPDATED = "season_settings_updated"
+    # A Weekly Add week reopened for the player, or closed again (#871).
+    WEEKLY_ADD_REOPENED = "weekly_add_reopened"
 
 
 class NotificationStatus(StrEnum):

@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   changeCardPoolFinish,
+  closeWeeklyAddWeek,
   loadCardPool,
   loadCardPoolBreakdown,
   loadCompleteCardPool,
+  loadWeeklyAddReopenings,
   loadWeeklySubmission,
   recordCommissionerWeeklyAdjustment,
+  reopenWeeklyAddWeek,
   updateCardPoolEntry,
   upsertWeeklySubmission
 } from "../../src/api/vault";
@@ -318,6 +321,58 @@ describe("card pool API", () => {
         method: "PUT"
       })
     );
+  });
+
+  it("lists, reopens and closes a player's Weekly Add weeks (#871)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        weekly_reopenings: {
+          season_id: "season-1",
+          reopenings: [
+            {
+              owner: { id: "user-2", username: "member", display_name: null },
+              week_number: 2,
+              reopened_at: "2026-06-20T16:00:00Z"
+            }
+          ],
+          locked_weeks: [1]
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const week = { ownerUserId: "user-2", seasonId: "season-1", weekNumber: 2 };
+
+    const answers = [
+      await loadWeeklyAddReopenings("season-1", null),
+      await loadWeeklyAddReopenings("season-1", "user-2"),
+      await reopenWeeklyAddWeek(week),
+      await closeWeeklyAddWeek(week)
+    ];
+
+    for (const answer of answers) {
+      expect(answer).toEqual({
+        lockedWeeks: [1],
+        reopenings: [
+          {
+            owner: { displayName: null, id: "user-2", username: "member" },
+            reopenedAt: "2026-06-20T16:00:00Z",
+            weekNumber: 2
+          }
+        ]
+      });
+    }
+    const requests = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(([path, init]) => [
+      init.method ?? "GET",
+      path,
+      init.body
+    ]);
+    const path = "/api/v1/seasons/season-1/card-pool/weekly-reopenings";
+    expect(requests).toEqual([
+      ["GET", path, undefined],
+      ["GET", `${path}?owner_user_id=user-2`, undefined],
+      ["POST", path, JSON.stringify({ owner_user_id: "user-2", week_number: 2 })],
+      ["DELETE", `${path}/user-2/2`, undefined]
+    ]);
   });
 
   it("records a commissioner's change to a player's Weekly Add week and returns the pool row", async () => {

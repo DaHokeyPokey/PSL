@@ -4,6 +4,7 @@ import {
   type ChangeEvent,
   type DragEvent,
   type FormEvent,
+  type MouseEvent,
   type ReactNode,
   useEffect,
   useRef,
@@ -35,6 +36,7 @@ import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionCont
 import { countLabel } from "../../app/formatCount";
 import { formatLogTime, formatOptionalDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
+import { openViewerWindow } from "../../app/viewerWindows";
 import { MagicSymbol } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
@@ -76,7 +78,8 @@ const NOTIFICATION_HEADINGS: Record<NotificationType, string> = {
   season_invite: "Invite",
   season_rules_updated: "Rules updated",
   season_settings_updated: "Season settings",
-  system: "PSL"
+  system: "PSL",
+  weekly_add_reopened: "Weekly Add"
 };
 
 // US zones first, then every other zone this browser knows.
@@ -1506,7 +1509,7 @@ function notificationSubject(notification: SeasonNotification): string {
 }
 
 // What happened, as [what the sender did, the words with no sender] (#697, AID-673). match_result_entered,
-// match_result and playoffs carry several events, told apart only by their stored titles (the keys migration 0039
+// match_result, playoffs and weekly_add_reopened carry several events, told apart only by their stored titles (the keys migration 0039
 // matched on), so they have a phrase per title.
 type NotificationPhrase = [action: string, withoutSender: string];
 const NOTIFICATION_PHRASES: Partial<Record<NotificationType, NotificationPhrase | Record<string, NotificationPhrase>>> = {
@@ -1534,7 +1537,11 @@ const NOTIFICATION_PHRASES: Partial<Record<NotificationType, NotificationPhrase 
   },
   season_finalized: ["finalized the season", "The season was finalized"],
   season_settings_updated: ["changed the pack totals", "The pack totals changed"],
-  season_rules_updated: ["updated the rules", "The rules were updated"]
+  season_rules_updated: ["updated the rules", "The rules were updated"],
+  weekly_add_reopened: {
+    "Weekly Add reopened": ["reopened your Weekly Add", "Your Weekly Add was reopened"],
+    "Weekly Add closed": ["closed your Weekly Add", "Your Weekly Add was closed"]
+  }
 };
 const MATCH_TIME_SET: NotificationPhrase = ["set a match time", "A match time was set"];
 const MATCH_TIME_CLEARED: NotificationPhrase = ["cleared a match time", "A match time was cleared"];
@@ -1569,14 +1576,14 @@ function notificationSender(notification: SeasonNotification): string {
   return notification.actorName ?? "PSL";
 }
 
-// The page a notification is about: its match, its bracket, or its season.
+// The page a notification is about: its match, its bracket, its season, or the player's Weekly Add.
 function NotificationActionLink({ notification }: { notification: SeasonNotification }) {
   if (!notification.seasonId) {
     return null;
   }
   const season = `/seasons/${encodeURIComponent(notification.seasonId)}`;
   const resource = notification.resourceId ? encodeURIComponent(notification.resourceId) : null;
-  let action: { label: string; to: string } | null = null;
+  let action: { label: string; onClick?: (event: MouseEvent) => void; to: string } | null = null;
   if (notification.resourceType === "season_match" && resource) {
     action = { label: "Open match", to: `${season}/matches/${resource}` };
   } else if (notification.type === "playoffs" && resource) {
@@ -1588,10 +1595,23 @@ function NotificationActionLink({ notification }: { notification: SeasonNotifica
     notification.type === "season_settings_updated"
   ) {
     action = { label: "View season", to: season };
+  } else if (notification.type === "weekly_add_reopened") {
+    const week = notification.metadata.weekNumber;
+    // The week in the Weekly Add's own window; on a phone or with pop-ups blocked, the season page and its Weekly Add.
+    action = {
+      label: "Open Weekly Add",
+      onClick: (event) => {
+        const path = `/window${season}/weekly-add${typeof week === "number" ? `?week=${week}` : ""}`;
+        if (openViewerWindow("weekly-add", path) === "window") {
+          event.preventDefault();
+        }
+      },
+      to: season
+    };
   }
   return action ? (
     <div className="psl-profile-notification-actions">
-      <Link className="button psl-vault-action-button" to={action.to}>
+      <Link className="button psl-vault-action-button" onClick={action.onClick} to={action.to}>
         {action.label}
       </Link>
     </div>

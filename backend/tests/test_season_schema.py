@@ -117,6 +117,8 @@ def test_season_enums_match_approved_beta_states() -> None:
         "season_settings_updated",
         # A result entered, edited or withdrawn (#498).
         "match_result_entered",
+        # A Weekly Add week reopened for the player, or closed again (#871).
+        "weekly_add_reopened",
     }
     assert {kind.value for kind in SeasonResultSubmissionKind} == {"entry", "confirm", "dispute"}
     assert {status.value for status in NotificationStatus} == {"unread", "read", "archived"}
