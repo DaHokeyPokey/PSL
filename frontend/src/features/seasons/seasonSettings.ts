@@ -27,3 +27,22 @@ export function numberField(value: string, fallback: number, min = 1): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
+
+// The server's date-order rules a settings form breaks, in its words (_validate_settings, seasons/shared.py), each on
+// the later date of its pair and in page order. A blank date breaks none. Create a Season and Manage Season (#727).
+export function seasonDateErrors(
+  dates: Record<"playoffEndDate" | "playoffStartDate" | "seasonEndDate" | "seasonStartDate", string>
+): Partial<typeof dates> {
+  const { playoffEndDate, playoffStartDate, seasonEndDate, seasonStartDate } = dates;
+  const errors: Partial<typeof dates> = {};
+  if (seasonStartDate && seasonEndDate && seasonEndDate < seasonStartDate) {
+    errors.seasonEndDate = "Season end date must be on or after season start date.";
+  }
+  if (seasonEndDate && playoffStartDate && playoffStartDate <= seasonEndDate) {
+    errors.playoffStartDate = "Playoff start date must be after regular season end date.";
+  }
+  if (playoffStartDate && playoffEndDate && playoffEndDate < playoffStartDate) {
+    errors.playoffEndDate = "Playoff end date must be on or after playoff start date.";
+  }
+  return errors;
+}

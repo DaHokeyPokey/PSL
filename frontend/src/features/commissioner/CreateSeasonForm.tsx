@@ -13,7 +13,7 @@ import {
   type CreateSeasonDefaults,
   createSeason,
   deleteSeasonDraft,
-  listCommissionerDraftSeasons,
+  loadAllCommissionerDraftSeasons,
   loadCreateSeasonDefaults,
   publishSeason,
   saveSeasonRules,
@@ -23,7 +23,7 @@ import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary } from "../playoffs/playoffFormat";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
+import { numberField, SEASON_SETTING_DEFAULTS, seasonDateErrors } from "../seasons/seasonSettings";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
 
 interface CreateSeasonFormState {
@@ -75,7 +75,6 @@ const DEFAULT_FORM: CreateSeasonFormState = {
   playoffSlots: String(SEASON_SETTING_DEFAULTS.playoffSlots),
   rulesText: ""
 };
-const PLAYOFF_DATE_ORDER_ERROR = "Playoff start date must be after regular season end date.";
 const SEASON_START_WEEK_DAY_ERROR = "The season must start on its week start day.";
 const INITIAL_PACKS_ERROR = "Initial pack count cannot exceed season packs.";
 const ADDITIONAL_PACKS_ERROR = "Additional set packs require an additional set.";
@@ -90,7 +89,9 @@ type PublishCheck =
   | "seasonEndDate"
   | "playoffStartDate"
   | "playoffEndDate"
-  | "playoffOrder";
+  | "seasonOrder"
+  | "playoffOrder"
+  | "playoffEndOrder";
 
 interface FormProblem {
   check: PublishCheck;
@@ -98,7 +99,7 @@ interface FormProblem {
 }
 
 // Before you can publish (#688): a row per check publishFormProblems runs; Go moves to the field labelled `field`.
-// The rule row is the playoff date order; an ifUnmet row is a pack setting, listed only while the form refuses it.
+// The rule rows are the date orders (#727); an ifUnmet row is a pack setting, listed only while the form refuses it.
 const PUBLISH_CHECKLIST: Array<{ check: PublishCheck; field: string; kind?: "ifUnmet" | "rule"; label: string }> = [
   { check: "name", field: "Season name", label: "Season name" },
   { check: "primarySet", field: "Primary deck set", label: "Primary deck set" },
@@ -110,10 +111,22 @@ const PUBLISH_CHECKLIST: Array<{ check: PublishCheck; field: string; kind?: "ifU
   { check: "initialPacks", field: "Initial pack count", kind: "ifUnmet", label: INITIAL_PACKS_ERROR },
   { check: "additionalPacks", field: "Additional sets", kind: "ifUnmet", label: ADDITIONAL_PACKS_ERROR },
   {
+    check: "seasonOrder",
+    field: "Regular season end date",
+    kind: "rule",
+    label: "The season ends on or after its start date."
+  },
+  {
     check: "playoffOrder",
     field: "Playoff start date",
     kind: "rule",
     label: "Playoffs start after the regular season ends."
+  },
+  {
+    check: "playoffEndOrder",
+    field: "Playoff end date",
+    kind: "rule",
+    label: "Playoffs end on or after their start date."
   }
 ];
 const CHECK_STATUS = {
@@ -207,12 +220,10 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
   const canPublishSeason =
     session.status === "authenticated" &&
     hasPermission(session.user.permissions, "season_lifecycle.write");
-  const publishValidationError = validatePublishForm(form, activeDraft);
+  const dateErrors = seasonDateErrors(form);
   const unmetPublishChecks = publishFormProblems(form, activeDraft).map((problem) => problem.check);
-  const isFormReadyToPublish = publishValidationError === null;
-  const publishReadinessError =
-    seasonStartWeekDayError(form, activeDraft) ??
-    (publishValidationError === PLAYOFF_DATE_ORDER_ERROR ? publishValidationError : null);
+  const isFormReadyToPublish = unmetPublishChecks.length === 0;
+  const publishReadinessError = seasonStartWeekDayError(form, activeDraft);
   const isBusy = isSaving || isPublishing || isDeletingDraft;
 
   // Goes on a render after a publish, once the cleared form no longer holds the leave warning.
@@ -248,10 +259,11 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
 
   useEffect(() => {
     let isMounted = true;
-    void listCommissionerDraftSeasons()
-      .then((response) => {
+    void loadAllCommissionerDraftSeasons()
+      .then((loaded) => {
         if (isMounted) {
-          setDrafts(response.items);
+          // A draft saved while the pages loaded stays first, and none is listed twice (#727).
+          setDrafts((current) => [...current, ...loaded].reduceRight<SeasonDetail[]>(upsertDraft, []));
           setSelectedDraftId("");
           setDraftError(null);
         }
@@ -391,12 +403,12 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
     }
   }
 
-  function handleReloadDraft(draft: SeasonDetail) {
+  // Opens a loaded draft, or the one just saved (#727), in the form.
+  function openDraft(draft: SeasonDetail) {
     activeDraftIdRef.current = draft.id;
     setActiveDraftId(draft.id);
     setActiveDraftName(draft.name);
     setSelectedDraftId("");
-    setHasEditedPlayoffStartDate(false);
     setForm(formFromSeason(draft));
     setPrimarySetSearchQuery("");
     setPrimarySetSearchResults(null);
@@ -416,7 +428,11 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
         confirmLabel: "Load draft",
         danger: isFormDirty,
         message: `Load draft ${draft.name}? It replaces what's in the form now.`,
-        run: () => handleReloadDraft(draft),
+        run: () => {
+          // A save keeps this, so a playoff start set by hand stays set by hand (#727).
+          setHasEditedPlayoffStartDate(false);
+          openDraft(draft);
+        },
         success: `Draft ${draft.name} loaded.`,
         title: "Load draft"
       });
@@ -542,6 +558,14 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
     }
 
     setError(null);
+    // A wrong date says why next to its field, so a refused save only moves there (#727).
+    const wrongDate = event.currentTarget.querySelector<HTMLElement>('[type="date"][aria-invalid="true"]');
+    if (wrongDate) {
+      setOpenSetPicker(null);
+      wrongDate.focus();
+      return;
+    }
+
     confirmAction({
       confirmLabel: "Save draft",
       message: `Save the draft ${form.name.trim()}?`,
@@ -550,7 +574,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
         try {
           const savedSeason = await persistDraft();
           setDrafts((current) => upsertDraft(current, savedSeason));
-          resetFormState();
+          openDraft(savedSeason);
           return undefined;
         } catch (caught) {
           throw caught instanceof RulesNotSavedError
@@ -720,7 +744,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
 
             <div className="psl-create-season-publish-panel">
               <p className="heading">Draft status</p>
-              <p>{activeDraftName ? "Loaded saved draft" : "New season draft"}</p>
+              <p>{activeDraftName ? "Editing a saved draft" : "New season draft"}</p>
             </div>
           </aside>
 
@@ -831,6 +855,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
                 />
                 <DateField
                   className="psl-create-season-span-4"
+                  error={dateErrors.seasonEndDate}
                   label="Regular season end date"
                   onChange={handleSeasonEndDateChange}
                   required
@@ -895,6 +920,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
               <div className="psl-create-season-row-grid psl-create-season-three-column-grid">
                 <DateField
                   className="psl-create-season-span-4"
+                  error={dateErrors.playoffStartDate}
                   label="Playoff start date"
                   onChange={handlePlayoffStartDateChange}
                   required
@@ -902,6 +928,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
                 />
                 <DateField
                   className="psl-create-season-span-4"
+                  error={dateErrors.playoffEndDate}
                   label="Playoff end date"
                   onChange={(value) => updateField("playoffEndDate", value)}
                   required
@@ -1017,6 +1044,7 @@ function checklistRowStatus(
 
 function DateField({
   className = "",
+  error,
   help,
   label,
   onChange,
@@ -1024,6 +1052,7 @@ function DateField({
   value
 }: {
   className?: string;
+  error?: string;
   help?: string;
   label: string;
   onChange: (value: string) => void;
@@ -1031,12 +1060,14 @@ function DateField({
   value: string;
 }) {
   const helpId = useId();
+  const errorId = useId();
   return (
     <label className={`field psl-create-season-field ${className}`.trim()}>
       <RequiredLabel required={required}>{label}</RequiredLabel>
       <span className="control">
         <input
-          aria-describedby={help ? helpId : undefined}
+          aria-describedby={[help && helpId, error && errorId].filter(Boolean).join(" ") || undefined}
+          aria-invalid={error ? true : undefined}
           aria-label={label}
           className="input"
           onChange={(event) => onChange(event.target.value)}
@@ -1047,6 +1078,11 @@ function DateField({
       {help ? (
         <span className="help" id={helpId}>
           {help}
+        </span>
+      ) : null}
+      {error ? (
+        <span className="help is-danger" id={errorId}>
+          {error}
         </span>
       ) : null}
     </label>
@@ -1475,8 +1511,15 @@ function publishFormProblems(form: CreateSeasonFormState, stored?: SeasonDetail)
   if (!form.playoffEndDate) {
     problems.push({ check: "playoffEndDate", message: "Playoff end date is required before publishing." });
   }
-  if (form.seasonEndDate && form.playoffStartDate && form.playoffStartDate <= form.seasonEndDate) {
-    problems.push({ check: "playoffOrder", message: PLAYOFF_DATE_ORDER_ERROR });
+  const dateErrors = seasonDateErrors(form);
+  if (dateErrors.seasonEndDate) {
+    problems.push({ check: "seasonOrder", message: dateErrors.seasonEndDate });
+  }
+  if (dateErrors.playoffStartDate) {
+    problems.push({ check: "playoffOrder", message: dateErrors.playoffStartDate });
+  }
+  if (dateErrors.playoffEndDate) {
+    problems.push({ check: "playoffEndOrder", message: dateErrors.playoffEndDate });
   }
   return problems;
 }
