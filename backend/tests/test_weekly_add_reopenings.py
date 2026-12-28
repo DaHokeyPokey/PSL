@@ -1,4 +1,5 @@
-"""A commissioner reopens a player's locked Weekly Add week, and closes it again (#871).
+"""A commissioner reopens a player's locked Weekly Add week, and closes it again (#871); and a
+week that opens again by itself (#877).
 
 Two saves or two commissioners at once need PostgreSQL's locks:
 tests/integration/test_postgres_weekly_add_reopenings.py.
@@ -24,7 +25,7 @@ from app.main import app
 from app.modules.audit.models import AuditLog
 from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole
-from app.modules.cards.models import CardFinish
+from app.modules.cards.models import CardFinish, CardPrinting
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Notification,
@@ -41,7 +42,12 @@ from app.modules.seasons.models import (
 )
 from app.modules.users.models import User
 from app.modules.vault import services as vault_services
-from app.modules.vault.models import SeasonCardPoolEntry, SeasonWeeklyAddReopening
+from app.modules.vault.models import (
+    ProfileVaultEntry,
+    SeasonCardPoolEntry,
+    SeasonCardPoolWeeklyIntakeEntry,
+    SeasonWeeklyAddReopening,
+)
 from app.modules.vault.services import (
     CardPoolForbiddenError,
     CardPoolNotFoundError,
@@ -51,6 +57,7 @@ from tests.support.season_api_fixtures import _create_cancel_cleanup_sqlite_tabl
 from tests.test_card_pool_api import (
     _add_match,
     _bye_world,
+    _card_record,
     _participant,
     _result_rows,
     _save_weekly_add,
@@ -192,14 +199,18 @@ def _picks(world: SimpleNamespace, player: str, week_number: int) -> list[int]:
     return [item.quantity for item in submission.items]
 
 
-def _save(
-    world: SimpleNamespace, player: str, week_number: int, quantity: int, *, saved: int = 0
+_Picks = dict[tuple[uuid.UUID, CardFinish], int]
+
+
+def _save_picks(
+    world: SimpleNamespace,
+    player: str,
+    week_number: int,
+    picks: _Picks,
+    *,
+    saved: _Picks | None = None,
+    now: datetime = _NOW,
 ) -> vault_services.WeeklySubmission:
-    """Saves that many copies of the world's card as the week's picks, over the saved ones."""
-
-    def items(count: int) -> dict[tuple[uuid.UUID, CardFinish], int]:
-        return {(world.card.id, CardFinish.NONFOIL): count} if count else {}
-
     return asyncio.run(
         vault_services.upsert_weekly_submission(
             world.db,
@@ -208,43 +219,46 @@ def _save(
             week_number=week_number,
             items=[
                 {"card_printing_id": card_id, "finish": finish, "quantity": count}
-                for (card_id, finish), count in items(quantity).items()
+                for (card_id, finish), count in picks.items()
             ],
-            version=vault_services.weekly_submission_version(items(saved)),
-            now=_NOW,
+            version=vault_services.weekly_submission_version(saved or {}),
+            now=now,
         )
     )
+
+
+def _save(
+    world: SimpleNamespace, player: str, week_number: int, quantity: int, *, saved: int = 0
+) -> vault_services.WeeklySubmission:
+    """Saves that many copies of the world's card as the week's picks, over the saved ones."""
+
+    def picks(count: int) -> _Picks:
+        return {(world.card.id, CardFinish.NONFOIL): count} if count else {}
+
+    return _save_picks(world, player, week_number, picks(quantity), saved=picks(saved))
 
 
 def _save_in_round_one(world: SimpleNamespace, copies: dict[CardFinish, int]) -> None:
     """B's Week 1 picks of the world's card, saved before the week locks."""
-    asyncio.run(
-        vault_services.upsert_weekly_submission(
-            world.db,
-            season_id=world.season.id,
-            actor_user_id=world.players["b"],
-            week_number=2,
-            items=[
-                {"card_printing_id": world.card.id, "finish": finish, "quantity": count}
-                for finish, count in copies.items()
-            ],
-            version=vault_services.weekly_submission_version({}),
-            now=_IN_ROUND_ONE,
-        )
-    )
+    picks = {(world.card.id, finish): count for finish, count in copies.items()}
+    _save_picks(world, "b", 2, picks, now=_IN_ROUND_ONE)
 
 
 def _correct(
-    world: SimpleNamespace, quantity: int, finish: CardFinish = CardFinish.NONFOIL
+    world: SimpleNamespace,
+    quantity: int,
+    finish: CardFinish = CardFinish.NONFOIL,
+    *,
+    card: CardPrinting | None = None,
 ) -> None:
-    """Boss sets how many copies of the world's card B's pool has."""
+    """Boss sets how many copies of the card, the world's by default, B's pool has."""
     asyncio.run(
         vault_services.update_card_pool_entry(
             world.db,
             season_id=world.season.id,
             actor_user_id=world.players["boss"],
             owner_user_id=world.players["b"],
-            card_printing_id=world.card.id,
+            card_printing_id=(card or world.card).id,
             finish=finish,
             quantity=quantity,
             now=_NOW,
@@ -284,17 +298,34 @@ def _change_finish(world: SimpleNamespace, from_finish: CardFinish, to_finish: C
     )
 
 
+def _pool_by_finish(world: SimpleNamespace) -> dict[CardFinish, int]:
+    """B's copies of the world's card in each finish."""
+    rows = world.db.session.execute(
+        select(SeasonCardPoolEntry.finish, SeasonCardPoolEntry.quantity).where(
+            SeasonCardPoolEntry.user_id == world.players["b"],
+            SeasonCardPoolEntry.card_printing_id == world.card.id,
+        )
+    )
+    return {finish: quantity for finish, quantity in rows}
+
+
 def _pool(world: SimpleNamespace) -> int:
     """The nonfoil copies of the world's card in B's pool."""
-    return (
-        world.db.session.scalar(
-            select(SeasonCardPoolEntry.quantity).where(
-                SeasonCardPoolEntry.user_id == world.players["b"],
-                SeasonCardPoolEntry.finish == CardFinish.NONFOIL,
-            )
-        )
-        or 0
+    return _pool_by_finish(world).get(CardFinish.NONFOIL, 0)
+
+
+def _new_card(world: SimpleNamespace, number: str) -> CardPrinting:
+    """Another card of the season's set, named after its collector number."""
+    card = _card_record(
+        world.card.set_id,
+        name=f"Card {number}",
+        search_name=f"card {number}",
+        collector_number=number,
+        cmc=None,
     )
+    world.db.session.add(card)
+    world.db.session.commit()
+    return card
 
 
 def _enter_win(world: SimpleNamespace, match: SeasonMatch) -> None:
@@ -584,9 +615,13 @@ def test_only_a_reopened_week_closes() -> None:
     assert len(_audits(world)) == 2
 
 
-def _reset_round_one(world: SimpleNamespace) -> None:
+def _reset_match(world: SimpleNamespace, match: SeasonMatch) -> None:
     for model in (SeasonResultSubmission, SeasonMatchResult):
-        world.db.session.execute(delete(model).where(model.match_id == world.round_one_match.id))
+        world.db.session.execute(delete(model).where(model.match_id == match.id))
+
+
+def _reset_round_one(world: SimpleNamespace) -> None:
+    _reset_match(world, world.round_one_match)
     world.db.session.commit()
 
 
@@ -731,6 +766,22 @@ def test_a_reset_result_leaves_a_reopened_weeks_copies_kept(
     assert (_pool(world), _picks(world, "b", 3), _deck_copies(world)) == (1, [1], 1)
 
 
+@_each_way_to_take_a_copy
+def test_a_reset_result_leaves_only_a_reopened_weeks_spare_copies_free(
+    take_copy: Any, refusals: Any
+) -> None:
+    # Weeks 1 and 2 need two of the three copies (AID-859).
+    world = _world()
+    _same_card_twice(world, week_two_locks=True)
+    _correct(world, 3)
+    _reset_round_one(world)
+
+    take_copy(world)
+
+    assert _pool(world) == 2
+    assert _refused(take_copy, world) == refusals[1]
+
+
 @pytest.mark.parametrize("week_two_locks", [False, True], ids=["Week 2 open", "Week 2 locked"])
 @_each_way_to_take_a_copy
 def test_closing_a_reopened_week_frees_its_copies_while_its_result_is_reset(
@@ -866,6 +917,234 @@ def test_a_pick_missing_from_another_week_keeps_no_other_week_closed() -> None:
 
     # Week 2's nonfoil is gone; Week 1's own foil is still in the pool.
     assert [row.week_number for row in _reopen(world, "b", 2).reopenings] == [2]
+
+
+# A week that opens again by itself, or an open week beside a locked one, after a card was
+# corrected: its save takes no copy another week's picks need (#877).
+
+
+def _move_match(world: SimpleNamespace, match: SeasonMatch) -> None:
+    match.agreed_match_date = date(2026, 6, 27)
+
+
+def _cancel_match(world: SimpleNamespace, match: SeasonMatch) -> None:
+    match.status = SeasonMatchStatus.CANCELLED
+
+
+def _lock_and_unlock_week_two(
+    world: SimpleNamespace, while_locked: Any, unlock: Any = _move_match
+) -> None:
+    """Runs while_locked with B's Week 2 (stored week 3) locked by their playoff match."""
+    agreed: dict[str, Any] = (
+        {"entered_winner": "b"} if unlock is _reset_match else {"agreed_on": date(2026, 6, 19)}
+    )
+    match = _add_match(world, ("b", "c"), 4, playoff=True, **agreed)
+    assert 3 in _weeks(world, "b")[1]
+    while_locked(world)
+    unlock(world, match)
+    world.db.session.commit()
+    open_weeks, locked_weeks = _weeks(world, "b")
+    assert (list(open_weeks), 2 in locked_weeks) == ([3], True)
+
+
+def _save_both_weeks(world: SimpleNamespace, *, week_one: bool = True) -> None:
+    """B's Week 2 lists one nonfoil copy, and so does their locked Week 1 if asked."""
+    if week_one:
+        _save_in_round_one(world, {CardFinish.NONFOIL: 1})
+    _enter_win(world, world.next_match)
+    _save(world, "b", 3, 1)
+
+
+def _to_foil(world: SimpleNamespace) -> None:
+    _change_finish(world, CardFinish.NONFOIL, CardFinish.FOIL)
+
+
+def _to_nonfoil(world: SimpleNamespace) -> None:
+    _change_finish(world, CardFinish.FOIL, CardFinish.NONFOIL)
+
+
+def _everything(world: SimpleNamespace) -> list[list[Any]]:
+    """Every stored value of the pools, the picks, the Vaults, the season decks and the audits."""
+    return [
+        list(world.db.session.execute(select(model.__table__).order_by(model.id)).all())
+        for model in (
+            SeasonCardPoolEntry,
+            SeasonCardPoolWeeklyIntakeEntry,
+            ProfileVaultEntry,
+            SeasonDeck,
+            SeasonDeckCard,
+            AuditLog,
+        )
+    ]
+
+
+def _refused_save(world: SimpleNamespace, picks: _Picks, *, saved: _Picks) -> str:
+    """The text that refuses B's Week 2 save, which changes nothing."""
+    before = _everything(world)
+    refused = _refusal(_save_picks, world, "b", 3, picks, saved=saved)
+    assert (refused.status_code, refused.code) == (422, "weekly_add_picks_not_in_pool")
+    assert _everything(world) == before
+    return refused.message
+
+
+def _put_back_first(*cards: str) -> str:
+    return (
+        f"Your Season Pool has fewer copies of {' and '.join(cards)} than your Weekly Adds list. "
+        "Ask the commissioner to put the missing copies back in Card pool corrections, then change "
+        "or remove the pick."
+    )
+
+
+def _change_back_first(*cards: str) -> str:
+    return (
+        f"Your Season Pool now has copies of {' and '.join(cards)} in another finish. Change the "
+        "finish back there, then change or remove the pick."
+    )
+
+
+_NONFOIL_CARD = "Test Card (TST 42, nonfoil)"
+
+
+@pytest.mark.parametrize("week_one", [True, False], ids=["in both weeks", "in Week 2 only"])
+@pytest.mark.parametrize(
+    "take_copy",
+    [lambda world: _correct(world, _pool(world) - 1), lambda world: _adjust(world, -1)],
+    ids=["set quantity", "weekly adjustment"],
+)
+@pytest.mark.parametrize(
+    "unlock",
+    [_move_match, _cancel_match, _reset_match],
+    ids=["agreed time moved", "match cancelled", "result reset"],
+)
+def test_an_unlocked_week_cannot_remove_a_pick_whose_copy_was_taken_out(
+    unlock: Any, take_copy: Any, week_one: bool
+) -> None:
+    world = _world()
+    _save_both_weeks(world, week_one=week_one)
+    _add_deck(world, 1)
+    _lock_and_unlock_week_two(world, take_copy, unlock)
+    pick = {(world.card.id, CardFinish.NONFOIL): 1}
+
+    assert _refused_save(world, {}, saved=pick) == _put_back_first(_NONFOIL_CARD)
+    assert _pool(world) == int(week_one)
+
+    # With the copy back, the same removal saves and leaves Week 1 its own.
+    _correct(world, _pool(world) + 1)
+    _save(world, "b", 3, 0, saved=1)
+    assert (_pool(world), _picks(world, "b", 3)) == (int(week_one), [])
+    assert (_picks(world, "b", 2), _deck_copies(world)) == (([1], 1) if week_one else ([], 0))
+
+
+def test_an_open_week_cannot_take_the_copy_of_a_locked_week() -> None:
+    # A correction leaves the open week's picks in the pool, not the locked week's too (#537).
+    world = _world()
+    _save_both_weeks(world)
+    _correct(world, 1)
+
+    refused = _refused_save(world, {}, saved={(world.card.id, CardFinish.NONFOIL): 1})
+
+    assert refused == _put_back_first(_NONFOIL_CARD)
+
+
+def test_a_pick_whose_only_copy_changed_finish_goes_once_the_finish_is_changed_back() -> None:
+    world = _world()
+    _save_both_weeks(world, week_one=False)
+    _lock_and_unlock_week_two(world, _to_foil)
+    pick = {(world.card.id, CardFinish.NONFOIL): 1}
+
+    assert _refused_save(world, {}, saved=pick) == _change_back_first(_NONFOIL_CARD)
+    # Moved to the finish the copy has now, the pick would still need a nonfoil one to give up.
+    foil_pick = {(world.card.id, CardFinish.FOIL): 1}
+    assert _refused_save(world, foil_pick, saved=pick) == _change_back_first(_NONFOIL_CARD)
+
+    _to_nonfoil(world)
+    _save(world, "b", 3, 0, saved=1)
+    assert (_pool(world), _picks(world, "b", 3)) == (0, [])
+
+
+def test_a_finish_change_alone_leaves_a_pick_the_copy_of_its_own_finish() -> None:
+    world = _world()
+    _save_both_weeks(world)
+    _lock_and_unlock_week_two(world, _to_foil)
+
+    _save(world, "b", 3, 0, saved=1)
+
+    # Week 1 keeps the copy that is foil now.
+    assert _pool_by_finish(world) == {CardFinish.FOIL: 1}
+
+
+def test_a_card_added_by_mistake_goes_again_beside_a_locked_weeks_changed_finish() -> None:
+    world = _world()
+    _save_in_round_one(world, {CardFinish.NONFOIL: 1})
+    _enter_win(world, world.next_match)
+    _to_foil(world)
+
+    _save(world, "b", 3, 1)
+    _save(world, "b", 3, 0, saved=1)
+
+    assert _pool_by_finish(world) == {CardFinish.FOIL: 1}
+
+
+def test_the_rest_of_a_week_saves_while_one_pick_has_no_copy() -> None:
+    world = _world()
+    other, third = (_new_card(world, number) for number in ("43", "44"))
+    short = (world.card.id, CardFinish.NONFOIL)
+    saved = {short: 1, (other.id, CardFinish.NONFOIL): 3}
+    _enter_win(world, world.next_match)
+    _save_picks(world, "b", 3, saved)
+    _lock_and_unlock_week_two(world, lambda world: _correct(world, 0))
+
+    # One card lowered, one moved to foil and one added.
+    changed = {
+        short: 1,
+        (other.id, CardFinish.NONFOIL): 1,
+        (other.id, CardFinish.FOIL): 1,
+        (third.id, CardFinish.NONFOIL): 1,
+    }
+    _save_picks(world, "b", 3, changed, saved=saved)
+    assert _pool(world) == 0
+    assert sorted(_picks(world, "b", 3)) == [1, 1, 1, 1]
+    # Another copy of the short card can be added too.
+    _save_picks(world, "b", 3, changed | {short: 2}, saved=changed)
+    assert _pool(world) == 1
+
+
+def test_a_pick_moved_to_another_finish_still_needs_the_missing_copy_to_go() -> None:
+    # The move keeps the printing's copies, so it saves; the pick can't leave by way of it.
+    world = _world()
+    _save_both_weeks(world)
+    _lock_and_unlock_week_two(world, lambda world: _correct(world, 1))
+    nonfoil, foil = (
+        {(world.card.id, finish): 1} for finish in (CardFinish.NONFOIL, CardFinish.FOIL)
+    )
+
+    _save_picks(world, "b", 3, foil, saved=nonfoil)
+
+    assert _pool_by_finish(world) == {CardFinish.FOIL: 1}
+    # It is Week 1's nonfoil copy that is missing.
+    assert _refused_save(world, {}, saved=foil) == _put_back_first(_NONFOIL_CARD)
+
+
+def test_one_refusal_names_every_card_with_its_way_out() -> None:
+    world = _world()
+    cards = [_new_card(world, number) for number in ("43", "44")]
+    saved = {(card.id, CardFinish.NONFOIL): 1 for card in (world.card, *cards)}
+    _enter_win(world, world.next_match)
+    _save_picks(world, "b", 3, saved)
+
+    def take_copies(world: SimpleNamespace) -> None:
+        _to_foil(world)
+        for card in cards:
+            _correct(world, 0, card=card)
+
+    _lock_and_unlock_week_two(world, take_copies)
+
+    assert _refused_save(world, {}, saved=saved) == " ".join(
+        (
+            _put_back_first("Card 43 (TST 43, nonfoil)", "Card 44 (TST 44, nonfoil)"),
+            _change_back_first(_NONFOIL_CARD),
+        )
+    )
 
 
 @pytest.mark.parametrize("service", [_reopen, _close, _list], ids=["reopen", "close", "list"])
