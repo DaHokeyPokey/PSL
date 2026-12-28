@@ -689,7 +689,11 @@ async def _export_file(
         season_id=season_id,
         request_id=request_id_from_request(request),
         # The format and size only: never card names or file content (AID-491).
-        metadata={"format": export_format.value, "row_count": len(rows), **(target or {})},
+        metadata={
+            "format": export_format.value,
+            "row_count": exported.row_count,
+            **(target or {}),
+        },
     )
     await db.commit()
     return Response(

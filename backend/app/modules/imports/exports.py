@@ -5,7 +5,10 @@ file. Nothing here reads the database: the export routes pass the rows they read
 the vault and deck services.
 
 - PSL CSV and Excel: the columns the CSV import reads (`csv_parser._FIELD_ALIASES`), so a
-  PSL export re-imports through the import preview; decks add a Section column.
+  PSL export re-imports through the import preview; decks add a Section column. A quantity
+  over the import's row limit (`limits.MAX_ROW_QUANTITY`) takes several rows, which the
+  import sums (#816). No copy is dropped: a file past `limits.MAX_ROWS` is still written,
+  and the import refuses it whole.
 - Moxfield and Archidekt: for a collection, a CSV in the layout the CSV import reads
   (Moxfield's own collection export header; Archidekt's plain columns); for a deck, the
   deck text `text_parser` reads (`1 Name (SET) 123`, `1x Name (set) 123`). Not checked
@@ -31,6 +34,7 @@ from openpyxl import Workbook
 
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks.profile_decks import ProfileDeckCardGroupResult
+from app.modules.imports import limits
 
 
 class ExportFormat(StrEnum):
@@ -75,6 +79,8 @@ class ExportFile:
     filename: str
     media_type: str
     content: bytes
+    # Data rows (deck text: lines) in the file, without its header.
+    row_count: int
 
 
 def deck_rows(groups: Iterable[ProfileDeckCardGroupResult]) -> list[ExportRow]:
@@ -132,24 +138,29 @@ def build_export(
     """Write `rows` as one file named after `title`; `deck` picks the deck layouts."""
     stem = _filename_stem(title)
     if export_format is ExportFormat.XLSX:
-        return ExportFile(f"{stem}.xlsx", _XLSX_TYPE, _xlsx(_psl_records(rows, deck=deck)))
+        records = _psl_records(rows, deck=deck)
+        return ExportFile(f"{stem}.xlsx", _XLSX_TYPE, _xlsx(records), len(records) - 1)
     if export_format is ExportFormat.CSV:
+        records = _psl_records(rows, deck=deck)
         # A BOM so Excel reads the CSV as UTF-8; the import strips it.
-        content = _csv(_psl_records(rows, deck=deck)).encode("utf-8-sig")
-        return ExportFile(f"{stem}.csv", _CSV_TYPE, content)
+        content = _csv(records).encode("utf-8-sig")
+        return ExportFile(f"{stem}.csv", _CSV_TYPE, content, len(records) - 1)
     site = export_format.value
     if deck:
-        lines = (
+        lines = [
             _moxfield_line(row) if export_format is ExportFormat.MOXFIELD else _archidekt_line(row)
             for row in rows
-        )
-        return ExportFile(f"{stem}-{site}.txt", _TEXT_TYPE, "".join(lines).encode("utf-8"))
+        ]
+        content = "".join(lines).encode("utf-8")
+        return ExportFile(f"{stem}-{site}.txt", _TEXT_TYPE, content, len(lines))
     if export_format is ExportFormat.MOXFIELD:
+        records = _moxfield_records(rows)
         # Moxfield quotes every field in its own export.
-        text = _csv(_moxfield_records(rows), quote_all=True)
+        text = _csv(records, quote_all=True)
     else:
-        text = _csv(_archidekt_records(rows))
-    return ExportFile(f"{stem}-{site}.csv", _CSV_TYPE, text.encode("utf-8"))
+        records = _archidekt_records(rows)
+        text = _csv(records)
+    return ExportFile(f"{stem}-{site}.csv", _CSV_TYPE, text.encode("utf-8"), len(records) - 1)
 
 
 def _filename_stem(title: str) -> str:
@@ -162,17 +173,18 @@ def _psl_records(rows: Sequence[ExportRow], *, deck: bool) -> list[list[str | in
     header: list[str | int] = [*_PSL_HEADER, "Section"] if deck else [*_PSL_HEADER]
     records = [header]
     for row in rows:
-        record: list[str | int] = [
-            row.quantity,
-            row.name,
-            row.set_code,
-            row.set_name,
-            row.collector_number,
-            row.finish.value if row.finish else "",
-            str(row.scryfall_id),
-        ]
-        # The label `section_from_label` reads as the main deck.
-        records.append([*record, "Mainboard"] if deck else record)
+        for written in range(0, row.quantity, limits.MAX_ROW_QUANTITY):
+            record: list[str | int] = [
+                min(row.quantity - written, limits.MAX_ROW_QUANTITY),
+                row.name,
+                row.set_code,
+                row.set_name,
+                row.collector_number,
+                row.finish.value if row.finish else "",
+                str(row.scryfall_id),
+            ]
+            # The label `section_from_label` reads as the main deck.
+            records.append([*record, "Mainboard"] if deck else record)
     return records
 
 

@@ -10,11 +10,16 @@ import csv
 import io
 import uuid
 import zipfile
+from collections import Counter
+from dataclasses import replace
+from typing import cast
 
 import pytest
 from openpyxl import load_workbook
 
+from app.core.errors import ApiError
 from app.modules.cards.models import CardFinish
+from app.modules.imports import limits
 from app.modules.imports.csv_parser import parse_csv
 from app.modules.imports.dispatch import parse_import_source
 from app.modules.imports.domain import ImportKind, ParseResult, SourceSection
@@ -140,6 +145,92 @@ def test_a_psl_deck_export_keeps_every_card_in_the_main_deck(export_format: Expo
         ),
         (1, "Erase (Not the Urza's Legacy One)", ERASE.scryfall_id, None, SourceSection.MAINBOARD),
     ]
+
+
+@pytest.mark.parametrize("export_format", [ExportFormat.CSV, ExportFormat.XLSX])
+@pytest.mark.parametrize(
+    ("quantity", "foil_rows"),
+    [(10_000, [10_000]), (10_001, [10_000, 1]), (100_000, [10_000] * 10)],
+)
+def test_a_psl_export_splits_a_quantity_over_the_import_row_limit(
+    export_format: ExportFormat, quantity: int, foil_rows: list[int]
+) -> None:
+    # A Vault entry holds up to 100,000 copies, an import row 10,000 (#816).
+    exported = build_export(
+        (
+            replace(BOLT, quantity=quantity),
+            replace(BOLT, quantity=quantity - 1, finish=CardFinish.NONFOIL),
+            DELVER,
+        ),
+        export_format=export_format,
+        title="PSL Vault",
+        deck=False,
+    )
+
+    rows = _reimported(
+        parse_import_source(
+            kind=ImportKind.COLLECTION, data=exported.content, filename=exported.filename
+        )
+    )
+
+    copies = [(row[4], row[5], cast(int, row[0])) for row in rows]
+    assert [count for card, finish, count in copies if finish == "foil"] == foil_rows
+    assert max(count for _, _, count in copies) <= limits.MAX_ROW_QUANTITY
+    totals: Counter[tuple[object, object]] = Counter()
+    for card, finish, count in copies:
+        totals[card, finish] += count
+    assert totals == {
+        (BOLT.scryfall_id, "foil"): quantity,
+        (BOLT.scryfall_id, "nonfoil"): quantity - 1,
+        (DELVER.scryfall_id, "nonfoil"): 2,
+    }
+
+
+def test_a_psl_deck_export_splits_a_quantity_over_the_import_row_limit() -> None:
+    exported = build_export(
+        [replace(DECK_ROWS[0], quantity=10_001)],
+        export_format=ExportFormat.CSV,
+        title="Burn",
+        deck=True,
+    )
+
+    records = _csv_records(exported.content)[1:]
+    assert [(record[0], record[-1]) for record in records] == [
+        ("10000", "Mainboard"),
+        ("1", "Mainboard"),
+    ]
+
+
+@pytest.mark.parametrize("export_format", [ExportFormat.MOXFIELD, ExportFormat.ARCHIDEKT])
+def test_the_other_sites_files_keep_a_large_quantity_in_one_row(
+    export_format: ExportFormat,
+) -> None:
+    row = replace(BOLT, quantity=100_000)
+    collection = build_export([row], export_format=export_format, title="Vault", deck=False)
+    deck = build_export([row], export_format=export_format, title="Burn", deck=True)
+
+    assert [record[0] for record in _csv_records(collection.content)[1:]] == ["100000"]
+    assert len(deck.content.splitlines()) == 1
+    assert deck.content.startswith(b"100000")
+
+
+def test_an_export_past_the_import_row_count_keeps_every_copy_and_is_refused_whole() -> None:
+    # 1,001 full entries are 10,010 rows: the export writes them all, the import's cap decides.
+    exported = build_export(
+        [replace(BOLT, quantity=100_000)] * 1_001,
+        export_format=ExportFormat.CSV,
+        title="PSL Vault",
+        deck=False,
+    )
+
+    records = _csv_records(exported.content)[1:]
+    assert len(records) == 10_010
+    assert sum(int(record[0]) for record in records) == 100_100_000
+    with pytest.raises(ApiError) as refused:
+        parse_import_source(
+            kind=ImportKind.COLLECTION, data=exported.content, filename=exported.filename
+        )
+    assert refused.value.code == "import_row_limit_exceeded"
 
 
 def test_the_psl_csv_header_names_the_columns_the_import_reads() -> None:
