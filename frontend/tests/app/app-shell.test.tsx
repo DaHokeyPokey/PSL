@@ -15,6 +15,7 @@ import { AppRoutes } from "../../src/routes/AppRoutes";
 import {
   DESKTOP_VIEWPORT,
   PHONE_VIEWPORT,
+  browserCascade,
   browserCascadedValue,
   cascadedValue,
   cssRules,
@@ -5928,14 +5929,15 @@ describe("The navbar during the session check (#770)", () => {
   }
 
   function boxes(elements: Element[]): Array<Array<Array<string | undefined>>> {
-    return elements.map((element) =>
-      WIDTHS.map((width) =>
+    return elements.map((element) => {
+      const valueOf = browserCascade(element);
+      return WIDTHS.map((width) =>
         BOX_PROPERTIES.map((property) => {
-          const value = browserCascadedValue(element, property, [], { height: 844, width });
+          const value = valueOf(property, { height: 844, width });
           return value === "inherit" && INHERITED.has([property].flat().at(-1) ?? "") ? undefined : value;
         })
-      )
-    );
+      );
+    });
   }
 
   function holdEveryRequest() {

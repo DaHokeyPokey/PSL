@@ -14,7 +14,7 @@ This is the Progressive Sealed League React/Vite frontend. Architecture and app 
 
 Run from `frontend/`. On Windows/PowerShell, use `npm.cmd` because `npm.ps1` may be blocked by execution policy.
 
-CI and the Docker build use the Node major version in `frontend/.nvmrc`. With nvm-sh, `nvm use` reads it; with NVM for Windows, run `nvm use <installed 22.x version>`. Vitest also runs on newer Node because `tests/setup.ts` restores jsdom's `localStorage`, which Node 25+ hides behind its own global.
+CI and the Docker build use the Node major version in `frontend/.nvmrc`. With nvm-sh, `nvm use` reads it; with NVM for Windows, run `nvm use <installed 22.x version>`. The tests need 22.22.2 or a newer 22.x, because jsdom does. Vitest also runs on Node 24.15 or a newer 24.x, and on Node 26 or newer: `tests/setup.ts` restores jsdom's `localStorage`, which Node 25+ hides behind its own global.
 
 ```powershell
 npm.cmd install
