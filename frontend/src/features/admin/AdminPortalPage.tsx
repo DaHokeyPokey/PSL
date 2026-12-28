@@ -27,14 +27,14 @@ import {
   loadAdminRbacRoles,
   revokeAdminRbacRolePermission
 } from "../../api/admin";
-import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
 import { formatLogTime } from "../../app/formatTime";
 import { type AdminSectionId, canAccessAdminSection } from "../../auth/permissions";
 import { DisabledReason } from "../../components/DisabledReason";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
-import { AdminMembersSection } from "./AdminMembersSection";
+import { safeSeasonError } from "../seasons/seasonErrors";
+import { ADMIN_LOAD_ERROR, AdminMembersSection } from "./AdminMembersSection";
 import { AdminSyncPanel } from "./AdminSyncPage";
 
 interface AdminSectionConfig {
@@ -90,6 +90,14 @@ const ADMIN_SECTIONS: AdminSectionConfig[] = [
 
 // The server refuses a larger offset.
 const MAX_AUDIT_LOG_OFFSET = 10_000;
+
+const PERMISSION_CHANGE_ERROR = "We could not save this permission change. Try again.";
+
+const AUDIT_OUTCOME_TONES: Record<AdminAuditOutcome, string> = {
+  denied: "is-warning",
+  failed: "is-danger",
+  succeeded: "is-success"
+};
 
 const EMPTY_CREATE_ROLE_FORM: CreateRoleFormState = {
   description: "",
@@ -184,7 +192,7 @@ function AdminSectionNavItem({
 function AdminSectionContent({ canWrite, sectionId }: { canWrite: boolean; sectionId: AdminSectionId }) {
   switch (sectionId) {
     case "users":
-      return <AdminMembersSection canWrite={canWrite} formatError={safeAdminPortalError} />;
+      return <AdminMembersSection canWrite={canWrite} />;
     case "roles-permissions":
       return <RolesPermissionsSection canWrite={canWrite} />;
     case "scryfall-sync":
@@ -209,6 +217,8 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
     EMPTY_CREATE_ROLE_FORM
   );
   const [isCreatingRole, setIsCreatingRole] = useState(false);
+  // Roles that never loaded aren't "0 roles", even once the load error is gone.
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
@@ -225,11 +235,12 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
           setRoles(rolesResponse.roles);
           setPermissions(permissionsResponse.permissions);
           setSelectedRoleSlug((current) => current || rolesResponse.roles[0]?.slug || "");
+          setHasLoaded(true);
         }
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeAdminPortalError(caught));
+          setError(safeSeasonError(caught, ADMIN_LOAD_ERROR));
         }
       })
       .finally(() => {
@@ -282,7 +293,7 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
           setCreateRoleForm(EMPTY_CREATE_ROLE_FORM);
           return `Role ${role.displayName} created.`;
         } catch (caught) {
-          throw new Error(safeAdminPortalError(caught));
+          throw new Error(safeSeasonError(caught, "We could not save this role. Try again."));
         } finally {
           setIsCreatingRole(false);
         }
@@ -292,13 +303,13 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
   }
 
   // Runs a confirmed role change; a failure stays in the confirm step with the safe error.
-  async function mutate(change: () => Promise<string>): Promise<string> {
+  async function mutate(changeError: string, change: () => Promise<string>): Promise<string> {
     setIsMutating(true);
     setError(null);
     try {
       return await change();
     } catch (caught) {
-      throw new Error(safeAdminPortalError(caught));
+      throw new Error(safeSeasonError(caught, changeError));
     } finally {
       setIsMutating(false);
     }
@@ -310,7 +321,7 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
       confirmLabel: "Grant permission",
       message: `Grant ${permissionKey} to ${role.displayName}? Members with this role may immediately gain access tied to that permission.`,
       run: () =>
-        mutate(async () => {
+        mutate(PERMISSION_CHANGE_ERROR, async () => {
           await grantAdminRbacRolePermission(role.slug, permissionKey);
           setRoles((current) =>
             current.map((item) =>
@@ -332,7 +343,7 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
       danger: true,
       message: `Remove ${permissionKey} from ${role.displayName}? Members with this role may immediately lose access tied to that permission.`,
       run: () =>
-        mutate(async () => {
+        mutate(PERMISSION_CHANGE_ERROR, async () => {
           await revokeAdminRbacRolePermission(role.slug, permissionKey);
           setRoles((current) =>
             current.map((item) =>
@@ -354,7 +365,7 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
       danger: true,
       message: `Delete the custom role ${role.displayName}? This removes the role from future assignment and is recorded in the website logs. ${CANNOT_UNDO}`,
       run: () =>
-        mutate(async () => {
+        mutate("We could not delete this role. Try again.", async () => {
           await deleteAdminRbacRole(role.slug);
           setRoles((current) => current.filter((item) => item.slug !== role.slug));
           setSelectedRoleSlug((current) =>
@@ -443,9 +454,10 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
         <p aria-label="Loading roles and permissions" aria-live="polite" className="psl-admin-status" role="status">
           Loading roles and permissions…
         </p>
-      ) : (
+      ) : hasLoaded || roles.length > 0 ? (
       <div className="psl-admin-rbac-workbench">
         <RoleList
+          hasLoaded={hasLoaded}
           onDelete={deleteRole}
           onSelect={setSelectedRoleSlug}
           readOnlyProps={readOnlyProps}
@@ -466,18 +478,20 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
           role={selectedRole}
         />
       </div>
-      )}
+      ) : null}
     </div>
   );
 }
 
 function RoleList({
+  hasLoaded,
   onDelete,
   onSelect,
   readOnlyProps,
   roles,
   selectedRoleSlug
 }: {
+  hasLoaded: boolean;
   onDelete: (role: AdminRole) => void;
   onSelect: (slug: string) => void;
   readOnlyProps: ReadOnlyProps;
@@ -489,7 +503,7 @@ function RoleList({
       <div className="psl-admin-panel-header">
         <div>
           <h3 className="title is-5">Roles</h3>
-          <p className="subtitle is-6">{roles.length} roles</p>
+          {hasLoaded ? <p className="subtitle is-6">{countLabel(roles.length, "role")}</p> : null}
         </div>
       </div>
       {roles.length === 0 ? (
@@ -582,7 +596,7 @@ function RoleDetail({
         {roleIsLocked ? (
           <span className="psl-admin-status-badge is-warning">
             <Lock aria-hidden="true" size={14} />
-            Protected
+            {role.deletedAt === null ? "Protected" : "Deleted"}
           </span>
         ) : (
           <span className="psl-admin-status-badge is-success">Editable</span>
@@ -601,7 +615,7 @@ function RoleDetail({
         </div>
         <div>
           <dt>Access level</dt>
-          <dd>{role.isAdminRole ? "Admin" : role.isDefault ? "Default" : "Custom"}</dd>
+          <dd>{role.isAdminRole ? "Admin" : role.isDefault ? "Default" : role.isSystem ? "System" : "Custom"}</dd>
         </div>
       </dl>
 
@@ -641,7 +655,8 @@ function RoleDetail({
       </div>
 
       <div className="psl-admin-permission-modules">
-        {groupedPermissions.length === 0 ? (
+        {/* No modules at all means the permissions never loaded, not that the filters hide them. */}
+        {modules.length > 0 && groupedPermissions.length === 0 ? (
           <p className="psl-admin-empty">No permissions match the current filters.</p>
         ) : null}
         {groupedPermissions.map(([moduleName, modulePermissions]) => (
@@ -715,7 +730,7 @@ function HealthSection() {
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeAdminPortalError(caught));
+          setError(safeSeasonError(caught, "We could not load database health."));
         }
       })
       .finally(() => {
@@ -731,7 +746,6 @@ function HealthSection() {
 
   return (
     <div className="psl-admin-section-stack">
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
       {isLoading ? (
         <p aria-live="polite" className="psl-admin-status" role="status">Loading database health…</p>
       ) : null}
@@ -744,13 +758,14 @@ function HealthSection() {
           <Activity aria-hidden="true" size={22} />
         </div>
 
+        {error ? <div className="notification is-warning is-light" role="alert">{error}</div> : null}
         {health ? (
           <div className="psl-admin-health-grid">
             <HealthMetric label="Overall status" value={formatStatusLabel(health.overallStatus)} tone={health.overallStatus} />
             <HealthMetric label="Database" value={formatStatusLabel(health.databaseStatus)} tone={health.databaseStatus} />
             <HealthMetric label="Connection" value={formatStatusLabel(health.connectionStatus)} tone={health.connectionStatus} />
-            <HealthMetric label="Recent errors" value={`${health.recentErrorCount} errors`} tone={health.recentErrorCount > 0 ? "degraded" : "healthy"} />
-            <HealthMetric label="Recent warnings" value={`${health.recentWarningCount} warning${health.recentWarningCount === 1 ? "" : "s"}`} tone={health.recentWarningCount > 0 ? "degraded" : "healthy"} />
+            <HealthMetric label="Recent errors" value={countLabel(health.recentErrorCount, "error")} tone={health.recentErrorCount > 0 ? "degraded" : "healthy"} />
+            <HealthMetric label="Recent warnings" value={countLabel(health.recentWarningCount, "warning")} tone={health.recentWarningCount > 0 ? "degraded" : "healthy"} />
             <HealthMetric label="Latest sync" value={health.latestSyncStatus ? formatStatusLabel(health.latestSyncStatus) : "No sync run"} tone={health.latestSyncStatus || "unknown"} />
           </div>
         ) : null}
@@ -813,7 +828,7 @@ function AuditSection() {
         setAuditLogs(more ? [...more.logs, ...added] : added);
       } catch (caught) {
         if (isLatest()) {
-          setError({ from, message: safeAdminPortalError(caught) });
+          setError({ from, message: safeSeasonError(caught, ADMIN_LOAD_ERROR) });
         }
       } finally {
         if (isLatest()) {
@@ -894,8 +909,10 @@ function AuditSection() {
           </button>
         </form>
 
-        {loading === null && auditLogs.length === 0 ? (
-          <p className="psl-admin-empty">No log entries match the current filters.</p>
+        {loading === null && error === null && auditLogs.length === 0 ? (
+          <p className="psl-admin-empty">
+            {listed.query.trim() || listed.outcome ? "No log entries match these filters." : "No log entries yet."}
+          </p>
         ) : null}
         <div className="psl-admin-audit-list">
           {auditLogs.map((auditLog) => (
@@ -904,7 +921,7 @@ function AuditSection() {
                 <strong>{auditLog.action}</strong>
                 <span>{formatLogTime(auditLog.createdAt)}</span>
               </div>
-              <span className={`psl-admin-status-badge ${auditLog.outcome === "succeeded" ? "is-success" : "is-warning"}`}>
+              <span className={`psl-admin-status-badge ${AUDIT_OUTCOME_TONES[auditLog.outcome]}`}>
                 {formatStatusLabel(auditLog.outcome)}
               </span>
               <div className="psl-admin-audit-metadata">
@@ -1047,11 +1064,4 @@ function formatModuleName(moduleName: string): string {
     .split("_")
     .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
     .join(" ");
-}
-
-function safeAdminPortalError(error: unknown): string {
-  if (error instanceof ApiClientError) {
-    return error.userMessage;
-  }
-  return "We could not load Admin portal data.";
 }

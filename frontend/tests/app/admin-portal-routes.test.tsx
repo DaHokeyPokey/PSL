@@ -318,7 +318,7 @@ describe("Admin portal routes", () => {
     renderAt("/admin");
 
     expect(await screen.findByRole("status", { name: "Loading Admin members" })).toBeTruthy();
-    expect(screen.queryByText("No members match the current filters.")).toBeNull();
+    expect(screen.queryByText(/^No members/)).toBeNull();
   });
 
   it("sends beta signup invites from the Admin member workbench", async () => {
@@ -984,7 +984,7 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Admin portal sections" })).toBeTruthy();
-    expect(await screen.findAllByText("Succeeded")).toHaveLength(2);
+    expect(await screen.findAllByText("Succeeded")).toHaveLength(1);
     expect(screen.getByText(modeText)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Run sync" })).toBeTruthy();
     // Counts agree in number and group thousands; "updated", not "upserted" (#686).
@@ -1297,6 +1297,47 @@ describe("Admin portal routes", () => {
       expect(document.querySelector(".notification.is-warning")).toBeTruthy();
     });
 
+    it("says no member matches when a change empties the list on screen, also after a later search failed (#718)", async () => {
+      const server = await serveMembers();
+      search("member21");
+      await screen.findByText("Page 1 of 1 · 1 member");
+      server.nextAnswer = jsonResponse({ detail: "nope" }, { status: 500 });
+      search("");
+      await screen.findByText("We could not load Admin portal data.");
+
+      await deleteInvite();
+
+      expect(server.searches).toEqual([null, "member21", null, "member21"]);
+      expect(await screen.findByText("No members match this search.")).toBeTruthy();
+    });
+
+    it("keeps the empty text away while a failed search's error shows over the list a change emptied (#718)", async () => {
+      const loadError = "We could not load Admin portal data.";
+      const server = await serveMembers();
+      search("member21");
+      await screen.findByText("Page 1 of 1 · 1 member");
+      const running = deferredResponse();
+      server.nextAnswer = running.promise;
+      search("member3");
+      await waitFor(() => expect(server.searches).toHaveLength(3));
+      fireEvent.click(row("member21").getByRole("button", { name: "Delete signup invite for last@example.test" }));
+      await fireConfirmStep("Delete invite");
+      await waitFor(() => expect(server.members).toHaveLength(20));
+
+      running.resolve(jsonResponse({ detail: "nope" }, { status: 500 }));
+      await screen.findByText("Signup invite deleted.");
+
+      expect(server.searches).toEqual([null, "member21", "member3", "member21"]);
+      expect(screen.queryByText("member21")).toBeNull();
+      expect(screen.getByText(loadError)).toBeTruthy();
+      expect(screen.queryByText(/^No members/)).toBeNull();
+
+      // A line about the form takes the error's place, and the reloaded list is empty.
+      fireEvent.click(screen.getByRole("button", { name: "Send signup invite" }));
+      expect(screen.queryByText(loadError)).toBeNull();
+      expect(screen.getByText("No members match this search.")).toBeTruthy();
+    });
+
     it("goes to page 1 on a new search", async () => {
       await serveMembers();
       openLastPage();
@@ -1486,7 +1527,7 @@ describe("Admin portal routes", () => {
       serveLogs(logPage(1, 0, false));
       renderAt("/admin/audit");
 
-      expect(await screen.findByText("No log entries match the current filters.")).toBeTruthy();
+      expect(await screen.findByText("No log entries yet.")).toBeTruthy();
       expect(screen.queryByText(/^Showing/)).toBeNull();
       expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     });
@@ -1560,6 +1601,417 @@ describe("Admin portal routes", () => {
       expect(listedActions()).toEqual(actions(60, 61));
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    });
+  });
+
+  describe("labels and messages (#718)", () => {
+    type Answer = () => Response;
+
+    const loadError = "We could not load Admin portal data.";
+    const refusal = "The server refused this.";
+    const failed: Answer = () => jsonResponse({ detail: "nope" }, { status: 500 });
+    const offline: Answer = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    const refused: Answer = () => jsonResponse({ error: { code: "refused", message: refusal } }, { status: 409 });
+    const done: Answer = () => new Response(null, { status: 204 });
+    const noMembers: Answer = () => membersResponse(0);
+    const noLogs: Answer = () =>
+      jsonResponse({ items: [], pagination: { limit: 25, offset: 0, has_more: false } });
+
+    const scorekeeper = {
+      id: "role-9",
+      slug: "scorekeeper",
+      display_name: "Scorekeeper",
+      description: "Records results.",
+      is_protected: false,
+      is_system: false,
+      is_default: false,
+      is_admin_role: false,
+      deleted_at: null as string | null,
+      permissions: ["scryfall_sync.write"]
+    };
+    const scorekeeperRole: Answer = () => jsonResponse({ role: scorekeeper });
+    const oneRole: Answer = () => jsonResponse({ roles: [scorekeeper] });
+
+    // A member with a role to remove, a role to assign and an invite to delete.
+    const oneMember: Answer = () =>
+      jsonResponse({
+        items: [
+          {
+            id: "user-2",
+            username: "embermage",
+            display_name: "Ember Mage",
+            status: "active",
+            email_verified: true,
+            pending_invite: true,
+            invite_email: "ember@example.test",
+            last_login_at: null,
+            created_at: "2026-06-01T12:00:00Z",
+            roles: ["member", "scorekeeper"],
+            effective_permissions: ["season_vault.read"]
+          }
+        ],
+        pagination: { limit: 100, offset: 0, has_more: false }
+      });
+
+    // Opens an Admin page. Each request, "GET /members", gets its answers in turn and then the last one again.
+    // Returns the requests, in order.
+    function open(path: string, answers: Record<string, Answer[]>): string[] {
+      const requests: string[] = [];
+      const served: Record<string, Answer[]> = {
+        "GET /members": [oneMember],
+        "GET /rbac/permissions": [() => permissionsResponse()],
+        "GET /rbac/roles": [() => rolesResponse()],
+        "GET /scryfall-sync": [() => syncStatusResponse()],
+        ...answers
+      };
+      globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes("/auth/me")) return verifiedUserResponse();
+        const request = `${init?.method ?? "GET"} ${url.split("/admin")[1].split("?")[0]}`;
+        requests.push(request);
+        const [answer, ...later] = served[request];
+        if (later.length > 0) {
+          served[request] = later;
+        }
+        return answer();
+      }) as unknown as typeof fetch;
+      renderAt(path);
+      return requests;
+    }
+
+    const type = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+    it.each<[string, object, string, string, string]>([
+      ["deleted", { deleted_at: "2026-07-01T12:00:00Z" }, "Deleted", "is-warning", "Custom"],
+      ["deleted and protected", { deleted_at: "2026-07-01T12:00:00Z", is_protected: true }, "Deleted", "is-warning", "Custom"],
+      ["protected", { is_protected: true }, "Protected", "is-warning", "Custom"],
+      ["admin", { is_admin_role: true, is_system: true }, "Protected", "is-warning", "Admin"],
+      ["system", { is_system: true }, "Editable", "is-success", "System"],
+      ["default", { is_default: true, is_system: true }, "Editable", "is-success", "Default"],
+      ["custom", {}, "Editable", "is-success", "Custom"]
+    ])("labels a role by its state and kind: %s", async (_kind, flags, label, tone, accessLevel) => {
+      open("/admin/roles-permissions", {
+        "GET /rbac/roles": [() => jsonResponse({ roles: [{ ...scorekeeper, ...flags }] })]
+      });
+
+      const detail = within((await screen.findByText("Selected role")).closest("article") as HTMLElement);
+      const badge = detail.getByText(label);
+      expect(badge.className).toBe(`psl-admin-status-badge ${tone}`);
+      expect(badge.querySelector("svg") !== null).toBe(tone === "is-warning");
+      expect(detail.getByText("Access level").nextElementSibling?.textContent).toBe(accessLevel);
+      expect(screen.getByText("1 role")).toBeTruthy();
+    });
+
+    it.each([
+      [1, 1, "1 error", "1 warning"],
+      [2, 0, "2 errors", "0 warnings"]
+    ])("counts %i recent errors and %i warnings in agreement", async (errors, warnings, errorText, warningText) => {
+      const health = await healthResponse().json();
+      open("/admin/health", {
+        "GET /health": [
+          () => jsonResponse({ ...health, recent_error_count: errors, recent_warning_count: warnings })
+        ]
+      });
+
+      expect(await screen.findByText(errorText)).toBeTruthy();
+      expect(screen.getByText(warningText)).toBeTruthy();
+    });
+
+    it.each([
+      ["the server fails", failed, "We could not load database health."],
+      ["the network fails", offline, "We could not load database health."],
+      ["the server refuses", refused, refusal]
+    ])("shows the health error inside its panel when %s", async (_name, answer, message) => {
+      open("/admin/health", { "GET /health": [answer] });
+
+      const error = await screen.findByRole("alert");
+      expect(error.textContent).toBe(message);
+      expect(
+        within(error.closest("article") as HTMLElement).getByRole("heading", { name: "Operational summary" })
+      ).toBeTruthy();
+      expect(screen.queryByText("Overall status")).toBeNull();
+    });
+
+    it("says why no member is listed, by the search on screen and not the unsent one", async () => {
+      open("/admin", { "GET /members": [noMembers] });
+      expect(await screen.findByText("No members yet.")).toBeTruthy();
+
+      type("Search members", "zzz");
+      expect(screen.getByText("No members yet.")).toBeTruthy();
+      click("Search members");
+      expect(await screen.findByText("No members match this search.")).toBeTruthy();
+
+      // The API client trims a search, so a blank one asks for everyone.
+      type("Search members", "  ");
+      expect(screen.getByText("No members match this search.")).toBeTruthy();
+      click("Search members");
+      expect(await screen.findByText("No members yet.")).toBeTruthy();
+
+      // Not a failed load.
+      click("Send signup invite");
+      expect(screen.getByText("Enter an email address before sending an invite.")).toBeTruthy();
+      expect(screen.getByText("No members yet.")).toBeTruthy();
+    });
+
+    it.each<[string, Answer[]]>([
+      ["the first load", [failed, noMembers]],
+      ["a search over an empty list", [noMembers, offline, noMembers]]
+    ])("doesn't say no member is listed when %s fails, until a load succeeds", async (_name, answers) => {
+      open("/admin", { "GET /members": answers });
+      if (answers.length > 2) {
+        await screen.findByText("No members yet.");
+        type("Search members", "zzz");
+        click("Search members");
+      }
+      expect(await screen.findByText(loadError)).toBeTruthy();
+      expect(screen.queryByText(/^No members/)).toBeNull();
+
+      // The next action clears the error, not the failure.
+      type("Invite email", "new-player@example.test");
+      click("Send signup invite");
+      fireEvent.click(within(await findStepDialog("Send invite")).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByText(loadError)).toBeNull();
+      expect(screen.queryByText(/^No members/)).toBeNull();
+
+      type("Search members", "zzz");
+      click("Search members");
+      expect(await screen.findByText("No members match this search.")).toBeTruthy();
+    });
+
+    it("says why no log entry is listed, by the filters on screen and not the unsent ones", async () => {
+      open("/admin/audit", { "GET /audit-logs": [noLogs] });
+      expect(await screen.findByText("No log entries yet.")).toBeTruthy();
+
+      type("Log search", "zzz");
+      type("Outcome", "failed");
+      expect(screen.getByText("No log entries yet.")).toBeTruthy();
+      type("Outcome", "");
+      click("Filter logs");
+      expect(await screen.findByText("No log entries match these filters.")).toBeTruthy();
+
+      type("Log search", "  ");
+      click("Filter logs");
+      expect(await screen.findByText("No log entries yet.")).toBeTruthy();
+
+      type("Outcome", "denied");
+      click("Filter logs");
+      expect(await screen.findByText("No log entries match these filters.")).toBeTruthy();
+    });
+
+    it.each<[string, Answer[]]>([
+      ["the first load", [offline, noLogs]],
+      ["a filter over an empty list", [noLogs, failed, noLogs]]
+    ])("doesn't say no log entry is listed when %s fails, until a load succeeds", async (_name, answers) => {
+      open("/admin/audit", { "GET /audit-logs": answers });
+      if (answers.length > 2) {
+        await screen.findByText("No log entries yet.");
+        type("Log search", "zzz");
+        click("Filter logs");
+      }
+      expect((await screen.findByRole("alert")).textContent).toBe(loadError);
+      expect(screen.queryByText(/^No log entries/)).toBeNull();
+
+      type("Log search", "zzz");
+      click("Filter logs");
+      expect(await screen.findByText("No log entries match these filters.")).toBeTruthy();
+    });
+
+    it("says nothing about roles that failed to load, but shows one created after that", async () => {
+      open("/admin/roles-permissions", {
+        "DELETE /rbac/roles/scorekeeper": [done],
+        "GET /rbac/roles": [failed],
+        "POST /rbac/roles": [scorekeeperRole]
+      });
+      const expectNoRolesText = () => {
+        expect(screen.queryByText(/^\d+ roles?$/)).toBeNull();
+        expect(screen.queryByText("No roles returned.")).toBeNull();
+        expect(screen.queryByText("Select or create a role to manage permissions.")).toBeNull();
+      };
+      expect(await screen.findByText(loadError)).toBeTruthy();
+      expectNoRolesText();
+
+      click("Create role");
+      expect(screen.getByText("Role slug and display name are required.")).toBeTruthy();
+      expect(screen.queryByText(loadError)).toBeNull();
+      expectNoRolesText();
+
+      type("Role slug", "scorekeeper");
+      type("Display name", "Scorekeeper");
+      click("Create role");
+      await fireConfirmStep(/^Create role$/);
+      expect(await screen.findByText("Selected role")).toBeTruthy();
+      expect(screen.getByRole("button", { current: true, name: /^Scorekeeper/ })).toBeTruthy();
+      // The server has more roles than the created one.
+      expect(screen.queryByText(/^\d+ roles?$/)).toBeNull();
+      // The permissions failed to load too, so no filter hides them.
+      expect(screen.queryByText("No permissions match the current filters.")).toBeNull();
+
+      click("Delete Scorekeeper");
+      await fireConfirmStep("Delete role");
+      expect(await screen.findByText("Role Scorekeeper deleted.")).toBeTruthy();
+      expectNoRolesText();
+    });
+
+    it("still says when no permission matches the filters", async () => {
+      open("/admin/roles-permissions", { "GET /rbac/roles": [oneRole] });
+      await screen.findByText("Selected role");
+
+      type("Search permissions", "zzz");
+
+      expect(screen.getByText("No permissions match the current filters.")).toBeTruthy();
+    });
+
+    interface Change {
+      ask: () => void;
+      button: string | RegExp;
+      failure: string;
+      path: string;
+      ready: string;
+      request: string;
+    }
+
+    const assignRole: Change = {
+      ask: () => {
+        type("Role to assign", "commissioner");
+        click("Assign Role");
+      },
+      button: "Assign role",
+      failure: "We could not save this role change. Try again.",
+      path: "/admin",
+      ready: "embermage",
+      request: "POST /members/user-2/roles"
+    };
+    const removeRole: Change = {
+      ...assignRole,
+      ask: () => click("Remove scorekeeper from embermage"),
+      button: "Remove role",
+      request: "DELETE /members/user-2/roles/scorekeeper"
+    };
+    const deleteInvite: Change = {
+      ...assignRole,
+      ask: () => click("Delete signup invite for ember@example.test"),
+      button: "Delete invite",
+      failure: "We could not delete this signup invite. Try again.",
+      request: "DELETE /account-invites/user-2"
+    };
+    const sendInvite: Change = {
+      ...assignRole,
+      ask: () => {
+        type("Invite email", "new-player@example.test");
+        click("Send signup invite");
+      },
+      button: "Send invite",
+      failure: "We could not send this signup invite. Try again.",
+      request: "POST /account-invites"
+    };
+    const grantPermission: Change = {
+      ask: () => click("Grant"),
+      button: "Grant permission",
+      failure: "We could not save this permission change. Try again.",
+      path: "/admin/roles-permissions",
+      ready: "Selected role",
+      request: "POST /rbac/roles/scorekeeper/permissions"
+    };
+    const removePermission: Change = {
+      ...grantPermission,
+      ask: () => click("Remove"),
+      button: "Remove permission",
+      request: "DELETE /rbac/roles/scorekeeper/permissions/scryfall_sync.write"
+    };
+    const createRole: Change = {
+      ...grantPermission,
+      ask: () => {
+        type("Role slug", "judge");
+        type("Display name", "Judge");
+        click("Create role");
+      },
+      button: /^Create role$/,
+      failure: "We could not save this role. Try again.",
+      request: "POST /rbac/roles"
+    };
+    const deleteRole: Change = {
+      ...grantPermission,
+      ask: () => click("Delete Scorekeeper"),
+      button: "Delete role",
+      failure: "We could not delete this role. Try again.",
+      request: "DELETE /rbac/roles/scorekeeper"
+    };
+    const runSync: Change = {
+      ask: () => click("Run sync"),
+      button: "Run sync",
+      failure: "We could not start the card sync. Try again.",
+      path: "/admin/scryfall-sync",
+      ready: "Ready",
+      request: "POST /scryfall-sync"
+    };
+
+    it.each<[string, Change]>([
+      ["assigning a role", assignRole],
+      ["removing a role", removeRole],
+      ["sending an invite", sendInvite],
+      ["deleting an invite", deleteInvite],
+      ["creating a role", createRole],
+      ["granting a permission", grantPermission],
+      ["removing a permission", removePermission],
+      ["deleting a role", deleteRole],
+      ["running a sync", runSync]
+    ])("says in the confirm step that %s failed, or why the server refused", async (_name, change) => {
+      open(change.path, {
+        ...(change.path === "/admin/roles-permissions" ? { "GET /rbac/roles": [oneRole] } : {}),
+        [change.request]: [failed, offline, refused]
+      });
+      await screen.findByText(change.ready);
+      change.ask();
+      const message = async () => (await within(await findStepDialog(change.button)).findByRole("alert")).textContent;
+
+      await fireConfirmStep(change.button);
+      expect(await message()).toBe(change.failure);
+      await fireConfirmStep(change.button);
+      expect(await message()).toBe(change.failure);
+      await fireConfirmStep(change.button);
+      expect(await message()).toBe(refusal);
+    });
+
+    describe.each<[string, Change, Answer]>([
+      ["assigning a role", assignRole, () => memberRolesResponse()],
+      ["removing a role", removeRole, () => memberRolesResponse(["member"])],
+      ["deleting an invite", deleteInvite, done]
+    ])("the reload after %s", (_name, change, saved) => {
+      it.each<[string, Answer, string]>([
+        ["fails", failed, loadError],
+        ["is refused", refused, refusal]
+      ])("isn't taken for a failed change when it %s", async (_outcome, reload, message) => {
+        const requests = open("/admin", { "GET /members": [oneMember, reload], [change.request]: [saved] });
+        await screen.findByText("embermage");
+        change.ask();
+
+        await fireConfirmStep(change.button);
+
+        const step = within(await findStepDialog(change.button));
+        expect((await step.findByRole("alert")).textContent).toBe(message);
+        expect(requests.filter((request) => !request.startsWith("GET "))).toEqual([change.request]);
+      });
+    });
+
+    it("gives each log outcome its own text and tone", async () => {
+      const { items, pagination } = await auditLogsResponse().json();
+      const outcomes = ["succeeded", "failed", "denied"].map((outcome) => ({ ...items[0], id: outcome, outcome }));
+      open("/admin/audit", { "GET /audit-logs": [() => jsonResponse({ items: outcomes, pagination })] });
+      await screen.findByText("Showing 3 entries, newest first");
+
+      expect(
+        Array.from(document.querySelectorAll(".psl-admin-audit-row .psl-admin-status-badge"), (badge) => [
+          badge.textContent,
+          badge.className
+        ])
+      ).toEqual([
+        ["Succeeded", "psl-admin-status-badge is-success"],
+        ["Failed", "psl-admin-status-badge is-danger"],
+        ["Denied", "psl-admin-status-badge is-warning"]
+      ]);
     });
   });
 
