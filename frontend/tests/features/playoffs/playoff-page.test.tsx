@@ -51,6 +51,29 @@ function refusal(status: number, code: string, message: string): Response {
   return jsonResponse({ error: { code, message } }, status);
 }
 
+// An answer the test gives when it chooses. release waits until its body is read, and act then runs all that follows, so
+// a check that nothing changed comes after the moment it would have.
+function held() {
+  let give: (answer: Response) => void = () => undefined;
+  const answer = new Promise<Response>((resolve) => {
+    give = resolve;
+  });
+  const release = (response: Response) =>
+    act(
+      () =>
+        new Promise<void>((isRead) => {
+          const readBody = response.json.bind(response);
+          response.json = async () => {
+            const body: unknown = await readBody();
+            isRead();
+            return body;
+          };
+          give(response);
+        })
+    );
+  return { answer: () => answer, release };
+}
+
 function seasonEnvelope(role: "commissioner" | "member" | null, phase: string, status: string) {
   return {
     season: {
@@ -162,7 +185,7 @@ interface PageOptions {
   role?: "commissioner" | "member" | null;
   season?: () => Response;
   size?: number;
-  snapshot?: () => Response;
+  snapshot?: () => Promise<Response> | Response;
   status?: string;
 }
 
@@ -296,10 +319,9 @@ describe("playoff page band and tabs (#746)", () => {
   });
 
   it("keeps the band and the tabs while the page loads and when it can't load", async () => {
-    let fail = true;
-    renderPage({
-      bracket: () => (fail ? refusal(503, "unavailable", "") : jsonResponse(plannedBracketEnvelope(9, ROUND_TWO)))
-    });
+    const failed = held();
+    let bracket = failed.answer;
+    renderPage({ bracket: () => bracket() });
     expect(await screen.findByText("Loading the playoffs…")).toBeTruthy();
     expect(document.querySelectorAll(".psl-playoff-loading > .psl-skeleton")).toHaveLength(4);
     // As tall as the loaded band, so nothing below it moves.
@@ -308,13 +330,14 @@ describe("playoff page band and tabs (#746)", () => {
     expect(browserCascadedValue(placeholder, "min-height", [], PHONE_VIEWPORT)).toBe("72px");
     expect(screen.getByRole("link", { name: "Bracket" })).toBeTruthy();
 
+    await failed.release(refusal(503, "unavailable", ""));
     const alert = await screen.findByRole("alert");
     expect(text(alert)).toContain("We couldn't load the playoffs.");
     expect(screen.getByRole("region", { name: "Friday Sealed" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Bracket" })).toBeTruthy();
     expect(within(alert).getByRole("link", { name: "Back to season" }).className).toBe("button is-small");
 
-    fail = false;
+    bracket = async () => jsonResponse(plannedBracketEnvelope(9, ROUND_TWO));
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Playoff bracket" })).toBeTruthy();
   });
@@ -493,8 +516,10 @@ describe("placements and seeds (#746)", () => {
   });
 
   it("still lists the seeds when the records can't load", async () => {
-    renderPage({ snapshot: () => refusal(503, "unavailable", "") });
+    const records = held();
+    renderPage({ snapshot: records.answer });
     await screen.findByRole("heading", { name: "Seeds" });
+    await records.release(refusal(503, "unavailable", ""));
     expect(rowTexts(panel("Seeds"))[0]).toBe("1 | Player 1 | ");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -570,6 +595,8 @@ describe("the bracket (#746)", () => {
     expect(text((await box("Quarterfinal 1")).querySelector(".psl-season-status") as Element)).toBe("Sep 16 · 8:00 PM");
     expect(within(await box("Quarterfinal 2")).getByText("Awaiting confirmation")).toBeTruthy();
     expect(within(await box("Quarterfinal 4")).getByText("Time not set").className).toBe("psl-season-status");
+    // The seeds' records are asked for along with the results, so by now a read of this one would show.
+    await screen.findByText("8–0");
     expect(reads().some((path) => path.endsWith("/matches/match-3/result"))).toBe(false);
   });
 
@@ -1015,15 +1042,6 @@ describe("the Regular season tab (#746)", () => {
   });
 });
 
-// An answer the test gives when it chooses; release resolves once the page has taken it in.
-function held() {
-  let release: (answer: Response) => void = () => undefined;
-  const answer = new Promise<Response>((resolve) => {
-    release = resolve;
-  });
-  return { answer: () => answer, release: (response: Response) => act(async () => release(response)) };
-}
-
 function Elsewhere({ to }: { to: string }) {
   return (
     <>
@@ -1122,8 +1140,8 @@ describe("moving from one season's playoffs to another's (#746)", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
 
     goToOtherSeason();
-    expect(await screen.findByText("Loading the playoffs…")).toBeTruthy();
-    expect(address()).toBe(to);
+    await waitFor(() => expect(address()).toBe(to));
+    expect(screen.getByText("Loading the playoffs…")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("region", { name: "Friday Sealed" })).toBeNull();
     for (const name of names) {
@@ -1188,7 +1206,8 @@ describe("moving from one season's playoffs to another's (#746)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Generate again" }));
 
     expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
-    expect(address()).toBe("/seasons/season-1/playoffs/bracket-3");
+    // The router moves in a transition, which can render after the message.
+    await waitFor(() => expect(address()).toBe("/seasons/season-1/playoffs/bracket-3"));
     expect(await screen.findByRole("heading", { name: "Seed order" })).toBeTruthy();
     expect(screen.getByText("Playoff bracket generated.")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -1222,6 +1241,9 @@ describe("a result settled after the bracket was read (#746)", () => {
   const confirmed = { player_one_game_wins: 2, player_two_game_wins: 0, status: "confirmed", winner_user_id: "user-1" };
   const bracketReads = (reads: () => string[]) =>
     reads().filter((path) => path === "/api/v1/seasons/season-1/playoffs/bracket-1").length;
+  // Asking again would start with one of these as soon as the last answer is in.
+  const seasonReads = (reads: () => string[]) =>
+    reads().filter((path) => path.startsWith("/api/v1/seasons/season-1/"));
   const chipIn = (element: HTMLElement) => text(element.querySelector(".psl-season-status") as Element);
 
   it("reads the bracket again once a result is confirmed, so the card, the box and the next match agree", async () => {
@@ -1231,12 +1253,13 @@ describe("a result settled after the bracket was read (#746)", () => {
       results: { "match-4": resultWith("match-4", confirmed) }
     });
     await waitFor(() => expect(bracketReads(reads)).toBe(2));
+    const asked = seasonReads(reads);
     await again.release(jsonResponse(plannedBracketEnvelope(9, ROUND_TWO)));
     const card = panel("Your next match");
     expect(text(card.querySelector(".psl-playoff-next-title") as Element)).toBe("Semifinal 2");
     expect(chipIn(await box("Quarterfinal 3"))).toBe("Final");
     expect(within(await box("Semifinal 2")).getByText("Planeswalker")).toBeTruthy();
-    expect(bracketReads(reads)).toBe(2);
+    expect(seasonReads(reads)).toEqual(asked);
   });
 
   it.each([
@@ -1250,17 +1273,19 @@ describe("a result settled after the bracket was read (#746)", () => {
       results: { "match-4": result }
     });
     await waitFor(() => expect(bracketReads(reads)).toBe(2));
+    const asked = seasonReads(reads);
     await again.release(jsonResponse(bracketWith({ "Quarterfinal 3": status })));
     expect(chipIn(panel("Your match this round"))).toBe(shown);
     expect(chipIn(await box("Quarterfinal 3"))).toBe(shown);
-    expect(bracketReads(reads)).toBe(2);
+    expect(seasonReads(reads)).toEqual(asked);
   });
 
   it("drops an entry it read before when the bracket read again has settled it", async () => {
+    const again = held();
     renderPage({
       bracket: inTurn(
         () => jsonResponse(bracketWith({ "Quarterfinal 2": "entered", "Quarterfinal 3": "entered" })),
-        () => jsonResponse(bracketWith({ "Quarterfinal 2": "dispute", "Quarterfinal 3": "dispute" }))
+        again.answer
       ),
       results: {
         "match-3": resultWith("match-3", { status: "disputed" }),
@@ -1268,8 +1293,10 @@ describe("a result settled after the bracket was read (#746)", () => {
       },
       role: "commissioner"
     });
-    await waitFor(async () => expect(chipIn(await box("Quarterfinal 3"))).toBe("Disputed"));
+    expect(await screen.findByText("Player 7 entered 2–0 for you")).toBeTruthy();
+    await again.release(jsonResponse(bracketWith({ "Quarterfinal 2": "dispute", "Quarterfinal 3": "dispute" })));
     expect(chipIn(panel("Your match this round"))).toBe("Disputed");
+    expect(chipIn(await box("Quarterfinal 3"))).toBe("Disputed");
   });
 
   it("drops an entry withdrawn since it was read, while the bracket loads again and when that fails", async () => {
@@ -1305,9 +1332,10 @@ describe("a result settled after the bracket was read (#746)", () => {
       expect(screen.queryByText("Your answer")).toBeNull();
     };
     await expectNeutral();
+    const asked = seasonReads(reads);
     await third.release(refusal(503, "unavailable", ""));
     await expectNeutral();
-    expect(bracketReads(reads)).toBe(3);
+    expect(seasonReads(reads)).toEqual(asked);
   });
 
   it.each([
@@ -1320,8 +1348,9 @@ describe("a result settled after the bracket was read (#746)", () => {
       results: { "match-4": resultWith("match-4", confirmed) }
     });
     await waitFor(() => expect(bracketReads(reads)).toBe(2));
+    const asked = seasonReads(reads);
     await again.release(answer());
-    expect(bracketReads(reads)).toBe(2);
+    expect(seasonReads(reads)).toEqual(asked);
     expect(chipIn(panel("Your match this round"))).toBe(WAITING);
     expect(chipIn(await box("Quarterfinal 3"))).toBe(WAITING);
     expect(screen.queryByRole("alert")).toBeNull();
