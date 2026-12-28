@@ -297,12 +297,22 @@ def _pool(world: SimpleNamespace) -> int:
     )
 
 
-def _enter_round_two(world: SimpleNamespace) -> None:
-    """B's win opens their Week 2 (stored week 3)."""
+def _enter_win(world: SimpleNamespace, match: SeasonMatch) -> None:
+    """B wins the match."""
     world.db.session.add_all(
-        _result_rows(world.next_match, vault_services._ENTERED_RESULT[0], world.players["b"])
+        _result_rows(match, vault_services._ENTERED_RESULT[0], world.players["b"])
     )
     world.db.session.commit()
+
+
+def _same_card_twice(world: SimpleNamespace, *, week_two_locks: bool) -> None:
+    """B's Week 1, reopened, and their Week 2 (stored weeks 2 and 3) each list one copy."""
+    _save_in_round_one(world, {CardFinish.NONFOIL: 1})
+    _enter_win(world, world.next_match)
+    _save(world, "b", 3, 1)
+    if week_two_locks:
+        _lock_week_two(world)
+    _reopen(world, "b", 2)
 
 
 def _lock_week_two(world: SimpleNamespace) -> None:
@@ -588,10 +598,7 @@ def test_a_reopened_week_whose_result_is_reset_is_not_open_until_it_is_entered_a
     assert _save_weekly_add(world, "b", 2, _NOW) == "weekly_intake_not_open"
     assert _weeks(world, "b") == ({}, [1])
 
-    world.db.session.add_all(
-        _result_rows(world.round_one_match, vault_services._ENTERED_RESULT[0], world.players["b"])
-    )
-    world.db.session.commit()
+    _enter_win(world, world.round_one_match)
     opened = asyncio.run(
         vault_services.weekly_adds_opened_by_result(
             world.db, season=world.season, match=world.round_one_match, timestamp=_NOW
@@ -646,40 +653,58 @@ def test_a_commissioner_cannot_lower_a_card_below_the_picks_of_a_reopened_week()
     _correct(world, 1)
 
 
-# Every way one nonfoil copy leaves B's pool outside a Weekly Add, and its refusal.
+# Every way one nonfoil copy leaves B's pool outside a Weekly Add, with its refusal for the picks of
+# the open weeks, and for a reopened week's card.
+_COPIES_REFUSED = [
+    (
+        "card_pool_copies_in_open_weekly_add",
+        "This card is in the player's open Weekly Add; change it there.",
+    ),
+    (
+        "card_pool_copies_in_open_weekly_add",
+        "This card is in a Weekly Add week that's reopened for this player. Close that week first, "
+        "then change the card.",
+    ),
+]
+_FINISH_REFUSED = [
+    (
+        "card_pool_finish_in_open_weekly_add",
+        "Change this card's finish in this week's Weekly Add.",
+    ),
+    (
+        "card_pool_finish_in_open_weekly_add",
+        "This card is in a Weekly Add week the commissioner reopened. Its finish can change once "
+        "they close that week.",
+    ),
+]
 _each_way_to_take_a_copy = pytest.mark.parametrize(
-    ("take_copy", "code"),
+    ("take_copy", "refusals"),
     [
         pytest.param(
-            lambda world: _correct(world, _pool(world) - 1),
-            "card_pool_copies_in_open_weekly_add",
-            id="correction",
+            lambda world: _correct(world, _pool(world) - 1), _COPIES_REFUSED, id="correction"
         ),
-        pytest.param(
-            lambda world: _adjust(world, -1),
-            "card_pool_copies_in_open_weekly_add",
-            id="weekly adjustment",
-        ),
+        pytest.param(lambda world: _adjust(world, -1), _COPIES_REFUSED, id="weekly adjustment"),
         pytest.param(
             lambda world: _change_finish(world, CardFinish.NONFOIL, CardFinish.FOIL),
-            "card_pool_finish_in_open_weekly_add",
+            _FINISH_REFUSED,
             id="finish change",
         ),
     ],
 )
 
 
+def _refused(take_copy: Any, world: SimpleNamespace) -> tuple[str, str]:
+    refused = _refusal(take_copy, world)
+    return refused.code, refused.message
+
+
 @_each_way_to_take_a_copy
-def test_a_reopened_weeks_card_keeps_a_copy_for_every_week(take_copy: Any, code: str) -> None:
+def test_a_reopened_weeks_card_keeps_a_copy_for_every_week(take_copy: Any, refusals: Any) -> None:
     # With one copy left, the reopened Week 1 could take the locked Week 2's (AID-857).
     world = _world()
-    _save_in_round_one(world, {CardFinish.NONFOIL: 1})
-    _enter_round_two(world)
-    _save(world, "b", 3, 1)
-    _lock_week_two(world)
-    _reopen(world, "b", 2)
+    _same_card_twice(world, week_two_locks=True)
 
-    assert _refusal(take_copy, world).code == code
+    assert _refused(take_copy, world) == refusals[1]
     assert _pool(world) == 2
 
     _close(world, "b", 2)
@@ -687,13 +712,47 @@ def test_a_reopened_weeks_card_keeps_a_copy_for_every_week(take_copy: Any, code:
     assert _pool(world) == 1
 
 
+@pytest.mark.parametrize("week_two_locks", [False, True], ids=["Week 2 open", "Week 2 locked"])
+@_each_way_to_take_a_copy
+def test_a_reset_result_leaves_a_reopened_weeks_copies_kept(
+    take_copy: Any, refusals: Any, week_two_locks: bool
+) -> None:
+    # The reopening outlives the reset: the result entered again opens the week at once (AID-858).
+    world = _world()
+    _same_card_twice(world, week_two_locks=week_two_locks)
+    _add_deck(world, 1)
+    _reset_round_one(world)
+
+    assert _refused(take_copy, world) == refusals[1]
+    assert _refusal(_save, world, "b", 2, 0, saved=1).code == "weekly_intake_not_open"
+
+    _enter_win(world, world.round_one_match)
+    _save(world, "b", 2, 0, saved=1)
+    assert (_pool(world), _picks(world, "b", 3), _deck_copies(world)) == (1, [1], 1)
+
+
+@pytest.mark.parametrize("week_two_locks", [False, True], ids=["Week 2 open", "Week 2 locked"])
+@_each_way_to_take_a_copy
+def test_closing_a_reopened_week_frees_its_copies_while_its_result_is_reset(
+    take_copy: Any, refusals: Any, week_two_locks: bool
+) -> None:
+    world = _world()
+    _same_card_twice(world, week_two_locks=week_two_locks)
+    _reset_round_one(world)
+
+    _close(world, "b", 2)
+    take_copy(world)
+
+    assert _pool(world) == 1
+
+
 @_each_way_to_take_a_copy
 def test_a_card_only_a_locked_week_lists_can_change_while_another_week_is_reopened(
-    take_copy: Any, code: str
+    take_copy: Any, refusals: Any
 ) -> None:
     world = _world()
     _save_in_round_one(world, {CardFinish.FOIL: 1})
-    _enter_round_two(world)
+    _enter_win(world, world.next_match)
     _save(world, "b", 3, 1)
     _lock_week_two(world)
     _reopen(world, "b", 2)
@@ -704,16 +763,25 @@ def test_a_card_only_a_locked_week_lists_can_change_while_another_week_is_reopen
 
 
 @_each_way_to_take_a_copy
-def test_a_week_open_by_the_season_keeps_only_its_own_copies(take_copy: Any, code: str) -> None:
+def test_a_week_open_by_the_season_keeps_only_its_own_copies(take_copy: Any, refusals: Any) -> None:
     world = _world()
     _save_in_round_one(world, {CardFinish.NONFOIL: 1})
-    _enter_round_two(world)
+    _enter_win(world, world.next_match)
     _save(world, "b", 3, 1)
 
     take_copy(world)
 
     assert _pool(world) == 1
-    assert _refusal(take_copy, world).code == code
+    assert _refused(take_copy, world) == refusals[0]
+
+
+@_each_way_to_take_a_copy
+def test_the_open_weeks_refuse_first_beside_a_reopened_week(take_copy: Any, refusals: Any) -> None:
+    # Both weeks are open and need both copies, so the player can change either one.
+    world = _world()
+    _same_card_twice(world, week_two_locks=False)
+
+    assert _refused(take_copy, world) == refusals[0]
 
 
 def _missing(*cards: str) -> str:
@@ -744,7 +812,7 @@ def test_a_week_reopens_only_while_the_pool_still_has_its_picks(
     assert _save_weekly_add(world, "b", 2, _IN_ROUND_ONE) is None
     take_copy(world)
     if later_week is not None:
-        _enter_round_two(world)
+        _enter_win(world, world.next_match)
         _save(world, "b", 3, 1)
         _add_deck(world, 1)
     if later_week == "locked":
@@ -791,7 +859,7 @@ def test_the_refusal_names_every_card_with_its_missing_copies() -> None:
 def test_a_pick_missing_from_another_week_keeps_no_other_week_closed() -> None:
     world = _world()
     _save_in_round_one(world, {CardFinish.FOIL: 1})
-    _enter_round_two(world)
+    _enter_win(world, world.next_match)
     _save(world, "b", 3, 1)
     _lock_week_two(world)
     _correct(world, 0)

@@ -1436,22 +1436,24 @@ async def _load_open_weekly_add_picks(
     card_printing_id: uuid.UUID,
     finish: CardFinish,
     timestamp: datetime,
-) -> int:
+) -> tuple[int, int]:
     """The copies of this card and finish the owner's Weekly Adds keep in the pool: their picks in
-    the weeks still open, or in all their weeks while one the commissioner reopened lists it, as
-    that week could otherwise remove another week's copy (AID-857)."""
+    the weeks still open, and in all their weeks while one the commissioner reopened lists it, else
+    0. That week could otherwise remove another week's copy (AID-857), also once a reset result
+    that hides it now is entered again, so this lasts until the commissioner closes it (AID-858)."""
     if season.season_start_date is None:
         # No Weekly Add opens without a start date (see _week_end_date).
-        return 0
+        return 0, 0
     # The weeks open now, as _ensure_player_weekly_intake_window_open checks them (#527);
     # catch-up keeps every week up to the current one open.
     rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
     open_weeks, _ = _weekly_windows(season=season, rounds=rounds, timestamp=timestamp)
     all_picks = await _load_weekly_add_picks(db, season=season, owner_user_id=owner_user_id)
     picks = all_picks.get((card_printing_id, finish), {})
-    if any(week in picks and close.closes_with == "commissioner" for week, close in open_weeks):
-        return sum(picks.values())
-    return sum(picks.get(week, 0) for week, _ in open_weeks)
+    return (
+        sum(picks.get(week, 0) for week, _ in open_weeks),
+        0 if rounds.reopened.isdisjoint(picks) else sum(picks.values()),
+    )
 
 
 async def _refuse_lowering_below_open_weekly_add_picks(
@@ -1464,11 +1466,12 @@ async def _refuse_lowering_below_open_weekly_add_picks(
     quantity: int,
     timestamp: datetime,
 ) -> None:
-    """A commissioner edit can't take the owner's open Weekly Add picks out of the pool (#537).
+    """A commissioner edit can't take the owner's open Weekly Add picks out of the pool (#537), nor
+    any week's picks of a card in a week the commissioner reopened (AID-857).
 
     The Weekly Add still lists them, and a save without them would find no copies to remove.
     """
-    open_picks = await _load_open_weekly_add_picks(
+    open_picks, reopened_picks = await _load_open_weekly_add_picks(
         db,
         season=season,
         owner_user_id=owner_user_id,
@@ -1480,6 +1483,12 @@ async def _refuse_lowering_below_open_weekly_add_picks(
         raise CardPoolValidationError(
             code="card_pool_copies_in_open_weekly_add",
             message="This card is in the player's open Weekly Add; change it there.",
+        )
+    if quantity < reopened_picks:
+        raise CardPoolValidationError(
+            code="card_pool_copies_in_open_weekly_add",
+            message="This card is in a Weekly Add week that's reopened for this player. Close that "
+            "week first, then change the card.",
         )
 
 
@@ -1874,7 +1883,7 @@ async def change_card_pool_finish(
                 code="invalid_quantity_delta",
                 message="You do not have that many copies in this finish.",
             )
-        open_picks = await _load_open_weekly_add_picks(
+        open_picks, reopened_picks = await _load_open_weekly_add_picks(
             db,
             season=season,
             owner_user_id=actor_user_id,
@@ -1886,6 +1895,12 @@ async def change_card_pool_finish(
             raise CardPoolValidationError(
                 code="card_pool_finish_in_open_weekly_add",
                 message="Change this card's finish in this week's Weekly Add.",
+            )
+        if quantity > from_entry.quantity - reopened_picks:
+            raise CardPoolValidationError(
+                code="card_pool_finish_in_open_weekly_add",
+                message="This card is in a Weekly Add week the commissioner reopened. Its finish "
+                "can change once they close that week.",
             )
 
         to_entry = await _load_pool_entry(
