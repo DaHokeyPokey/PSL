@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import batched
 from typing import Any, Protocol, cast
 
 from sqlalchemy import ColumnElement, delete, func, select
@@ -194,22 +195,27 @@ async def _lock_profile_vault_entries(
     )
 
 
-async def _load_profile_vault_card_and_set(
+async def _load_profile_vault_cards_and_sets(
     db: ProfileVaultDbSession,
     *,
-    card_printing_id: uuid.UUID,
-) -> tuple[CardPrinting, ScryfallSet] | None:
-    result = await db.execute(
-        select(CardPrinting, ScryfallSet)
-        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
-        .where(
-            CardPrinting.id == card_printing_id,
-            CardPrinting.is_allowed_for_beta.is_(True),
-            ScryfallSet.is_allowed_for_beta.is_(True),
+    card_printing_ids: Iterable[uuid.UUID],
+) -> dict[uuid.UUID, tuple[CardPrinting, ScryfallSet]]:
+    """The cards in play among these, each with its set, by printing."""
+    pairs: dict[uuid.UUID, tuple[CardPrinting, ScryfallSet]] = {}
+    # In batches: PostgreSQL takes at most 32,767 values in one statement (as in #815).
+    for batch in batched(set(card_printing_ids), 30_000):
+        result = await db.execute(
+            select(CardPrinting, ScryfallSet)
+            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+            .where(
+                CardPrinting.id.in_(batch),
+                CardPrinting.is_allowed_for_beta.is_(True),
+                ScryfallSet.is_allowed_for_beta.is_(True),
+            )
         )
-    )
-    rows = cast(list[tuple[CardPrinting, ScryfallSet]], result.all())
-    return rows[0] if rows else None
+        for card, set_record in result.all():
+            pairs[card.id] = (card, set_record)
+    return pairs
 
 
 async def _load_profile_vault_results(
@@ -425,6 +431,15 @@ async def save_profile_vault(
         entries_to_add: list[ProfileVaultEntry] = []
         entries_to_delete: list[ProfileVaultEntry] = []
         change_metadata: list[dict[str, object]] = []
+        new_cards = await _load_profile_vault_cards_and_sets(
+            db,
+            card_printing_ids=(
+                item.card_printing_id
+                for item in items
+                if item.personal_quantity > 0
+                and (item.card_printing_id, item.finish) not in existing_by_key
+            ),
+        )
 
         for item in items:
             existing = existing_by_key.get((item.card_printing_id, item.finish))
@@ -452,10 +467,7 @@ async def save_profile_vault(
             if item.personal_quantity == 0:
                 continue
 
-            card_pair = await _load_profile_vault_card_and_set(
-                db,
-                card_printing_id=item.card_printing_id,
-            )
+            card_pair = new_cards.get(item.card_printing_id)
             if card_pair is None:
                 raise ProfileVaultValidationError(
                     code="card_printing_not_available",

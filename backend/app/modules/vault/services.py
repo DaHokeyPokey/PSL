@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
+from itertools import batched
 from typing import Any, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
@@ -126,6 +127,9 @@ class WeeklyIntakeResult:
     pool_entry: SeasonCardPoolEntry
     card: CardPrinting
     set_record: ScryfallSet
+    # Internal, not in the API: the allowance an addition was checked against, its two submitted
+    # totals now counting the addition, for the same save's next one.
+    allowance: WeeklyIntakeAllowance | None = None
 
 
 # What locks an open week (#527): Pre-Week 1's round end; catch-up being finished; the next
@@ -418,6 +422,25 @@ async def _load_card_and_set(
     )
     rows = cast(list[tuple[CardPrinting, ScryfallSet]], result.all())
     return rows[0] if rows else None
+
+
+async def _load_cards_and_sets(
+    db: CardPoolDbSession,
+    *,
+    card_printing_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, tuple[CardPrinting, ScryfallSet]]:
+    """A week's picked cards, each with its set, by printing; unfiltered, as _load_card_and_set."""
+    pairs: dict[uuid.UUID, tuple[CardPrinting, ScryfallSet]] = {}
+    # In batches: PostgreSQL takes at most 32,767 values in one statement (as in #815).
+    for batch in batched(card_printing_ids, 30_000):
+        result = await db.execute(
+            select(CardPrinting, ScryfallSet)
+            .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+            .where(CardPrinting.id.in_(batch))
+        )
+        for card, set_record in result.all():
+            pairs[card.id] = (card, set_record)
+    return pairs
 
 
 async def _load_pool_entry(
@@ -1004,6 +1027,62 @@ async def _has_regular_season_bye(
 
 
 @dataclass(frozen=True)
+class _WeeklyIntakeReads:
+    """What a player's weeks are worked out from, for all their weeks at once, by stored week."""
+
+    submitted_cards: Mapping[int, int]
+    post_match_cards: Mapping[int, int]
+    bye_weeks: Collection[int]
+
+
+async def _load_weekly_intake_reads(
+    db: CardPoolDbSession,
+    *,
+    season_id: uuid.UUID,
+    owner_user_id: uuid.UUID,
+    with_packs: bool,
+) -> _WeeklyIntakeReads:
+    """with_packs: the results' and byes' packs too, which only an open week's allowance needs."""
+    totals = await db.execute(
+        select(
+            SeasonCardPoolWeeklyIntakeEntry.week_number,
+            func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
+        )
+        .where(
+            SeasonCardPoolWeeklyIntakeEntry.season_id == season_id,
+            SeasonCardPoolWeeklyIntakeEntry.user_id == owner_user_id,
+            SeasonCardPoolWeeklyIntakeEntry.entry_type == "player_add",
+        )
+        .group_by(SeasonCardPoolWeeklyIntakeEntry.week_number)
+    )
+    post_match_cards: Counter[int] = Counter()
+    bye_weeks: set[int] = set()
+    if with_packs:
+        results = await db.execute(
+            _entered_regular_results(season_id).where(
+                or_(
+                    SeasonMatch.player_one_user_id == owner_user_id,
+                    SeasonMatch.player_two_user_id == owner_user_id,
+                )
+            )
+        )
+        # Round N's packs are stored week N + 1's, as in _load_post_match_allowance_cards.
+        for winner_user_id, _one, _two, round_number in results.all():
+            post_match_cards[round_number + 1] += (
+                _result_packs(winner_user_id, owner_user_id) * _PACK_SIZE
+            )
+        byes = await db.execute(
+            _regular_byes(season_id).where(SeasonMatch.bye_user_id == owner_user_id)
+        )
+        bye_weeks = {round_number + 1 for _, round_number in byes.all()}
+    return _WeeklyIntakeReads(
+        submitted_cards={week_number: int(quantity) for week_number, quantity in totals.all()},
+        post_match_cards=post_match_cards,
+        bye_weeks=bye_weeks,
+    )
+
+
+@dataclass(frozen=True)
 class SeasonCardAllowance:
     """A player's season card cap: the Weekly Add's season line and the profile's Packs
     Remaining both read it here (#461)."""
@@ -1046,10 +1125,14 @@ async def _weekly_intake_allowance_for_owner(
     owner_user_id: uuid.UUID,
     week_number: int,
     season_submitted_cards: int | None = None,
+    reads: _WeeklyIntakeReads | None = None,
 ) -> WeeklyIntakeAllowance:
-    """season_submitted_cards: the owner's season pool total, when the caller has it already."""
+    """season_submitted_cards: the owner's season pool total, when the caller has it already.
+    reads: the week's other reads, with_packs, when the caller has them for all the weeks."""
     if week_number == 1:
         allowance_cards = season.initial_pack_count * _PACK_SIZE
+    elif reads is not None:
+        allowance_cards = reads.post_match_cards.get(week_number, 0)
     else:
         allowance_cards = await _load_post_match_allowance_cards(
             db,
@@ -1057,11 +1140,15 @@ async def _weekly_intake_allowance_for_owner(
             owner_user_id=owner_user_id,
             week_number=week_number,
         )
-    submitted_cards = await _load_weekly_player_intake_total(
-        db,
-        season_id=season.id,
-        owner_user_id=owner_user_id,
-        week_number=week_number,
+    submitted_cards = (
+        reads.submitted_cards.get(week_number, 0)
+        if reads is not None
+        else await _load_weekly_player_intake_total(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+            week_number=week_number,
+        )
     )
     season_allowance = await load_season_card_allowance(
         db,
@@ -1075,11 +1162,15 @@ async def _weekly_intake_allowance_for_owner(
     bye_cards = 0
     # A round N bye is its own Week N, stored week N + 1 (#451); its week opens with the one
     # before it, which _ensure_player_weekly_intake_window_open checks.
-    if week_number > 1 and await _has_regular_season_bye(
-        db,
-        season_id=season.id,
-        owner_user_id=owner_user_id,
-        round_number=week_number - 1,
+    if week_number > 1 and (
+        week_number in reads.bye_weeks
+        if reads is not None
+        else await _has_regular_season_bye(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+            round_number=week_number - 1,
+        )
     ):
         # A bye week's whole allowance stops at the season cards left. This week's own adds
         # are left out so they do not shrink it.
@@ -1117,6 +1208,19 @@ async def _with_open_weeks(
         return allowance
     rounds = await _load_player_rounds(db, season_id=season.id, owner_user_id=owner_user_id)
     open_weeks, locked_weeks = _weekly_windows(season=season, rounds=rounds, timestamp=timestamp)
+    other_open_weeks = {week for week, _ in open_weeks} - {allowance.week_number}
+    other_locked_weeks = set(locked_weeks) - {allowance.week_number}
+    # One other week reads its own; more share one read of each kind (#551).
+    reads = (
+        await _load_weekly_intake_reads(
+            db,
+            season_id=season.id,
+            owner_user_id=owner_user_id,
+            with_packs=any(week > 1 for week in other_open_weeks),
+        )
+        if len(other_open_weeks | other_locked_weeks) > 1
+        else None
+    )
     opened: list[WeeklyIntakeOpenWeek] = []
     for week_number, close in open_weeks:
         week = (
@@ -1128,6 +1232,7 @@ async def _with_open_weeks(
                 owner_user_id=owner_user_id,
                 week_number=week_number,
                 season_submitted_cards=allowance.season_submitted_cards,
+                reads=reads,
             )
         )
         opened.append(
@@ -1141,13 +1246,14 @@ async def _with_open_weeks(
         )
     locked: list[WeeklyIntakeLockedWeek] = []
     for week_number in locked_weeks:
-        submitted_cards = (
-            allowance.submitted_cards
-            if week_number == allowance.week_number
-            else await _load_weekly_player_intake_total(
+        if week_number == allowance.week_number:
+            submitted_cards = allowance.submitted_cards
+        elif reads is not None:
+            submitted_cards = reads.submitted_cards.get(week_number, 0)
+        else:
+            submitted_cards = await _load_weekly_player_intake_total(
                 db, season_id=season.id, owner_user_id=owner_user_id, week_number=week_number
             )
-        )
         locked.append(
             WeeklyIntakeLockedWeek(week_number=week_number, submitted_cards=submitted_cards)
         )
@@ -1956,10 +2062,13 @@ async def _record_weekly_intake_for_owner(
     request_id: str | None,
     timestamp: datetime,
     adding: bool,
+    allowance: WeeklyIntakeAllowance | None = None,
 ) -> WeeklyIntakeResult:
-    """`adding`: the write raises the printing's total, across finishes (D-119)."""
-    # Before the allowance and pool reads below, so they see every committed intake.
-    await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
+    """The caller holds the owner's intake lock, so the reads here see every committed intake.
+
+    `adding`: the write raises the printing's total, across finishes (D-119).
+    `allowance`: the one the save's last addition returned; without it, an addition reads it.
+    """
     card, set_record = await _load_card_for_season(
         db,
         season=season,
@@ -1968,13 +2077,22 @@ async def _record_weekly_intake_for_owner(
         adding=adding,
     )
     if entry_type == "player_add" and quantity_delta > 0:
-        allowance = await _weekly_intake_allowance_for_owner(
-            db,
-            season=season,
-            owner_user_id=owner_user_id,
-            week_number=week_number,
-        )
+        if allowance is None:
+            allowance = await _weekly_intake_allowance_for_owner(
+                db,
+                season=season,
+                owner_user_id=owner_user_id,
+                week_number=week_number,
+            )
         _validate_allowance_for_delta(allowance=allowance, quantity_delta=quantity_delta)
+        # Only the totals move during a save: a bye week's limit leaves the week's own cards out.
+        # Every addition counts in both: the season's total leaves out only cards outside the
+        # season's sets, which the card check above refuses, and the week's leaves out no addition.
+        allowance = replace(
+            allowance,
+            submitted_cards=allowance.submitted_cards + quantity_delta,
+            season_submitted_cards=allowance.season_submitted_cards + quantity_delta,
+        )
 
     entry = await _load_pool_entry(
         db,
@@ -2069,6 +2187,7 @@ async def _record_weekly_intake_for_owner(
         pool_entry=entry,
         card=card,
         set_record=set_record,
+        allowance=allowance,
     )
 
 
@@ -2086,9 +2205,12 @@ async def _weekly_submission_for_owner(
         owner_user_id=owner_user_id,
         week_number=week_number,
     )
+    cards = await _load_cards_and_sets(
+        db, card_printing_ids={card_printing_id for card_printing_id, _ in quantities}
+    )
     items: list[WeeklySubmissionItem] = []
     for (card_printing_id, finish), quantity in quantities.items():
-        card_pair = await _load_card_and_set(db, card_printing_id=card_printing_id)
+        card_pair = cards.get(card_printing_id)
         if card_pair is None:
             continue
         card, set_record = card_pair
@@ -2243,13 +2365,15 @@ async def upsert_weekly_submission(
                 ProfileVaultEntry.user_id == actor_user_id,
                 ProfileVaultEntry.card_printing_id.in_(changed_card_ids),
             )
+        # Removals first, so the first addition reads the totals they left (#551).
+        allowance: WeeklyIntakeAllowance | None = None
         for (card_printing_id, finish), quantity_delta in sorted(
             deltas,
             key=lambda value: (value[1] > 0, str(value[0][0]), value[0][1].value),
         ):
             if quantity_delta == 0:
                 continue
-            await _record_weekly_intake_for_owner(
+            recorded = await _record_weekly_intake_for_owner(
                 db,
                 season=season,
                 actor_user_id=actor_user_id,
@@ -2262,7 +2386,9 @@ async def upsert_weekly_submission(
                 request_id=request_id,
                 timestamp=timestamp,
                 adding=quantity_delta > 0 and net_delta_by_card_id[card_printing_id] > 0,
+                allowance=allowance,
             )
+            allowance = recorded.allowance
         deck_changes = await _fit_owner_season_decks_to_pool(
             db,
             season=season,
@@ -2354,6 +2480,7 @@ async def record_weekly_intake(
             week_number=week_number,
             timestamp=timestamp,
         )
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         result = await _record_weekly_intake_for_owner(
             db,
             season=season,
@@ -2428,6 +2555,7 @@ async def record_commissioner_weekly_adjustment(
             if owner_membership.role is SeasonParticipantRole.COMMISSIONER:
                 raise CardPoolForbiddenError()
         _refuse_ended_season(season)
+        await _lock_owner_intake(db, season_id=season.id, owner_user_id=owner_user_id)
         result = await _record_weekly_intake_for_owner(
             db,
             season=season,

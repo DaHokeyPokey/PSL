@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 
 import { searchCards, type CardSearchOrder } from "../../api/cards";
 import { ApiClientError } from "../../api/client";
@@ -823,9 +823,11 @@ function useVaultWorkspace({
   const deckError =
     deckErrors.filter((error) => !error.deckId || deckPaneView === "home" || error.deckId === activeDeckId).at(-1)
       ?.message ?? null;
-  const activeDeckCards = activeDeck?.cards ?? [];
+  const activeDeckCards = activeDeck?.cards;
   const activeDeckIdOrFallback = activeDeck?.deckId ?? "";
-  const activeDeckDraftCards = activeDeckCards.map(deckDraftCardFromDeckCard);
+  // The Vault's and the deck's lists, filters and sorts below run again only when what they read changes, not on every
+  // render, such as a letter typed in another field (#551).
+  const activeDeckDraftCards = useMemo(() => (activeDeckCards ?? []).map(deckDraftCardFromDeckCard), [activeDeckCards]);
   // The server works out ownership and copy limits (#495); a season deck needs its season to ask.
   const ownershipCheck = useDeckOwnershipCheck({
     cards:
@@ -836,15 +838,25 @@ function useVaultWorkspace({
     reloadKey: poolReloadKey,
     seasonId: isSeasonWorkspace ? (seasonId ?? null) : null
   });
-  const activeDeckSummary = activeDeck
-    ? buildDeckDraftSummary(activeDeckDraftCards, ownershipCheck.answer, ownershipCheck.status)
-    : null;
+  const hasActiveDeck = Boolean(activeDeck);
+  const activeDeckSummary = useMemo(
+    () =>
+      hasActiveDeck
+        ? buildDeckDraftSummary(activeDeckDraftCards, ownershipCheck.answer, ownershipCheck.status)
+        : null,
+    [activeDeckDraftCards, hasActiveDeck, ownershipCheck.answer, ownershipCheck.status]
+  );
+  const activeCollection = activeDeck?.collection;
   // A Collection's cards are the saved Vault's cards from its sets (#283), so they follow every Vault save.
-  const activeDeckStacks = activeDeck?.collection
-    ? collectionCardStacks(savedOwnedCards, activeDeck.collection)
-    : activeDeckSummary
-      ? activeDeckSummary.groups.map(deckCardStackFromGroup)
-      : [];
+  const activeDeckStacks = useMemo(
+    () =>
+      activeCollection
+        ? collectionCardStacks(savedOwnedCards, activeCollection)
+        : activeDeckSummary
+          ? activeDeckSummary.groups.map(deckCardStackFromGroup)
+          : [],
+    [activeCollection, activeDeckSummary, savedOwnedCards]
+  );
   const searchSetFilterItems = groupSetFilterItems(filterSetsForQuery(availableSets, searchSetFilterQuery));
   // With unowned cards showing, the set filter offers every set (Vault) or every season set (Season Pool, AID-170),
   // so a player can pick one they own nothing from.
@@ -857,7 +869,10 @@ function useVaultWorkspace({
   const currentSearchFilters = searchFilters.snapshot;
   const currentVaultFilters = vaultFilters.snapshot;
   const currentDeckFilters = deckFilters.snapshot;
-  const filteredOwnedCards = ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters));
+  const filteredOwnedCards = useMemo(
+    () => ownedCards.filter((ownedCard) => cardMatchesVaultFilters(ownedCard, submittedVaultFilters)),
+    [ownedCards, submittedVaultFilters]
+  );
   // The season's sets, or the sets the submitted Vault filter chose; sorted so the same sets load once.
   const unownedSetCodes = [
     ...new Set(
@@ -869,11 +884,13 @@ function useVaultWorkspace({
   const unownedSetKey = showUnownedCards ? unownedSetCodes.join(",") : "";
   const loadedUnownedSetCards =
     unownedSetKey && unownedSetCards?.setKey === unownedSetKey ? unownedSetCards.cards : null;
-  const ownedCardIds = new Set(ownedCards.map((ownedCard) => ownedCard.cardId));
-  const filteredUnownedCards = (loadedUnownedSetCards ?? [])
-    .filter((card) => !ownedCardIds.has(card.cardId))
-    .map(unownedVaultCard)
-    .filter((card) => cardMatchesVaultFilters(card, submittedVaultFilters));
+  const filteredUnownedCards = useMemo(() => {
+    const ownedCardIds = new Set(ownedCards.map((ownedCard) => ownedCard.cardId));
+    return (loadedUnownedSetCards ?? [])
+      .filter((card) => !ownedCardIds.has(card.cardId))
+      .map(unownedVaultCard)
+      .filter((card) => cardMatchesVaultFilters(card, submittedVaultFilters));
+  }, [loadedUnownedSetCards, ownedCards, submittedVaultFilters]);
   const shownSetCodes = new Set(unownedSetCodes);
   // Pool counts leave out the included basic land copies (#333).
   const countedOwnedCards = filteredOwnedCards.filter((ownedCard) => !ownedCard.isIncluded);
@@ -893,18 +910,27 @@ function useVaultWorkspace({
         ? null
         : "Choose a set and search to show its unowned cards."
       : (unownedCardsError ?? (loadedUnownedSetCards ? null : "Loading unowned cards."));
-  const filteredDeckCardStacks = activeDeckStacks.filter((deckCardStack) =>
-    cardMatchesVaultFilters(deckCardStack.card, currentDeckFilters)
+  const filteredDeckCardStacks = useMemo(
+    () => activeDeckStacks.filter((deckCardStack) => cardMatchesVaultFilters(deckCardStack.card, currentDeckFilters)),
+    [activeDeckStacks, currentDeckFilters]
   );
   const filteredDeckCardTotal = filteredDeckCardStacks.reduce(
     (totalQuantity, deckCardStack) => totalQuantity + deckCardStack.quantity,
     0
   );
-  const deckCardsForFilters = activeDeckStacks.map((deckCardStack) => deckCardStack.card);
-  const deckSetFilterCards = facetDeckCards(deckCardsForFilters, "set", currentDeckFilters);
-  const deckManaFilterCards = facetDeckCards(deckCardsForFilters, "mana", currentDeckFilters);
-  const deckRarityFilterCards = facetDeckCards(deckCardsForFilters, "rarity", currentDeckFilters);
-  const deckManaValueFilterCards = facetDeckCards(deckCardsForFilters, "totalMana", currentDeckFilters);
+  const deckCardsForFilters = useMemo(
+    () => activeDeckStacks.map((deckCardStack) => deckCardStack.card),
+    [activeDeckStacks]
+  );
+  const { deckManaFilterCards, deckManaValueFilterCards, deckRarityFilterCards, deckSetFilterCards } = useMemo(
+    () => ({
+      deckManaFilterCards: facetDeckCards(deckCardsForFilters, "mana", currentDeckFilters),
+      deckManaValueFilterCards: facetDeckCards(deckCardsForFilters, "totalMana", currentDeckFilters),
+      deckRarityFilterCards: facetDeckCards(deckCardsForFilters, "rarity", currentDeckFilters),
+      deckSetFilterCards: facetDeckCards(deckCardsForFilters, "set", currentDeckFilters)
+    }),
+    [currentDeckFilters, deckCardsForFilters]
+  );
   const deckSetFilterItems = groupSetFilterItems(filterSetsForQuery(setsForCards(deckSetFilterCards), deckSetFilterQuery));
   const deckManaFilterOptions = VAULT_MANA_FILTERS.filter((manaColor) =>
     deckManaFilterCards.some((card) => cardMatchesManaColor(card, manaColor.symbol))
@@ -918,15 +944,22 @@ function useVaultWorkspace({
   const paginatedSearchCards = searchResults?.items ?? [];
   const searchPagination = vaultSearchPagination(searchResults, searchPageSize, searchPage);
   // After the totals, so hidden lands still count in them.
-  const sortedVaultCards = orderVaultCards(
-    [...filteredOwnedCards, ...filteredUnownedCards].filter((card) => !(hideLands && card.isIncluded)),
-    vaultOrder
+  const sortedVaultCards = useMemo(
+    () =>
+      orderVaultCards(
+        [...filteredOwnedCards, ...filteredUnownedCards].filter((card) => !(hideLands && card.isIncluded)),
+        vaultOrder
+      ),
+    [filteredOwnedCards, filteredUnownedCards, hideLands, vaultOrder]
   );
   const vaultPaginationState = vaultPagination(sortedVaultCards.length, vaultPageSize, vaultPage);
   const paginatedVaultCards = paginateVaultCards(sortedVaultCards, vaultPaginationState);
   // Selection, select-all, and drags only ever see owned cards.
   const paginatedOwnedCards = paginatedVaultCards.filter((card) => !isUnownedVaultCard(card));
-  const sortedDeckCardStacks = orderDeckCardStacks(filteredDeckCardStacks, deckOrder);
+  const sortedDeckCardStacks = useMemo(
+    () => orderDeckCardStacks(filteredDeckCardStacks, deckOrder),
+    [deckOrder, filteredDeckCardStacks]
+  );
   const deckPagination = vaultPagination(sortedDeckCardStacks.length, deckPageSize, deckPage);
   const paginatedDeckCardStacks = paginateDeckCardStacks(sortedDeckCardStacks, deckPagination);
   const activeDeckTotalCardCount = activeDeck ? vaultDeckTotalCardCount(activeDeck) : 0;
