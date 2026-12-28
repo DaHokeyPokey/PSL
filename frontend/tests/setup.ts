@@ -10,6 +10,20 @@ Object.defineProperty(globalThis, "localStorage", {
   value: jsdom.window.localStorage
 });
 
+// Testing Library puts a space between two elements' text only where one isn't display: inline. jsdom loads no app.css,
+// so it calls flex children and screen-reader-only text inline, and names lose spaces the browser has: "Adjust Helpful
+// Hunter" became "AdjustHelpful Hunter", which also lets a check that no such button exists pass for nothing (#845).
+// shortcut: text with no space in the browser either (a<b>b</b>) gets one here too, check such a name in a browser test.
+const jsdomComputedStyle = window.getComputedStyle;
+window.getComputedStyle = (element, pseudoElement) => {
+  const style = jsdomComputedStyle(element, pseudoElement);
+  style.getPropertyValue = (property) => {
+    const value = CSSStyleDeclaration.prototype.getPropertyValue.call(style, property);
+    return property === "display" && value === "inline" ? "inline-block" : value;
+  };
+  return style;
+};
+
 // App tests queue fetch responses in call order, so keep the sign-in sandbox status check out of them:
 // it fails like an unreachable server and changes nothing. Sandbox tests call vi.unmock on this module.
 vi.mock("../src/api/sandbox", async (importOriginal) => ({

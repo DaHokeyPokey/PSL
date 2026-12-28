@@ -1061,7 +1061,8 @@ describe("Deck editor, deck library and Season page drawn as the mockup (#788)",
     const row = within(list).getByRole("listitem");
     expect(row.textContent).toBe("Star Trek: 212 / 290");
     const meter = row.querySelector(".psl-meter > i") as HTMLElement;
-    expect(meter.style.width).toBe(`${(212 / 290) * 100}%`);
+    // 212 / 290, to the six digits a style keeps.
+    expect(meter.style.width).toBe("73.1034%");
     expect(screen.getByText("Value $412.50")).toBeTruthy();
     expect(screen.getByText("14 cards have no price")).toBeTruthy();
     const body = list.parentElement as HTMLElement;
