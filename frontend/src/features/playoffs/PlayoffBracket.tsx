@@ -87,6 +87,8 @@ export function usePendingResults(
             setPendingResults((current) => new Map(current).set(matchId, result));
             return;
           }
+          // An entry read before may have been withdrawn since.
+          setPendingResults((current) => new Map([...current].filter(([id]) => id !== matchId)));
           const key = [matchId, result?.id, result?.attemptNumber, result?.status].join(" ");
           setSuperseded((current) => (current.includes(key) ? current : [...current, key]));
         },

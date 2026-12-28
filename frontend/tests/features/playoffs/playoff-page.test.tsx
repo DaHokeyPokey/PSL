@@ -154,7 +154,7 @@ function entryResult(matchId: string, entrantId: string, winnerId: string, games
 }
 
 interface PageOptions {
-  bracket?: Envelope | (() => Response);
+  bracket?: Envelope | (() => Promise<Response> | Response);
   options?: PlannedBracketOptions;
   path?: string;
   phase?: string;
@@ -1015,19 +1015,13 @@ describe("the Regular season tab (#746)", () => {
   });
 });
 
-// Lets answers already given reach the page.
-async function settle(): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
-}
-
+// An answer the test gives when it chooses; release resolves once the page has taken it in.
 function held() {
   let release: (answer: Response) => void = () => undefined;
   const answer = new Promise<Response>((resolve) => {
     release = resolve;
   });
-  return { answer: () => answer, release: (response: Response) => release(response) };
+  return { answer: () => answer, release: (response: Response) => act(async () => release(response)) };
 }
 
 function Elsewhere({ to }: { to: string }) {
@@ -1041,7 +1035,8 @@ function Elsewhere({ to }: { to: string }) {
 
 const OTHER_PATH = "/seasons/season-2/playoffs/bracket-2";
 
-// Two seasons the viewer runs, in one app: Friday Sealed (season-1), and Monday Sealed (season-2) behind a link.
+// Two brackets the viewer runs, in one app: Friday Sealed's (season-1, bracket-1), and behind a link the one at the
+// given address, Monday Sealed's in another season.
 function renderSeasons({
   answers = {},
   first,
@@ -1062,23 +1057,22 @@ function renderSeasons({
     "/seasons/season-1/playoffs/bracket-1/regular-season": plannedSnapshotEnvelope(9, options),
     "/seasons/season-1/standings": standingsEnvelope(9, options)
   });
-  const bodies: Record<string, unknown> = {
-    "/auth/me": signedInUser(),
-    ...bodiesOf(first),
-    ...JSON.parse(
-      JSON.stringify(bodiesOf(second))
-        .replaceAll("season-1", "season-2")
-        .replaceAll("bracket-1", "bracket-2")
-        .replaceAll("Friday", "Monday")
-    )
-  };
+  const [, , seasonId, , playoffId] = to.split("/");
+  const firstBodies = bodiesOf(first);
+  const secondBodies: Record<string, unknown> = JSON.parse(
+    JSON.stringify(bodiesOf(second))
+      .replaceAll("season-1", seasonId)
+      .replaceAll("bracket-1", playoffId)
+      .replaceAll("Friday", seasonId === "season-1" ? "Friday" : "Monday")
+  );
+  const bodies: Record<string, unknown> = { "/auth/me": signedInUser(), ...firstBodies, ...secondBodies };
   const writes: string[] = [];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://localhost").pathname.replace("/api/v1", "");
     const isWrite = (init?.method ?? "GET") !== "GET";
     if (isWrite) {
       writes.push(path);
-    } else if (path.startsWith("/seasons/season-2")) {
+    } else if (path in secondBodies && !(path in firstBodies)) {
       await secondLoads;
     }
     if (answers[path]) {
@@ -1108,22 +1102,28 @@ describe("moving from one season's playoffs to another's (#746)", () => {
   const played: PlannedBracketOptions = { ...SEEDS, results: ALL_RESULTS };
   const draft: PlannedBracketOptions = { ...SEEDS, status: "draft" };
 
+  const publishedSteps = ["Finalize season", "Reopen playoff approval"];
+  const draftSteps = ["Approve playoffs & complete the regular season", "Save seed order"];
+
   it.each([
-    ["published", played, ["Finalize season", "Reopen playoff approval"]],
-    ["draft", draft, ["Approve playoffs & complete the regular season", "Save seed order"]]
-  ])("shows the loading page, not a %s bracket's controls, until the other season loads", async (_, first, names) => {
+    ["published", "another season's bracket", OTHER_PATH, "Monday Sealed", played, publishedSteps],
+    ["draft", "another season's bracket", OTHER_PATH, "Monday Sealed", draft, draftSteps],
+    // Only one of the address's two ids changes.
+    ["published", "the season's other bracket", "/seasons/season-1/playoffs/bracket-2", "Friday Sealed", played, publishedSteps],
+    ["published", "the same id in another season", "/seasons/season-2/playoffs/bracket-1", "Monday Sealed", played, publishedSteps]
+  ])("shows the loading page, not a %s bracket's controls, until %s loads", async (_, __, to, season, first, names) => {
     let load: () => void = () => undefined;
     const secondLoads = new Promise<void>((resolve) => {
       load = resolve;
     });
-    const { writes } = renderSeasons({ first, secondLoads });
+    const { writes } = renderSeasons({ first, secondLoads, to });
     // The open step belongs to the season it names.
     fireEvent.click(await enabledButton(names[0]));
     expect(screen.getByRole("dialog")).toBeTruthy();
 
     goToOtherSeason();
     expect(await screen.findByText("Loading the playoffs…")).toBeTruthy();
-    expect(address()).toBe(OTHER_PATH);
+    expect(address()).toBe(to);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("region", { name: "Friday Sealed" })).toBeNull();
     for (const name of names) {
@@ -1131,7 +1131,7 @@ describe("moving from one season's playoffs to another's (#746)", () => {
     }
 
     load();
-    expect(await screen.findByRole("region", { name: "Monday Sealed" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: season })).toBeTruthy();
     expect(await box("Quarterfinal 3")).toBeTruthy();
     expect(writes).toEqual([]);
   });
@@ -1160,8 +1160,7 @@ describe("moving from one season's playoffs to another's (#746)", () => {
 
     goToOtherSeason();
     await screen.findByRole("region", { name: "Monday Sealed" });
-    finalize.release(answer());
-    await settle();
+    await finalize.release(answer());
 
     expect(address()).toBe(OTHER_PATH);
     expect(screen.getByRole("region", { name: "Monday Sealed" })).toBeTruthy();
@@ -1210,8 +1209,8 @@ describe("a result settled after the bracket was read (#746)", () => {
   }
 
   // Each read of the bracket gets the next answer, and the last one from then on.
-  function inTurn(...answers: Array<() => Response>): () => Response {
-    return () => (answers.length > 1 ? (answers.shift() as () => Response) : answers[0])();
+  function inTurn(...answers: Array<() => Promise<Response> | Response>) {
+    return () => (answers.length > 1 ? (answers.shift() ?? answers[0]) : answers[0])();
   }
 
   function resultWith(matchId: string, change: Record<string, unknown>) {
@@ -1226,18 +1225,17 @@ describe("a result settled after the bracket was read (#746)", () => {
   const chipIn = (element: HTMLElement) => text(element.querySelector(".psl-season-status") as Element);
 
   it("reads the bracket again once a result is confirmed, so the card, the box and the next match agree", async () => {
+    const again = held();
     const { reads } = renderPage({
-      bracket: inTurn(
-        () => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })),
-        () => jsonResponse(plannedBracketEnvelope(9, ROUND_TWO))
-      ),
+      bracket: inTurn(() => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })), again.answer),
       results: { "match-4": resultWith("match-4", confirmed) }
     });
-    const card = await screen.findByRole("region", { name: "Your next match" });
+    await waitFor(() => expect(bracketReads(reads)).toBe(2));
+    await again.release(jsonResponse(plannedBracketEnvelope(9, ROUND_TWO)));
+    const card = panel("Your next match");
     expect(text(card.querySelector(".psl-playoff-next-title") as Element)).toBe("Semifinal 2");
     expect(chipIn(await box("Quarterfinal 3"))).toBe("Final");
     expect(within(await box("Semifinal 2")).getByText("Planeswalker")).toBeTruthy();
-    await settle();
     expect(bracketReads(reads)).toBe(2);
   });
 
@@ -1246,17 +1244,15 @@ describe("a result settled after the bracket was read (#746)", () => {
     ["has no entry any more", resultWith("match-4", { submissions: [] }), "tbd", "Time not set"],
     ["is gone", { ...resultWith("match-4", {}), result: null }, "tbd", "Time not set"]
   ])("shows one state on the card and the box when the result %s", async (_, result, status, shown) => {
+    const again = held();
     const { reads } = renderPage({
-      bracket: inTurn(
-        () => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })),
-        () => jsonResponse(bracketWith({ "Quarterfinal 3": status }))
-      ),
+      bracket: inTurn(() => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })), again.answer),
       results: { "match-4": result }
     });
     await waitFor(() => expect(bracketReads(reads)).toBe(2));
-    await waitFor(() => expect(chipIn(panel("Your match this round"))).toBe(shown));
+    await again.release(jsonResponse(bracketWith({ "Quarterfinal 3": status })));
+    expect(chipIn(panel("Your match this round"))).toBe(shown);
     expect(chipIn(await box("Quarterfinal 3"))).toBe(shown);
-    await settle();
     expect(bracketReads(reads)).toBe(2);
   });
 
@@ -1276,16 +1272,55 @@ describe("a result settled after the bracket was read (#746)", () => {
     expect(chipIn(panel("Your match this round"))).toBe("Disputed");
   });
 
+  it("drops an entry withdrawn since it was read, while the bracket loads again and when that fails", async () => {
+    const [second, third] = [held(), held()];
+    const results = {
+      "match-3": resultWith("match-3", { status: "disputed" }),
+      "match-4": entryResult("match-4", "player-7", "user-1", [2, 0])
+    };
+    const { reads } = renderPage({
+      bracket: inTurn(
+        () => jsonResponse(bracketWith({ "Quarterfinal 2": "entered", "Quarterfinal 3": "entered" })),
+        second.answer,
+        third.answer
+      ),
+      results,
+      role: "commissioner"
+    });
+    expect(await screen.findByText("Player 7 entered 2–0 for you")).toBeTruthy();
+    expect(chipIn(await box("Quarterfinal 3"))).toBe("Your answer");
+    await waitFor(() => expect(bracketReads(reads)).toBe(2));
+
+    // Quarterfinal 2 is settled, so Quarterfinal 3's result is read again, now without its entry.
+    results["match-4"] = resultWith("match-4", { submissions: [] });
+    await second.release(jsonResponse(bracketWith({ "Quarterfinal 2": "dispute", "Quarterfinal 3": "entered" })));
+    await waitFor(() => expect(bracketReads(reads)).toBe(3));
+
+    const expectNeutral = async () => {
+      const card = panel("Your match this round");
+      expect(chipIn(card)).toBe(WAITING);
+      expect(text(card)).not.toContain("2–0");
+      expect(within(card).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
+      expect(chipIn(await box("Quarterfinal 3"))).toBe(WAITING);
+      expect(screen.queryByText("Your answer")).toBeNull();
+    };
+    await expectNeutral();
+    await third.release(refusal(503, "unavailable", ""));
+    await expectNeutral();
+    expect(bracketReads(reads)).toBe(3);
+  });
+
   it.each([
     ["still says the result waits", () => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" }))],
     ["can't load", () => refusal(503, "unavailable", "")]
-  ])("asks only once, and keeps the page as it was, when the bracket read again %s", async (_, again) => {
+  ])("asks only once, and keeps the page as it was, when the bracket read again %s", async (_, answer) => {
+    const again = held();
     const { reads } = renderPage({
-      bracket: inTurn(() => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })), again),
+      bracket: inTurn(() => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })), again.answer),
       results: { "match-4": resultWith("match-4", confirmed) }
     });
     await waitFor(() => expect(bracketReads(reads)).toBe(2));
-    await settle();
+    await again.release(answer());
     expect(bracketReads(reads)).toBe(2);
     expect(chipIn(panel("Your match this round"))).toBe(WAITING);
     expect(chipIn(await box("Quarterfinal 3"))).toBe(WAITING);
@@ -1309,8 +1344,9 @@ describe("a result settled after the bracket was read (#746)", () => {
     await waitFor(() => expect(reads).toBe(2));
     goToOtherSeason();
     await screen.findByRole("region", { name: "Monday Sealed" });
-    again.release(jsonResponse(plannedBracketEnvelope(9, { ...SEEDS, results: ALL_RESULTS, status: "finalized" })));
-    await settle();
+    await again.release(
+      jsonResponse(plannedBracketEnvelope(9, { ...SEEDS, results: ALL_RESULTS, status: "finalized" }))
+    );
     expect(address()).toBe(OTHER_PATH);
     expect(chipIn(panel("Your match this round"))).toBe("Time not set");
     expect(document.querySelector(".psl-playoff-champion")).toBeNull();
