@@ -1428,6 +1428,40 @@ async def _load_weekly_add_picks(
     return picks
 
 
+async def _load_pool_copies(
+    db: CardPoolDbSession, *, season: Season, owner_user_id: uuid.UUID
+) -> dict[tuple[uuid.UUID, CardFinish], int]:
+    """The owner's stored pool copies of each card and finish."""
+    result = await db.execute(
+        select(
+            SeasonCardPoolEntry.card_printing_id,
+            SeasonCardPoolEntry.finish,
+            SeasonCardPoolEntry.quantity,
+        ).where(
+            SeasonCardPoolEntry.season_id == season.id,
+            SeasonCardPoolEntry.user_id == owner_user_id,
+        )
+    )
+    return {
+        (card_printing_id, finish): quantity for card_printing_id, finish, quantity in result.all()
+    }
+
+
+async def _name_printings(
+    db: CardPoolDbSession, printings: Collection[tuple[uuid.UUID, CardFinish]]
+) -> dict[tuple[uuid.UUID, CardFinish], str]:
+    """Each card and finish as a refusal names it, in the names' order."""
+    cards = await _load_cards_and_sets(
+        db, card_printing_ids={card_printing_id for card_printing_id, _ in printings}
+    )
+    names = {}
+    for card_printing_id, finish in printings:
+        card, set_record = cards[card_printing_id]
+        printing = f"{set_record.code.upper()} {card.collector_number}, {finish.value}"
+        names[card_printing_id, finish] = f"{card.name} ({printing})"
+    return dict(sorted(names.items(), key=lambda item: item[1]))
+
+
 async def _load_open_weekly_add_picks(
     db: CardPoolDbSession,
     *,
@@ -2366,6 +2400,61 @@ async def get_weekly_add_import_set_ids(
     return await _load_allowed_season_set_ids(db, season=season)
 
 
+async def _refuse_removing_picks_without_their_copies(
+    db: CardPoolDbSession,
+    *,
+    season: Season,
+    owner_user_id: uuid.UUID,
+    deltas: list[tuple[tuple[uuid.UUID, CardFinish], int]],
+    net_delta_by_card_id: Counter[uuid.UUID],
+) -> None:
+    """A pool correction or finish change can take a locked week's pick out of the pool, and the
+    week can open again by itself. Removing that pick would take another week's copy (AID-860)."""
+    removed = {key: -delta for key, delta in deltas if delta < 0}
+    if not removed:
+        return
+    pool = await _load_pool_copies(db, season=season, owner_user_id=owner_user_id)
+    picks = {
+        key: sum(weeks.values())
+        for key, weeks in (
+            await _load_weekly_add_picks(db, season=season, owner_user_id=owner_user_id)
+        ).items()
+    }
+    # Over all finishes: a finish change alone must not hold back a pick with a copy in its own.
+    spare: Counter[uuid.UUID] = Counter()
+    for (card_id, _), copies in pool.items():
+        spare[card_id] += copies
+    for (card_id, _), copies in picks.items():
+        spare[card_id] -= copies
+    refused = {
+        card_id
+        for (card_id, finish), copies in removed.items()
+        if (net_delta_by_card_id[card_id] < 0 and spare[card_id] < 0)
+        or pool.get((card_id, finish), 0) < copies
+    }
+    if not refused:
+        return
+    names = await _name_printings(
+        db,
+        [key for key, copies in picks.items() if key[0] in refused and pool.get(key, 0) < copies],
+    )
+    missing = " and ".join(name for (card_id, _), name in names.items() if spare[card_id] < 0)
+    refinished = " and ".join(name for (card_id, _), name in names.items() if spare[card_id] >= 0)
+    reasons = []
+    if missing:
+        reasons.append(
+            f"Your Season Pool has fewer copies of {missing} than your Weekly Adds list. Ask the "
+            "commissioner to put the missing copies back in Card pool corrections, then change or "
+            "remove the pick."
+        )
+    if refinished:
+        reasons.append(
+            f"Your Season Pool now has copies of {refinished} in another finish. Change the finish "
+            "back there, then change or remove the pick."
+        )
+    raise CardPoolValidationError(code="weekly_add_picks_not_in_pool", message=" ".join(reasons))
+
+
 async def upsert_weekly_submission(
     db: CardPoolDbSession,
     *,
@@ -2430,6 +2519,13 @@ async def upsert_weekly_submission(
         net_delta_by_card_id: Counter[uuid.UUID] = Counter()
         for (card_id, _), delta in deltas:
             net_delta_by_card_id[card_id] += delta
+        await _refuse_removing_picks_without_their_copies(
+            db,
+            season=season,
+            owner_user_id=actor_user_id,
+            deltas=deltas,
+            net_delta_by_card_id=net_delta_by_card_id,
+        )
         # One Vault row per printing and finish (#577): two finishes of one card are two rows.
         if len(changed_keys) > 1:
             # The Season (share) and the owner intake lock are held from above, as a single
@@ -2843,37 +2939,20 @@ async def _refuse_reopening_without_its_picks_in_pool(
     again, the week could then remove another week's copy, so the pool needs a copy for every
     week's pick of the week's cards first (AID-856)."""
     picks = await _load_weekly_add_picks(db, season=season, owner_user_id=owner_user_id)
-    missing = {key: sum(weeks.values()) for key, weeks in picks.items() if week_number in weeks}
+    pool = await _load_pool_copies(db, season=season, owner_user_id=owner_user_id)
+    missing = {
+        key: sum(weeks.values()) - pool.get(key, 0)
+        for key, weeks in picks.items()
+        if week_number in weeks and sum(weeks.values()) > pool.get(key, 0)
+    }
     if not missing:
         return
-    pool = await db.execute(
-        select(
-            SeasonCardPoolEntry.card_printing_id,
-            SeasonCardPoolEntry.finish,
-            SeasonCardPoolEntry.quantity,
-        ).where(
-            SeasonCardPoolEntry.season_id == season.id,
-            SeasonCardPoolEntry.user_id == owner_user_id,
-        )
-    )
-    for card_printing_id, finish, quantity in pool.all():
-        if (card_printing_id, finish) in missing:
-            missing[card_printing_id, finish] -= quantity
-    short = [key for key, copies in missing.items() if copies > 0]
-    if not short:
-        return
-    cards = await _load_cards_and_sets(
-        db, card_printing_ids={card_printing_id for card_printing_id, _ in short}
-    )
-    names = []
-    for card_printing_id, finish in short:
-        card, set_record = cards[card_printing_id]
-        printing = f"{set_record.code.upper()} {card.collector_number}, {finish.value}"
-        names.append(f"{card.name} ({printing}) is missing {missing[card_printing_id, finish]}")
+    names = await _name_printings(db, missing)
+    short = "; ".join(f"{name} is missing {missing[key]}" for key, name in names.items())
     raise CardPoolValidationError(
         code="weekly_add_picks_not_in_pool",
         message="This player's pool has fewer copies than their saved Weekly Adds: "
-        f"{'; '.join(sorted(names))}. Put the copies back in Card pool corrections, or have the "
+        f"{short}. Put the copies back in Card pool corrections, or have the "
         "player change the finish back, then reopen the week.",
     )
 

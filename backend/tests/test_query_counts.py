@@ -519,8 +519,13 @@ def _reads_the_allowance(sql: str) -> bool:
     return week_total or season_total or "FROM season_match" in sql
 
 
-@pytest.mark.parametrize("change", ["additions", "removals"])
-def test_a_weekly_add_save_locks_and_reads_the_allowance_once_for_one_change_or_five(
+def _reads_the_saved_picks_or_the_pool(sql: str) -> bool:
+    """A read of the owner's picks or pool rows, but for the row each change writes."""
+    return sql.startswith("SELECT season_card_pool") and "card_printing_id = ?" not in sql
+
+
+@pytest.mark.parametrize("change", ["additions", "removals", "refused removals"])
+def test_a_weekly_add_save_locks_and_reads_the_same_for_one_change_or_five(
     change: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lock_owner_intake = vault_services._lock_owner_intake
@@ -537,16 +542,30 @@ def test_a_weekly_add_save_locks_and_reads_the_allowance_once_for_one_change_or_
         world = _save_world("L")
         picks = {card.id: 2 for card in _cards(world, card_count)}
         saved: dict[uuid.UUID, int] = {}
-        if change == "removals":
+        if change != "additions":
             _store_picks(world, picks, week_number=2)
             picks, saved = {}, picks
+        if change == "refused removals":
+            world.db.session.execute(delete(vault_models.SeasonCardPoolEntry))
+            world.db.session.commit()
         locks.clear()
 
         with _statements(world.db) as ran:
             outcome = _save_picks(world, picks, saved=saved, week_number=2)
 
+        if change == "refused removals":
+            # It writes nothing, so every statement counts, the refused cards' names too.
+            assert outcome == "weekly_add_picks_not_in_pool"
+            counts.append([len(locks), len(ran)])
+            continue
         assert outcome == "saved"
-        counts.append((len(locks), sum(_reads_the_allowance(sql) for sql in ran)))
+        counts.append(
+            [
+                len(locks),
+                sum(_reads_the_allowance(sql) for sql in ran),
+                sum(_reads_the_saved_picks_or_the_pool(sql) for sql in ran),
+            ]
+        )
     assert counts[0] == counts[1]
 
 
@@ -707,8 +726,8 @@ def test_a_full_weeks_picks_move_to_another_finish_only_while_they_fit(
         (("unknown", "over"), "card_printing_not_available"),
         (("over", "outside"), _WEEK),
         (("outside", "over"), "card_not_in_selected_set"),
-        # The removal's card is no longer in the pool.
-        (("over", "gone"), "invalid_quantity_delta"),
+        # The removal's card is no longer in the pool (#877).
+        (("over", "gone"), "weekly_add_picks_not_in_pool"),
     ],
     ids=lambda value: "-".join(value) if isinstance(value, tuple) else None,
 )

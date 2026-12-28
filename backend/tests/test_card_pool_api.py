@@ -781,6 +781,9 @@ def test_upsert_weekly_submission_replaces_same_week_totals_without_duplicates()
             # Their reopened weeks: none (#871).
             [],
             [(card.id, CardFinish.NONFOIL, 2)],
+            # A save that lowers a card reads the pool and every week's picks: Pre-Week 1's (#877).
+            [(card.id, CardFinish.NONFOIL, 2)],
+            [(card.id, CardFinish.NONFOIL, 1, 2)],
             [(card, set_record)],
             [pool_entry],
             [profile_entry],
