@@ -67,7 +67,10 @@ from app.modules.vault.models import (
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
 )
-from app.modules.vault.profile_vault import _lock_profile_vault_entries
+from app.modules.vault.profile_vault import (
+    MAX_PROFILE_VAULT_QUANTITY,
+    _lock_profile_vault_entries,
+)
 
 
 class CardPoolDbSession(Protocol):
@@ -352,6 +355,7 @@ async def _load_profile_vault_entry(
     finish: CardFinish,
 ) -> ProfileVaultEntry | None:
     # Locked, so a concurrent personal save cannot change the row between this read and the sync.
+    # populate_existing: the row as it is now, not a copy the session read before the lock (#817).
     result = await db.execute(
         select(ProfileVaultEntry)
         .where(
@@ -360,6 +364,7 @@ async def _load_profile_vault_entry(
             ProfileVaultEntry.finish == finish,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     # One row at most: the unique key is (user, printing, finish).
     return cast(ProfileVaultEntry | None, result.scalars().first())
@@ -1346,6 +1351,28 @@ async def _sync_profile_vault_floor(
         card_printing_id=card_printing_id,
         finish=finish,
     )
+    held_personal_quantity, held_floor_quantity = (
+        (0, 0)
+        if profile_entry is None
+        else (profile_entry.personal_quantity, profile_entry.season_floor_quantity)
+    )
+    # Only a write that raises the floor: lowering copies, a cancel and a season's end must work
+    # on a row that is already over the limit (#817).
+    if (
+        season_floor_quantity > held_floor_quantity
+        and held_personal_quantity + season_floor_quantity > MAX_PROFILE_VAULT_QUANTITY
+    ):
+        card_name = (
+            (await db.execute(select(CardPrinting.name).where(CardPrinting.id == card_printing_id)))
+            .scalars()
+            .first()
+        )
+        raise CardPoolValidationError(
+            code="import_vault_quantity_exceeded",
+            message=f"This would put more than {MAX_PROFILE_VAULT_QUANTITY:,} copies of "
+            f"{card_name} in one finish in the Vault. Choose fewer copies, or lower the personal "
+            "copies in that Vault first (only its owner can). No changes were made.",
+        )
     profile_sync_action = "noop"
     profile_personal_quantity = 0
     profile_total_quantity = 0

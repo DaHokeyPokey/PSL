@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import ANY
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Insert, select, update
@@ -52,6 +53,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.schemas import SeasonDetailResponse
 from app.modules.users.models import User, UserStatus
+from app.modules.vault import profile_vault
 from app.modules.vault import schemas as vault_schemas
 from app.modules.vault import services as card_pool_services
 from app.modules.vault.models import (
@@ -6646,6 +6648,265 @@ def test_the_weekly_submission_version_does_not_depend_on_the_order_of_the_rows(
     assert card_pool_services.weekly_submission_version(
         dict(reversed(picks.items()))
     ) == card_pool_services.weekly_submission_version(picks)
+
+
+# A Vault holds at most 100,000 copies of one card in one finish, personal and season copies
+# together: a season write that would pass it is refused, as a personal save is (#817).
+
+_OVER_THE_VAULT_LIMIT = (
+    "This would put more than 100,000 copies of Test Card in one finish in the Vault. "
+    "Choose fewer copies, or lower the personal copies in that Vault first (only its owner can). "
+    "No changes were made."
+)
+
+
+def _vault_limit_world(*, personal: int, floor: int = 2) -> SimpleNamespace:
+    """The owner's Vault holds `personal` non-foil copies and `floor` more from the season."""
+    world = _storing_finish_world(nonfoil=floor)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            personal_quantity=personal,
+            season_floor_quantity=floor,
+        ),
+    )
+    return world
+
+
+def _store_other_running_season(world: SimpleNamespace, quantity: int) -> None:
+    """Another running season whose pool holds `quantity` non-foil copies of the owner's card."""
+    season = _season(world.set_record.id, world.viewer.id, status=SeasonStatus.ACTIVE)
+    _store(world, season)
+    _store(
+        world,
+        _pool_entry(
+            season_id=season.id,
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            quantity=quantity,
+        ),
+    )
+
+
+def _refused_over_the_vault_limit(
+    world: SimpleNamespace, write: Callable[[SimpleNamespace], object]
+) -> CardPoolServiceError:
+    """Runs a season write the Vault limit must refuse, and checks it stored nothing."""
+
+    def stored() -> dict[str, object]:
+        # The session double also lists what a rolled-back write added, so count the stored audits.
+        audits = len(world.db.session.scalars(select(AuditLog.id)).all())
+        return {**_week_one_state(world), "added": audits}
+
+    before, commits = stored(), world.db.commit_count
+    with pytest.raises(CardPoolServiceError) as raised:
+        write(world)
+    assert (raised.value.status_code, raised.value.code) == (422, "import_vault_quantity_exceeded")
+    assert (stored(), world.db.commit_count) == (before, commits)
+    return raised.value
+
+
+# Adds non-foil copies, in week 1, to the 2 the owner holds.
+@pytest.mark.parametrize(
+    "add",
+    [
+        lambda world, copies: _save_week_one(world, (world.card, CardFinish.NONFOIL, copies)),
+        lambda world, copies: _edit_pool(world, 2 + copies, now=_IN_WEEK_ONE),
+        lambda world, copies: _adjust_pool(world, copies),
+    ],
+    ids=["weekly add", "commissioner edit", "commissioner weekly adjustment"],
+)
+def test_a_season_write_fills_a_vault_row_up_to_the_limit_and_no_further(
+    add: Callable[[SimpleNamespace, int], object],
+) -> None:
+    world = _vault_limit_world(personal=99_997)
+
+    error = _refused_over_the_vault_limit(world, lambda world: add(world, 2))
+
+    assert error.message == _OVER_THE_VAULT_LIMIT
+    add(world, 1)
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (99_997, 3)}
+
+
+def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_nothing() -> None:
+    world = _vault_limit_world(personal=99_998)
+    world.db.session.execute(
+        update(SeasonParticipant)
+        .where(SeasonParticipant.user_id == world.viewer.id)
+        .values(role=SeasonParticipantRole.COMMISSIONER)
+    )
+    world.db.session.commit()
+    commissioner = _verified_context(user=world.viewer)
+    app.dependency_overrides[get_db_session] = lambda: world.db
+    app.dependency_overrides[require_verified_user] = lambda: commissioner
+    url = f"/api/v1/seasons/{world.season.id}/card-pool/entries"
+    edit = {
+        "owner_user_id": str(world.owner.id),
+        "card_printing_id": str(world.card.id),
+        "finish": "nonfoil",
+        "quantity": 3,
+    }
+
+    async def send() -> httpx.Response:
+        # On this thread, as the world's SQLite connection needs; TestClient uses another one.
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.put(url, json=edit)
+
+    response = asyncio.run(send())
+
+    error = response.json()["error"]
+    assert (response.status_code, error["code"], error["message"]) == (
+        422,
+        "import_vault_quantity_exceeded",
+        _OVER_THE_VAULT_LIMIT,
+    )
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 2}
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (99_998, 2)}
+    assert world.db.session.scalars(select(AuditLog.id)).all() == []
+
+
+def test_a_weekly_add_with_one_card_over_the_vault_limit_changes_nothing() -> None:
+    world = _swap_world(printings=3)
+    # A save takes picks out first, then adds by card id, so the refused card comes last.
+    picked, fits, full = sorted(world.cards, key=lambda card: str(card.id))
+    _store_week_one_pick(world, picked)
+    deck = _store_season_deck(world, "Deck X", picked)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id, card_printing_id=picked.id, season_floor_quantity=1
+        ),
+        _profile_entry(
+            user_id=world.owner.id, card_printing_id=full.id, personal_quantity=100_000
+        ),
+    )
+
+    _refused_over_the_vault_limit(
+        world,
+        lambda world: _save_week_one(
+            world, (fits, CardFinish.NONFOIL, 1), (full, CardFinish.NONFOIL, 1)
+        ),
+    )
+
+    assert _deck_cards(world, deck) == [picked.collector_number]
+
+
+def test_two_running_seasons_copies_alone_stop_at_the_vault_limit() -> None:
+    # The owner has no Vault row for the card yet.
+    world = _storing_finish_world(nonfoil=0)
+    _store_other_running_season(world, 99_999)
+
+    error = _refused_over_the_vault_limit(world, lambda world: _edit_pool(world, 2))
+
+    # There are no personal copies to lower here; the message's other step, fewer copies, works.
+    assert error.message == _OVER_THE_VAULT_LIMIT
+    _edit_pool(world, 1)
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (0, 100_000)}
+
+
+def test_a_finish_change_stops_at_the_new_finishs_vault_limit_and_counts_no_other_finish() -> None:
+    world = _vault_limit_world(personal=100_000)
+    _store(
+        world,
+        _profile_entry(
+            user_id=world.owner.id,
+            card_printing_id=world.card.id,
+            personal_quantity=99_999,
+            finish=CardFinish.FOIL,
+        ),
+    )
+
+    _refused_over_the_vault_limit(world, lambda world: _change_finish(world, quantity=2))
+
+    _change_finish(world, quantity=1)
+    assert _vault_finish_rows(world) == {
+        CardFinish.NONFOIL: (100_000, 1),
+        CardFinish.FOIL: (99_999, 1),
+    }
+
+
+@pytest.mark.parametrize("quantity", [2, 1, 0], ids=["kept", "lowered", "emptied"])
+def test_a_vault_row_over_the_limit_still_takes_a_write_that_adds_no_copies(quantity: int) -> None:
+    world = _vault_limit_world(personal=100_000)
+
+    _edit_pool(world, quantity)
+
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (100_000, quantity)}
+
+
+@pytest.mark.parametrize("personal", [99_995, 100_000], ids=["at the limit", "over the limit"])
+@pytest.mark.parametrize("ending", ["season end", "cancel"])
+def test_a_season_ends_or_is_cancelled_whatever_the_vault_limit(ending: str, personal: int) -> None:
+    # This season holds 3 of the 5 season copies; the other 2 stay in a running season.
+    world = _vault_limit_world(personal=personal, floor=3)
+    _store_other_running_season(world, 2)
+    world.db.session.execute(update(ProfileVaultEntry).values(season_floor_quantity=5))
+    if ending == "season end":
+        world.season.status = SeasonStatus.COMPLETED
+    world.db.session.commit()
+    end_season = (
+        card_pool_services.move_ended_season_cards_to_profile_vaults
+        if ending == "season end"
+        else season_lifecycle._delete_published_season_owned_rows
+    )
+
+    asyncio.run(end_season(world.db, season_id=world.season.id, timestamp=_AFTER_WEEK_ONE))
+    world.db.session.commit()
+
+    # An ended season's 3 copies become the player's own; a cancelled season's leave the Vault.
+    kept = personal + 3 if ending == "season end" else personal
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (kept, 2)}
+
+
+def test_a_personal_save_still_goes_through_after_season_copies_fill_a_vault_row() -> None:
+    world = _swap_world(printings=2)
+    full, other = world.cards
+    owner = world.owner.id
+    _store(
+        world,
+        _profile_entry(user_id=owner, card_printing_id=full.id, personal_quantity=99_999),
+    )
+    _save_week_one(world, (full, CardFinish.NONFOIL, 1))
+    _refused_over_the_vault_limit(
+        world, lambda world: _save_week_one(world, (full, CardFinish.NONFOIL, 2))
+    )
+
+    # The page sends every personal row again, the full one unchanged.
+    asyncio.run(
+        profile_vault.save_profile_vault(
+            world.db,
+            user_id=owner,
+            items=[
+                profile_vault.ProfileVaultSaveItem(card_printing_id=full.id, personal_quantity=99_999),
+                profile_vault.ProfileVaultSaveItem(card_printing_id=other.id, personal_quantity=2),
+            ],
+            vault_version=profile_vault.profile_vault_version(
+                world.db.session.scalars(select(ProfileVaultEntry)).all()
+            ),
+        )
+    )
+
+    assert sorted(_vault_rows(world)) == sorted([(full.id, 99_999, 1), (other.id, 2, 0)])
+
+
+def test_a_season_write_checks_the_vault_rows_current_copies_not_the_sessions_older_ones() -> None:
+    world = _vault_limit_world(personal=1)
+    held = world.db.session.scalars(select(ProfileVaultEntry)).one()
+    # As another writer's commit does, this changes the row and not the session's copy of it.
+    world.db.session.execute(
+        update(ProfileVaultEntry)
+        .values(personal_quantity=99_998)
+        .execution_options(synchronize_session=False)
+    )
+    assert held.personal_quantity == 1
+
+    with pytest.raises(CardPoolServiceError) as raised:
+        _edit_pool(world, 3)
+
+    assert raised.value.code == "import_vault_quantity_exceeded"
 
 
 _CARD_REQUEST = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uuid.uuid4())}

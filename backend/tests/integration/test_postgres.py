@@ -7466,6 +7466,116 @@ def test_an_intake_in_another_season_during_a_season_end_keeps_the_vault_floor_r
     assert (outcome.ending_pool, outcome.ending_intake_rows) == (3, 1)
 
 
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.parametrize("first", ["personal-save", "weekly-add"])
+@pytest.mark.parametrize("own_copies", [0, 1], ids=["no-vault-row", "vault-row"])
+def test_a_personal_save_and_a_weekly_add_at_once_stay_within_the_vault_limit_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    own_copies: int,
+    first: str,
+) -> None:
+    # Each fits on its own; together they are one copy over the limit (#817). The later one waits
+    # for the first one's Vault row, then must count the copies that one committed.
+    sessionmaker = db_session.get_sessionmaker()
+    first_wrote, release = asyncio.Event(), asyncio.Event()
+
+    def pause_the_first(write: Any) -> Any:
+        async def write_then_pause(*args: Any, **kwargs: Any) -> Any:
+            result = await write(*args, **kwargs)
+            if not first_wrote.is_set():
+                first_wrote.set()
+                await release.wait()
+            return result
+
+        return write_then_pause
+
+    # Both run after their writer has locked or added the Vault row, and before it commits.
+    monkeypatch.setattr(
+        vault_services,
+        "_sync_profile_vault_floor",
+        pause_the_first(vault_services._sync_profile_vault_floor),
+    )
+    monkeypatch.setattr(
+        profile_vault,
+        "_flush_profile_vault_entries",
+        pause_the_first(profile_vault._flush_profile_vault_entries),
+    )
+
+    async def race() -> SimpleNamespace:
+        world = await _seed_sandbox_week(sessionmaker)
+        (card,) = await _seed_vault_floor_printings(sessionmaker, 1)
+        async with sessionmaker.begin() as session:
+            set_id = await session.scalar(select(CardPrinting.set_id).where(CardPrinting.id == card))
+            await session.execute(
+                update(Season).where(Season.id == world.season_id).values(selected_set_id=set_id)
+            )
+            if own_copies:
+                session.add(_vault_entry(world.one_id, card, own_copies, 0))
+        tab_version, _ = await _load_vault_tab(sessionmaker, world.one_id)
+
+        async def save_up_to_the_limit() -> None:
+            await _save_vault_tab(
+                sessionmaker,
+                world.one_id,
+                [
+                    profile_vault.ProfileVaultSaveItem(
+                        card_printing_id=card,
+                        personal_quantity=profile_vault.MAX_PROFILE_VAULT_QUANTITY,
+                    )
+                ],
+                tab_version,
+            )
+
+        async def add_one_in_the_season() -> None:
+            async with sessionmaker() as session:
+                await vault_services.upsert_weekly_submission(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.one_id,
+                    week_number=1,
+                    items=[{"card_printing_id": card, "finish": CardFinish.NONFOIL, "quantity": 1}],
+                    version=_picks_version(),
+                    now=world.now,
+                )
+
+        writes = [save_up_to_the_limit, add_one_in_the_season]
+        if first == "weekly-add":
+            writes.reverse()
+        winner = asyncio.create_task(writes[0]())
+        try:
+            await asyncio.wait_for(first_wrote.wait(), timeout=30)
+            loser = asyncio.create_task(writes[1]())
+            await _wait_for_a_blocked_connection(sessionmaker)
+        finally:
+            # Ends the first write even when the second never waits, so no lock outlives the test.
+            release.set()
+            await winner
+        with pytest.raises(
+            (vault_services.CardPoolServiceError, profile_vault.ProfileVaultServiceError)
+        ) as refused:
+            await loser
+        async with sessionmaker() as session:
+            pool = await session.scalar(
+                select(func.coalesce(func.sum(SeasonCardPoolEntry.quantity), 0)).where(
+                    SeasonCardPoolEntry.season_id == world.season_id
+                )
+            )
+        vault = await _vault_quantities(sessionmaker, world.one_id)
+        return SimpleNamespace(refused=refused.value, pool=pool, card_vault=vault[card])
+
+    outcome = integration_loop.run_until_complete(race())
+
+    refusal = (outcome.refused.status_code, outcome.refused.code)
+    if first == "personal-save":
+        assert refusal == (422, "import_vault_quantity_exceeded")
+        assert (outcome.card_vault, outcome.pool) == ((100_000, 0), 0)
+    else:
+        # The Vault changed after the save's page loaded it.
+        assert refusal == (409, "profile_vault_stale")
+        assert (outcome.card_vault, outcome.pool) == ((own_copies, 1), 1)
+
+
 _VAULT_SEASON_END_REPAIR_REVISION = "20261129_0032"
 
 
