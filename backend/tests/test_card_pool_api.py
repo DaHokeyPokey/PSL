@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest.mock import ANY
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Insert, select, update
@@ -6652,6 +6653,12 @@ def test_the_weekly_submission_version_does_not_depend_on_the_order_of_the_rows(
 # A Vault holds at most 100,000 copies of one card in one finish, personal and season copies
 # together: a season write that would pass it is refused, as a personal save is (#817).
 
+_OVER_THE_VAULT_LIMIT = (
+    "This would put more than 100,000 copies of Test Card in one finish in the Vault. "
+    "Choose fewer copies, or lower the personal copies in that Vault first (only its owner can). "
+    "No changes were made."
+)
+
 
 def _vault_limit_world(*, personal: int, floor: int = 2) -> SimpleNamespace:
     """The owner's Vault holds `personal` non-foil copies and `floor` more from the season."""
@@ -6718,12 +6725,47 @@ def test_a_season_write_fills_a_vault_row_up_to_the_limit_and_no_further(
 
     error = _refused_over_the_vault_limit(world, lambda world: add(world, 2))
 
-    assert error.message == (
-        "This would put more than 100,000 copies of Test Card in one finish in the Vault. "
-        "Lower its personal copies in the Vault first. No changes were made."
-    )
+    assert error.message == _OVER_THE_VAULT_LIMIT
     add(world, 1)
     assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (99_997, 3)}
+
+
+def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_nothing() -> None:
+    world = _vault_limit_world(personal=99_998)
+    world.db.session.execute(
+        update(SeasonParticipant)
+        .where(SeasonParticipant.user_id == world.viewer.id)
+        .values(role=SeasonParticipantRole.COMMISSIONER)
+    )
+    world.db.session.commit()
+    commissioner = _verified_context(user=world.viewer)
+    app.dependency_overrides[get_db_session] = lambda: world.db
+    app.dependency_overrides[require_verified_user] = lambda: commissioner
+    url = f"/api/v1/seasons/{world.season.id}/card-pool/entries"
+    edit = {
+        "owner_user_id": str(world.owner.id),
+        "card_printing_id": str(world.card.id),
+        "finish": "nonfoil",
+        "quantity": 3,
+    }
+
+    async def send() -> httpx.Response:
+        # On this thread, as the world's SQLite connection needs; TestClient uses another one.
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            return await client.put(url, json=edit)
+
+    response = asyncio.run(send())
+
+    error = response.json()["error"]
+    assert (response.status_code, error["code"], error["message"]) == (
+        422,
+        "import_vault_quantity_exceeded",
+        _OVER_THE_VAULT_LIMIT,
+    )
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 2}
+    assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (99_998, 2)}
+    assert world.db.session.scalars(select(AuditLog.id)).all() == []
 
 
 def test_a_weekly_add_with_one_card_over_the_vault_limit_changes_nothing() -> None:
@@ -6757,8 +6799,10 @@ def test_two_running_seasons_copies_alone_stop_at_the_vault_limit() -> None:
     world = _storing_finish_world(nonfoil=0)
     _store_other_running_season(world, 99_999)
 
-    _refused_over_the_vault_limit(world, lambda world: _edit_pool(world, 2))
+    error = _refused_over_the_vault_limit(world, lambda world: _edit_pool(world, 2))
 
+    # There are no personal copies to lower here; the message's other step, fewer copies, works.
+    assert error.message == _OVER_THE_VAULT_LIMIT
     _edit_pool(world, 1)
     assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (0, 100_000)}
 

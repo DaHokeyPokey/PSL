@@ -1370,8 +1370,8 @@ async def _sync_profile_vault_floor(
         raise CardPoolValidationError(
             code="import_vault_quantity_exceeded",
             message=f"This would put more than {MAX_PROFILE_VAULT_QUANTITY:,} copies of "
-            f"{card_name} in one finish in the Vault. Lower its personal copies in the Vault "
-            "first. No changes were made.",
+            f"{card_name} in one finish in the Vault. Choose fewer copies, or lower the personal "
+            "copies in that Vault first (only its owner can). No changes were made.",
         )
     profile_sync_action = "noop"
     profile_personal_quantity = 0
