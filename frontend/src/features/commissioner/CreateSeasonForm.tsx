@@ -193,6 +193,8 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
   const [activeDraftName, setActiveDraftName] = useState<string | null>(null);
   const [createDefaults, setCreateDefaults] = useState<CreateSeasonDefaults | null>(null);
+  // For a reset: its confirm step can have opened before the defaults were in (#869).
+  const createDefaultsRef = useRef<CreateSeasonDefaults | null>(null);
   const [hasEditedPlayoffStartDate, setHasEditedPlayoffStartDate] = useState(false);
   const [selectedDraftId, setSelectedDraftId] = useState("");
   const [primarySetSearchQuery, setPrimarySetSearchQuery] = useState("");
@@ -245,6 +247,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
         if (!isMounted) {
           return;
         }
+        createDefaultsRef.current = defaults;
         setCreateDefaults(defaults);
         setForm((current) => {
           if (activeDraftIdRef.current !== null) {
@@ -391,7 +394,7 @@ export function CreateSeasonForm({ onSeasonsChange }: { onSeasonsChange: () => v
     setActiveDraftName(null);
     setSelectedDraftId("");
     setHasEditedPlayoffStartDate(false);
-    setForm(formWithCreateDefaults(createDefaults));
+    setForm(formWithCreateDefaults(createDefaultsRef.current));
     setPrimarySetSearchQuery("");
     setPrimarySetSearchResults(null);
     setSecondarySetSearchQuery("");

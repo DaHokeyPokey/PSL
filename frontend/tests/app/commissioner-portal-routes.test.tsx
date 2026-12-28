@@ -6538,6 +6538,9 @@ describe("Commissioner portal routes", () => {
         if (init?.method === "POST" || init?.method === "PUT") {
           return Promise.resolve(seasonEnvelope({ selected_set: null, ...JSON.parse(String(init.body)) }));
         }
+        if (init?.method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
         return Promise.resolve(jsonResponse({ detail: "Not found" }, { status: 404 }));
       });
     }
@@ -6886,6 +6889,30 @@ describe("Commissioner portal routes", () => {
         await answerDefaults();
         expect(field("Season start date").value).toBe("2026-09-26");
         expect(field("Week starts on").value).toBe("saturday");
+      });
+
+      it.each([
+        { confirmStep: "Clear draft", drafts: [], opener: "Clear draft" },
+        { confirmStep: "Delete draft", drafts: [seasonDetail()], opener: "Delete" }
+      ])("starts over with defaults that arrive while $confirmStep asks to confirm", async (reset) => {
+        const { answerDefaults, fetchMock } = await openFormWithoutDefaults(reset.drafts);
+        if (reset.drafts.length > 0) {
+          await loadDraft("season-1");
+          setField("Saved drafts", "season-1");
+        }
+        fireEvent.click(button(reset.opener));
+        // Sunday defaults, so a week start day left at the form's own Saturday shows.
+        await answerDefaults(createSeasonDefaultsResponse({ season_start_date: "2026-09-27", week_start_day: "sunday" }));
+        await fireConfirmStep(reset.confirmStep);
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+        expect(screen.getByText("New season draft")).toBeTruthy();
+        expect(field("Season start date").value).toBe("2026-09-27");
+        expect(field("Week starts on").value).toBe("sunday");
+        expect(leaveWarns()).toBe(false);
+        setField("Season name", "Friday Sealed");
+        await saveDraft();
+        expect(savedSettings(fetchMock)).toMatchObject({ season_start_date: "2026-09-27", week_start_day: "sunday" });
       });
 
       it("saves what the form shows when the defaults can't be loaded", async () => {
