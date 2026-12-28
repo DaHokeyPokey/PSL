@@ -1311,6 +1311,33 @@ describe("Admin portal routes", () => {
       expect(await screen.findByText("No members match this search.")).toBeTruthy();
     });
 
+    it("keeps the empty text away while a failed search's error shows over the list a change emptied (#718)", async () => {
+      const loadError = "We could not load Admin portal data.";
+      const server = await serveMembers();
+      search("member21");
+      await screen.findByText("Page 1 of 1 · 1 member");
+      const running = deferredResponse();
+      server.nextAnswer = running.promise;
+      search("member3");
+      await waitFor(() => expect(server.searches).toHaveLength(3));
+      fireEvent.click(row("member21").getByRole("button", { name: "Delete signup invite for last@example.test" }));
+      await fireConfirmStep("Delete invite");
+      await waitFor(() => expect(server.members).toHaveLength(20));
+
+      running.resolve(jsonResponse({ detail: "nope" }, { status: 500 }));
+      await screen.findByText("Signup invite deleted.");
+
+      expect(server.searches).toEqual([null, "member21", "member3", "member21"]);
+      expect(screen.queryByText("member21")).toBeNull();
+      expect(screen.getByText(loadError)).toBeTruthy();
+      expect(screen.queryByText(/^No members/)).toBeNull();
+
+      // A line about the form takes the error's place, and the reloaded list is empty.
+      fireEvent.click(screen.getByRole("button", { name: "Send signup invite" }));
+      expect(screen.queryByText(loadError)).toBeNull();
+      expect(screen.getByText("No members match this search.")).toBeTruthy();
+    });
+
     it("goes to page 1 on a new search", async () => {
       await serveMembers();
       openLastPage();
@@ -1629,7 +1656,9 @@ describe("Admin portal routes", () => {
       });
 
     // Opens an Admin page. Each request, "GET /members", gets its answers in turn and then the last one again.
-    function open(path: string, answers: Record<string, Answer[]>) {
+    // Returns the requests, in order.
+    function open(path: string, answers: Record<string, Answer[]>): string[] {
+      const requests: string[] = [];
       const served: Record<string, Answer[]> = {
         "GET /members": [oneMember],
         "GET /rbac/permissions": [() => permissionsResponse()],
@@ -1640,6 +1669,7 @@ describe("Admin portal routes", () => {
       globalThis.fetch = vi.fn(async (url: string, init?: RequestInit) => {
         if (url.includes("/auth/me")) return verifiedUserResponse();
         const request = `${init?.method ?? "GET"} ${url.split("/admin")[1].split("?")[0]}`;
+        requests.push(request);
         const [answer, ...later] = served[request];
         if (later.length > 0) {
           served[request] = later;
@@ -1647,6 +1677,7 @@ describe("Admin portal routes", () => {
         return answer();
       }) as unknown as typeof fetch;
       renderAt(path);
+      return requests;
     }
 
     const type = (label: string, value: string) =>
@@ -1812,7 +1843,9 @@ describe("Admin portal routes", () => {
       click("Create role");
       await fireConfirmStep(/^Create role$/);
       expect(await screen.findByText("Selected role")).toBeTruthy();
-      expect(screen.getByRole("button", { name: /^Scorekeeper/ })).toBeTruthy();
+      expect(screen.getByRole("button", { current: true, name: /^Scorekeeper/ })).toBeTruthy();
+      // The server has more roles than the created one.
+      expect(screen.queryByText(/^\d+ roles?$/)).toBeNull();
       // The permissions failed to load too, so no filter hides them.
       expect(screen.queryByText("No permissions match the current filters.")).toBeNull();
 
@@ -1942,20 +1975,25 @@ describe("Admin portal routes", () => {
       expect(await message()).toBe(refusal);
     });
 
-    it.each<[string, Change, Answer]>([
+    describe.each<[string, Change, Answer]>([
       ["assigning a role", assignRole, () => memberRolesResponse()],
       ["removing a role", removeRole, () => memberRolesResponse(["member"])],
       ["deleting an invite", deleteInvite, done]
-    ])("doesn't say %s failed when only the reload after it did", async (_name, change, saved) => {
-      open("/admin", { "GET /members": [oneMember, failed, refused], [change.request]: [saved] });
-      await screen.findByText("embermage");
-      change.ask();
-      const message = async () => (await within(await findStepDialog(change.button)).findByRole("alert")).textContent;
+    ])("the reload after %s", (_name, change, saved) => {
+      it.each<[string, Answer, string]>([
+        ["fails", failed, loadError],
+        ["is refused", refused, refusal]
+      ])("isn't taken for a failed change when it %s", async (_outcome, reload, message) => {
+        const requests = open("/admin", { "GET /members": [oneMember, reload], [change.request]: [saved] });
+        await screen.findByText("embermage");
+        change.ask();
 
-      await fireConfirmStep(change.button);
-      expect(await message()).toBe(loadError);
-      await fireConfirmStep(change.button);
-      expect(await message()).toBe(refusal);
+        await fireConfirmStep(change.button);
+
+        const step = within(await findStepDialog(change.button));
+        expect((await step.findByRole("alert")).textContent).toBe(message);
+        expect(requests.filter((request) => !request.startsWith("GET "))).toEqual([change.request]);
+      });
     });
 
     it("gives each log outcome its own text and tone", async () => {

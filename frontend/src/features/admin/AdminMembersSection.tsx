@@ -79,7 +79,8 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
-  const [error, setError] = useState<string | null>(null);
+  // Only a failed load's error hides the empty text, not a line about what the admin entered.
+  const [error, setError] = useState<{ from: "form" | "load"; message: string } | null>(null);
   // What an empty list says. Null while a list loads and after a failed load, even once its error is gone.
   const [emptyText, setEmptyText] = useState<string | null>(null);
   const memberDirectoryHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -110,7 +111,7 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, ADMIN_LOAD_ERROR));
+          setError({ from: "load", message: safeSeasonError(caught, ADMIN_LOAD_ERROR) });
         }
       })
       .finally(() => {
@@ -135,7 +136,7 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
     }
     const normalizedEmail = inviteEmail.trim();
     if (!normalizedEmail) {
-      setError("Enter an email address before sending an invite.");
+      setError({ from: "form", message: "Enter an email address before sending an invite." });
       return;
     }
     setError(null);
@@ -163,7 +164,7 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
       await listMembers(searchQuery);
       setCurrentMemberPage(1);
     } catch (caught) {
-      setError(safeSeasonError(caught, ADMIN_LOAD_ERROR));
+      setError({ from: "load", message: safeSeasonError(caught, ADMIN_LOAD_ERROR) });
     } finally {
       setIsLoading(false);
     }
@@ -209,7 +210,7 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
     const roleSlug = selectedRoleByUserId[member.id] || "";
     const role = assignableRoles.find((item) => item.slug === roleSlug) ?? null;
     if (!role) {
-      setError("Select a role before assigning access.");
+      setError({ from: "form", message: "Select a role before assigning access." });
       return;
     }
     setError(null);
@@ -265,7 +266,7 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
   return (
     <div className="psl-admin-section-stack">
       {confirmElements}
-      {error ? <div className="notification is-warning is-light">{error}</div> : null}
+      {error ? <div className="notification is-warning is-light">{error.message}</div> : null}
       {canWrite ? null : (
         <DisabledReason id={readOnlyReasonId} reason="You can view members but not change them." />
       )}
@@ -337,7 +338,9 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
           </button>
         </form>
 
-        {emptyText && members.length === 0 ? <p className="psl-admin-empty">{emptyText}</p> : null}
+        {emptyText && members.length === 0 && error?.from !== "load" ? (
+          <p className="psl-admin-empty">{emptyText}</p>
+        ) : null}
         {members.length > 0 ? (
           <>
             <div className="psl-admin-member-table-wrap">

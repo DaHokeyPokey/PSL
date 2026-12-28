@@ -457,6 +457,7 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
       ) : hasLoaded || roles.length > 0 ? (
       <div className="psl-admin-rbac-workbench">
         <RoleList
+          hasLoaded={hasLoaded}
           onDelete={deleteRole}
           onSelect={setSelectedRoleSlug}
           readOnlyProps={readOnlyProps}
@@ -483,12 +484,14 @@ function RolesPermissionsSection({ canWrite }: { canWrite: boolean }) {
 }
 
 function RoleList({
+  hasLoaded,
   onDelete,
   onSelect,
   readOnlyProps,
   roles,
   selectedRoleSlug
 }: {
+  hasLoaded: boolean;
   onDelete: (role: AdminRole) => void;
   onSelect: (slug: string) => void;
   readOnlyProps: ReadOnlyProps;
@@ -500,7 +503,7 @@ function RoleList({
       <div className="psl-admin-panel-header">
         <div>
           <h3 className="title is-5">Roles</h3>
-          <p className="subtitle is-6">{countLabel(roles.length, "role")}</p>
+          {hasLoaded ? <p className="subtitle is-6">{countLabel(roles.length, "role")}</p> : null}
         </div>
       </div>
       {roles.length === 0 ? (
