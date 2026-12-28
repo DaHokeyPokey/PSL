@@ -464,11 +464,15 @@ class SeasonParticipationWindowError(SeasonServiceError):
         )
 
 class SeasonParticipantRemovalWindowError(SeasonServiceError):
-    def __init__(self) -> None:
+    def __init__(self, *, season_started: bool) -> None:
         super().__init__(
             status_code=409,
             code="participant_removal_window_closed",
-            message="Participants can only be removed before the season starts.",
+            message=(
+                "Participants can only be removed before the season starts."
+                if season_started
+                else "Participants can't be removed after the regular-season schedule is published."
+            ),
         )
 
 class NotificationNotFoundError(SeasonServiceError):
