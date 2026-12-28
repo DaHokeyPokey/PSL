@@ -288,6 +288,15 @@ def test_get_published_playoff_bracket_returns_bracket(monkeypatch: pytest.Monke
     assert calls[0]["season_id"] == season_id
     assert calls[0]["actor_user_id"] == actor.id
     assert response.json()["playoff_bracket"]["status"] == "published"
+    # Each match's games won and round dates (#746), null while unknown.
+    match = response.json()["playoff_bracket"]["matches"][0]
+    for key in (
+        "player_one_game_wins",
+        "player_two_game_wins",
+        "round_start_date",
+        "round_end_date",
+    ):
+        assert match[key] is None
 
 
 def test_get_playoff_bracket_by_id_returns_bracket(monkeypatch: pytest.MonkeyPatch) -> None:

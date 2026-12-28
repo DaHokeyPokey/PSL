@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { countLabel, formatCount } from "../../src/app/formatCount";
+import { countLabel, formatCount, ordinal } from "../../src/app/formatCount";
 import { switchLocale } from "../locale";
 
 describe("formatCount", () => {
@@ -19,6 +19,21 @@ describe("formatCount", () => {
     switchLocale("de-DE");
     expect(formatCount(120278)).toBe("120.278");
     expect(new Intl.NumberFormat("en-US").format(120278)).toBe("120,278");
+  });
+});
+
+describe("ordinal", () => {
+  it.each([
+    [1, "1st"],
+    [2, "2nd"],
+    [3, "3rd"],
+    [4, "4th"],
+    [11, "11th"],
+    [12, "12th"],
+    [13, "13th"],
+    [21, "21st"]
+  ])("names place %i as %s", (value, name) => {
+    expect(ordinal(value)).toBe(name);
   });
 });
 

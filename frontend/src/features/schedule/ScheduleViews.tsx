@@ -20,6 +20,7 @@ import {
 } from "../../api/seasons";
 import { NavbarTitleContext } from "../../app/AppShell";
 import { useAuthSession } from "../../app/AuthSessionContext";
+import { ordinal } from "../../app/formatCount";
 import { scoreText } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
@@ -38,6 +39,7 @@ import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { type ConfirmActionRequest, useConfirmAction } from "../../components/useConfirmAction";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { slotSource } from "../playoffs/playoffBracketLayout";
 import {
   MATCH_RESULT_HEADING_ID,
   MatchResultPanel,
@@ -585,13 +587,6 @@ function matchRound(match: ScheduleMatch, season: SeasonDetail, isPlayoff: boole
   };
 }
 
-const ORDINAL_SUFFIXES: Partial<Record<Intl.LDMLPluralRule, string>> = { few: "rd", one: "st", two: "nd" };
-
-// 1st, 2nd, 3rd, 4th.
-function ordinal(value: number): string {
-  return `${value}${ORDINAL_SUFFIXES[new Intl.PluralRules("en", { type: "ordinal" }).select(value)] ?? "th"}`;
-}
-
 // The match page's season, published schedule and match: a regular-season match, or else a bracket match with its
 // players' seeds.
 async function loadMatchPage(seasonId: string, matchId: string) {
@@ -772,22 +767,16 @@ function feederName(
   slot: "player_one" | "player_two",
   participants: SeasonParticipant[]
 ): SlotNames["playerOne"] {
-  for (const source of bracketMatches) {
-    const outcome =
-      source.winnerToMatchId === target.id && source.winnerToSlot === slot
-        ? "Winner"
-        : source.loserToMatchId === target.id && source.loserToSlot === slot
-          ? "Loser"
-          : null;
-    if (outcome) {
-      const playerOne = playerFromUserId(source.playerOneUserId, participants);
-      const playerTwo = playerFromUserId(source.playerTwoUserId, participants);
-      return playerOne && playerTwo
-        ? { name: `${outcome} of ${slotPlayerName(playerOne)} vs ${slotPlayerName(playerTwo)}`, round: source.label }
-        : undefined;
-    }
+  const source = slotSource(bracketMatches, target, slot);
+  const playerOne = playerFromUserId(source?.match.playerOneUserId ?? null, participants);
+  const playerTwo = playerFromUserId(source?.match.playerTwoUserId ?? null, participants);
+  if (!source || !playerOne || !playerTwo) {
+    return undefined;
   }
-  return undefined;
+  return {
+    name: `${source.outcome === "winner" ? "Winner" : "Loser"} of ${slotPlayerName(playerOne)} vs ${slotPlayerName(playerTwo)}`,
+    round: source.match.label
+  };
 }
 
 function scheduleMatchFromPlayoffMatch(

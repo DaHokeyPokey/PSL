@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { weeklyAddWeekLabel } from "../../src/features/seasons/weeklyAddWeeks";
 import { AppRoutes } from "../../src/routes/AppRoutes";
+import { plannedBracketEnvelope } from "../playoffPlans";
 import { openDeckFromHome, openSourceFromHome, renderVaultRoute, requestUrl, vaultRouteFetch } from "./vault-test-support";
 
 // Cross-page checks from .lazytrails/maps/connected-areas-test-map.md (#461): one fixture, and every
@@ -293,6 +294,11 @@ function routeFetch(phase: "regular_season" | "scheduled", pool: (ownerId: strin
     if (path === "/api/v1/seasons/season-1/card-pool/breakdown") {
       return jsonResponse({ players: [] });
     }
+    if (path === "/api/v1/seasons/season-1/playoffs/bracket-1") {
+      return jsonResponse(
+        plannedBracketEnvelope(3, { firstRoundStart: "2026-09-05", seedUserIds: { 1: walker.id, 2: ember.id, 3: draftFan.id } })
+      );
+    }
     if (path === "/api/v1/seasons/season-1/playoffs/bracket-1/regular-season") {
       return jsonResponse(regularSeasonSnapshot);
     }
@@ -365,19 +371,33 @@ describe("Player names: the same names on every page", () => {
     vi.restoreAllMocks();
   });
 
-  it("regular-season snapshot seed list, standings and match lines", async () => {
+  it("regular-season snapshot standings and match lines", async () => {
     routeFetch("regular_season");
     renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
 
-    for (const heading of ["Seed preview", "Final standings"]) {
-      const section = (await screen.findByRole("heading", { name: heading })).closest("section") as HTMLElement;
-      for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
-        expect(within(section).getByText(name)).toBeTruthy();
-      }
+    const standings = await screen.findByRole("region", { name: "Final standings" });
+    for (const name of ["Planeswalker You", "Ember Mage", "Draft Fan"]) {
+      expect(within(standings).getByRole("rowheader", { name })).toBeTruthy();
     }
-    const results = screen.getByRole("heading", { name: "Frozen match results" }).closest("section") as HTMLElement;
-    expect(within(results).getByText("Planeswalker defeated Ember Mage 2–1.")).toBeTruthy();
-    expect(within(results).getByText("Draft Fan had a bye.")).toBeTruthy();
+    const results = screen.getByRole("region", { name: "Results by week" });
+    expect(within(results).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      "Planeswalker def. Ember Mage2–1",
+      "Draft Fan had a bye"
+    ]);
+  });
+
+  it("playoff bracket's seeds and matches", async () => {
+    routeFetch("regular_season");
+    renderAt("/seasons/season-1/playoffs/bracket-1");
+
+    const seeds = await screen.findByRole("region", { name: "Seeds" });
+    for (const name of ["Planeswalker", "Ember Mage", "Draft Fan"]) {
+      expect(within(seeds).getByText(name)).toBeTruthy();
+    }
+    const playIn = screen.getByRole("article", { name: "Play-in" });
+    expect(Array.from(playIn.querySelectorAll("b"), (name) => name.textContent)).toEqual(["Ember Mage", "Draft Fan"]);
+    const championship = screen.getByRole("article", { name: "Championship" });
+    expect(within(championship).getByText("Planeswalker")).toBeTruthy();
   });
 });
 

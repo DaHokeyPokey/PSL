@@ -132,6 +132,9 @@
   /* The sign-in mockup's done icon and a refused field's reason (#752). */
   --psl-result-done-text: #b9dcbf;
   --psl-field-reason-text: #f0b49f;
+  /* The Playoff mockup's seed clash and why a button is off (#746). */
+  --psl-seed-error-text: #f3a58c;
+  --psl-off-reason-text: #e7b9a6;
   --psl-emblem-bg: radial-gradient(circle at 30% 30%, #3a2a14, #120d08);
   --psl-emblem-text: #dfbd79;
   --psl-row-line: color-mix(in srgb, var(--accent-gold) 8%, transparent);
@@ -211,6 +214,8 @@
   --psl-dot-bad: #a8503d;
   --psl-result-done-text: #2d5f3f;
   --psl-field-reason-text: #873b2c;
+  --psl-seed-error-text: #873b2c;
+  --psl-off-reason-text: #873b2c;
   --psl-warning-text: #704f18;
 }
 
@@ -4314,13 +4319,7 @@ a.button:where(:hover, :focus-visible) {
   gap: 0.65rem;
 }
 
-.psl-season-standings-content,
-.psl-season-playoff-content,
-.psl-playoff-surface,
-.psl-playoff-round-list,
-.psl-playoff-match-list,
-.psl-playoff-placements,
-.psl-playoff-empty {
+.psl-season-standings-content {
   display: grid;
   min-width: 0;
   gap: 0.75rem;
@@ -4348,108 +4347,6 @@ a.button:where(:hover, :focus-visible) {
 .psl-result-deck-link:hover,
 .psl-result-deck-link:focus-visible {
   text-decoration-thickness: 2px;
-}
-
-.psl-playoff-manager-actions,
-.psl-playoff-seed-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.85rem;
-}
-
-.psl-playoff-seed-list {
-  margin-top: 0;
-}
-
-.psl-playoff-seed-editor {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.75rem;
-}
-
-.psl-playoff-seed-select {
-  display: grid;
-  gap: 0.35rem;
-  color: var(--psl-text-strong);
-  font-weight: 700;
-}
-
-.psl-playoff-round {
-  display: grid;
-  gap: 0.65rem;
-  padding: 0.85rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-playoff-round .title,
-.psl-playoff-match h4,
-.psl-playoff-match p,
-.psl-playoff-placements .title,
-.psl-playoff-placements ol {
-  margin: 0;
-}
-
-.psl-playoff-match {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-}
-
-.psl-playoff-match h4,
-.psl-playoff-match-players {
-  color: var(--psl-text-strong);
-  font-weight: 700;
-}
-
-.psl-season-playoff-page {
-  display: grid;
-  grid-template-columns: minmax(18rem, 23rem) minmax(0, 1fr);
-  gap: 1rem;
-  align-items: stretch;
-}
-
-.psl-playoff-side-column,
-.psl-playoff-main-column {
-  display: grid;
-  min-width: 0;
-  gap: 1rem;
-  align-content: start;
-}
-
-/* The bracket's space while it loads (#748). */
-.psl-playoff-loading {
-  display: grid;
-  gap: 0.875rem;
-  align-content: start;
-  min-height: 24rem;
-}
-
-.psl-playoff-leader-sidebar,
-.psl-playoff-bracket-panel {
-  min-width: 0;
-}
-
-.psl-playoff-leader-sidebar {
-  grid-column: 1;
-  grid-row: 1;
-}
-
-.psl-playoff-side-column {
-  grid-column: 1;
-  grid-row: 2;
-}
-
-.psl-playoff-main-column {
-  grid-column: 2;
-  grid-row: 2;
 }
 
 /* The season page (#704), in its mockup's sizes (#785): a header band, the member's own week, then the players table beside
@@ -5279,7 +5176,9 @@ a.button:where(:hover, :focus-visible) {
 }
 
 .psl-season-bracket-match > span {
-  display: block;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
   padding: 5px 8px;
 }
 
@@ -5290,6 +5189,953 @@ a.button:where(:hover, :focus-visible) {
 .psl-season-bracket-match > .is-winner {
   color: var(--accent-gold-hover);
   font-weight: 700;
+}
+
+/* The playoff page (#746), in its mockup's sizes: the season's band, two tabs, the viewer's match beside every place and
+   seed, then the bracket from the Championship out to both sides. Lines are as tall as their font, as the mockup's are. */
+.psl-playoff-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  line-height: normal;
+}
+
+.psl-playoff-page > *:not(:last-child),
+.psl-playoff-page :is(.box, .table):not(:last-child) {
+  margin-bottom: 0;
+}
+
+/* As tall loading as loaded, so nothing below the band moves (#687). */
+.psl-playoff-page .psl-season-band {
+  min-height: 83px;
+}
+
+.psl-playoff-page .psl-season-panel {
+  align-content: start;
+}
+
+/* A panel's note follows its title here; the picker, the chip or the buttons take the end. */
+.psl-playoff-page .psl-season-panel-head > .psl-season-panel-note {
+  margin-left: 0;
+}
+
+.psl-season-stage.is-draft {
+  background: color-mix(in srgb, var(--accent-gold) 14%, transparent);
+}
+
+.psl-season-stage.is-plain {
+  border-color: var(--border-color-strong);
+  background: var(--psl-gold-soft);
+  color: var(--psl-text);
+}
+
+.psl-playoff-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: -4px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-playoff-tabs a {
+  padding: 0.5625rem 1rem;
+  border-bottom: 2px solid transparent;
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-display);
+  font-size: 0.875rem;
+  letter-spacing: 0.04em;
+}
+
+.psl-playoff-tabs a:hover,
+.psl-playoff-tabs a[aria-current] {
+  color: var(--accent-gold-hover);
+}
+
+.psl-playoff-tabs a[aria-current] {
+  border-bottom-color: var(--psl-gold);
+}
+
+.psl-playoff-loading {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.625rem;
+  min-height: 64px;
+}
+
+.psl-playoff-loading .psl-skeleton {
+  width: auto;
+  height: 64px;
+  border-radius: 10px;
+}
+
+.psl-playoff-page .psl-match-inline > svg {
+  flex: none;
+}
+
+.psl-playoff-page .psl-match-inline > span {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.psl-playoff-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.psl-playoff-top.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.psl-playoff-next {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--psl-gold);
+  border-radius: 12px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent-gold) 14%, transparent), var(--psl-panel-bg) 65%);
+}
+
+.psl-playoff-next.is-unpublished {
+  border-color: var(--border-color-strong);
+  background: var(--psl-panel-bg);
+}
+
+.psl-playoff-next .psl-season-kicker {
+  color: var(--psl-gold);
+  letter-spacing: 0.08em;
+}
+
+.psl-playoff-next .psl-playoff-next-title {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-ui);
+  font-size: 1.125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.psl-playoff-next.is-unpublished .psl-playoff-next-title {
+  font-size: 1.0625rem;
+}
+
+.psl-playoff-next .psl-playoff-next-text {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.psl-playoff-next-outcomes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.psl-playoff-next-outcomes > div {
+  display: contents;
+}
+
+.psl-playoff-next-outcomes dt {
+  color: var(--psl-text-muted);
+}
+
+.psl-playoff-next-outcomes dd {
+  margin: 0;
+}
+
+.psl-playoff-placements,
+.psl-playoff-seeds,
+.psl-playoff-results {
+  margin: 0;
+  list-style: none;
+}
+
+.psl-playoff-placements {
+  padding: 0.375rem 1rem 0.875rem;
+}
+
+.psl-playoff-placements li {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.375rem 0;
+  font-size: 0.8125rem;
+}
+
+.psl-playoff-placements li:not(:last-child),
+.psl-playoff-results li:not(:last-child) {
+  border-bottom: 1px solid var(--psl-row-line);
+}
+
+.psl-playoff-placements span {
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+}
+
+.psl-playoff-placements b {
+  overflow-wrap: anywhere;
+  color: var(--psl-text-muted);
+  font-style: italic;
+  font-weight: 400;
+}
+
+.psl-playoff-placements .is-decided b {
+  color: var(--accent-gold-hover);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.psl-playoff-placements small {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+/* Down the first column, then the second. */
+.psl-playoff-seeds {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--psl-playoff-seed-rows), auto);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+  padding: 0.5rem 1rem 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.psl-playoff-seeds li {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.psl-playoff-seeds i {
+  flex: none;
+  width: 16px;
+  color: var(--psl-text-muted);
+  font-style: normal;
+  text-align: right;
+}
+
+.psl-playoff-seeds span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psl-playoff-seeds small {
+  flex: none;
+  margin-left: auto;
+  font-size: smaller;
+  color: var(--psl-text-muted);
+}
+
+.psl-playoff-champion {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--psl-gold);
+  border-radius: 12px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--accent-gold) 22%, transparent), var(--psl-panel-bg) 60%);
+}
+
+.psl-playoff-cup {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 1px solid var(--psl-gold);
+  border-radius: 50%;
+  color: var(--accent-gold-hover);
+}
+
+.psl-playoff-champion h2 {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  overflow-wrap: anywhere;
+}
+
+.psl-playoff-champion p {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+}
+
+.psl-playoff-byes {
+  margin: 0;
+  padding: 0.625rem 1rem 0;
+  font-size: 0.78125rem;
+}
+
+/* The bracket scrolls inside its panel where its columns don't fit; the page never does. Every tier has the same columns:
+   a wider one in the center and as many on each side. */
+.psl-playoff-tree-scroll {
+  overflow-x: auto;
+  padding: 0.75rem 1rem 1.125rem;
+}
+
+.psl-playoff-tree {
+  --psl-playoff-line: 1px solid color-mix(in srgb, var(--accent-gold) 45%, transparent);
+  min-width: calc(var(--psl-playoff-sides) * 2 * 178px + 188px);
+}
+
+.psl-playoff-tier + .psl-playoff-tier {
+  margin-top: 18px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-color-strong);
+}
+
+.psl-playoff-tier-heads,
+.psl-playoff-tier-body {
+  display: grid;
+  grid-template-columns:
+    repeat(var(--psl-playoff-sides), minmax(0, 1fr)) minmax(0, 1.25fr)
+    repeat(var(--psl-playoff-sides), minmax(0, 1fr));
+  column-gap: 28px;
+}
+
+.psl-playoff-tree.is-one-column :is(.psl-playoff-tier-heads, .psl-playoff-tier-body) {
+  grid-template-columns: minmax(0, 20rem);
+  justify-content: center;
+}
+
+.psl-playoff-tier-heads {
+  margin-bottom: 4px;
+  padding-bottom: 0.625rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-playoff-tier-heads > span {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.psl-playoff-tier-heads b {
+  display: block;
+  color: var(--psl-gold);
+  font-family: var(--psl-font-display);
+  font-size: 0.8125rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Seven columns: a smaller name keeps each round on one line over its own column. */
+.psl-playoff-tree.is-wide .psl-playoff-tier-heads b {
+  font-size: 0.6875rem;
+  letter-spacing: 0.03em;
+}
+
+.psl-playoff-tier-heads small {
+  color: var(--psl-text-muted);
+  font-size: 0.71875rem;
+}
+
+.psl-playoff-tier-heads .is-now b::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent-gold-hover);
+  vertical-align: middle;
+}
+
+.psl-playoff-tier-heads .is-now small {
+  color: var(--accent-gold-hover);
+}
+
+/* Rows of one height, so a line drawn from a box's middle meets the next box's. */
+.psl-playoff-tier-body {
+  grid-auto-rows: 1fr;
+  align-items: center;
+}
+
+.psl-playoff-tier-body.is-tree,
+.psl-playoff-tier-body.has-pair {
+  align-items: stretch;
+}
+
+/* The Championship's tier always has room for its crown. */
+.psl-playoff-tier-body.is-tree,
+.psl-playoff-tier:first-child > .psl-playoff-tier-body {
+  min-height: max(190px, var(--psl-playoff-rows) * 150px);
+}
+
+.psl-playoff-tier-body.has-pair {
+  min-height: max(270px, var(--psl-playoff-rows) * 150px);
+}
+
+.psl-playoff-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.psl-playoff-slot {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+
+.psl-playoff-center {
+  position: relative;
+  width: 100%;
+}
+
+/* The lines: 14px out of a box, then up or down to the middle of the box it feeds, 14px away. */
+.psl-playoff-cell::before,
+.psl-playoff-cell::after {
+  position: absolute;
+  width: 14px;
+}
+
+.psl-playoff-cell.is-left.has-feeder::before {
+  content: "";
+  top: 50%;
+  left: -14px;
+  border-top: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-right.has-feeder::before {
+  content: "";
+  top: 50%;
+  right: -14px;
+  border-top: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-left::after {
+  content: "";
+  top: 50%;
+  right: -14px;
+  border-top: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-right::after {
+  content: "";
+  top: 50%;
+  left: -14px;
+  border-top: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.links-upper::after {
+  bottom: 0;
+}
+
+.psl-playoff-cell.links-lower::after {
+  top: 0;
+  bottom: 50%;
+  border-top: 0;
+  border-bottom: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-left:is(.links-upper, .links-lower)::after {
+  border-right: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-right:is(.links-upper, .links-lower)::after {
+  border-left: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-left.links-center::after {
+  right: -28px;
+  width: 28px;
+}
+
+.psl-playoff-cell.is-right.links-center::after {
+  left: -28px;
+  width: 28px;
+}
+
+.psl-playoff-cell.is-pair::before,
+.psl-playoff-cell.is-pair::after {
+  content: "";
+  top: 25%;
+  bottom: 25%;
+  border: var(--psl-playoff-line);
+}
+
+.psl-playoff-cell.is-pair::before {
+  left: -14px;
+  border-right: 0;
+}
+
+.psl-playoff-cell.is-pair::after {
+  right: -14px;
+  border-left: 0;
+}
+
+.psl-playoff-crown {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: 6px;
+  color: var(--accent-gold-hover);
+  font-family: var(--psl-font-display);
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.psl-playoff-box {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-primary) 55%, transparent);
+  font-size: 0.8125rem;
+}
+
+.psl-playoff-box.is-championship {
+  border-color: var(--psl-gold);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent-gold) 25%, transparent),
+    0 0 24px color-mix(in srgb, var(--accent-gold) 12%, transparent);
+}
+
+.psl-playoff-box.is-mine {
+  border-color: var(--psl-gold);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-gold) 30%, transparent);
+}
+
+.psl-playoff-box:has(.psl-playoff-box-link:hover) {
+  border-color: var(--psl-gold);
+}
+
+.psl-playoff-box:has(.psl-playoff-box-link:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.psl-playoff-box-label {
+  display: flex;
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--psl-text-muted);
+}
+
+.psl-playoff-box-label h3 {
+  margin: 0;
+  color: inherit;
+  font-size: 0.6875rem;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.psl-playoff-box.is-championship .psl-playoff-box-label {
+  color: var(--psl-gold);
+}
+
+.psl-playoff-box-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+}
+
+.psl-playoff-box-row + .psl-playoff-box-row {
+  border-top: 1px solid color-mix(in srgb, var(--accent-gold) 10%, transparent);
+}
+
+.psl-playoff-box-row i {
+  color: var(--psl-text-muted);
+  font-size: 0.6875rem;
+  font-style: normal;
+  text-align: right;
+}
+
+.psl-playoff-box-row b {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psl-playoff-box-games {
+  min-width: 10px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.psl-playoff-box-row.is-winner :is(b, .psl-playoff-box-games) {
+  color: var(--accent-gold-hover);
+  font-weight: 700;
+}
+
+.psl-playoff-box-row.is-loser b {
+  color: var(--psl-text-muted);
+  font-weight: 400;
+}
+
+.psl-playoff-box-row.is-open {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.psl-playoff-box-row.is-open b,
+.psl-playoff-place .is-open {
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+  font-style: italic;
+  font-weight: 400;
+}
+
+/* Seven columns' boxes are too narrow for "Winner of 9th Place Quarterfinal 1" on one line. */
+.psl-playoff-tree.is-wide .psl-playoff-box-row.is-open b {
+  white-space: normal;
+}
+
+.psl-playoff-box-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px 7px;
+  border-top: 1px solid var(--border-color);
+}
+
+.psl-playoff-box-foot .psl-season-status {
+  min-height: 1.3125rem;
+  padding: 0 0.5rem;
+  font-size: 0.71875rem;
+  white-space: normal;
+}
+
+.psl-playoff-box-foot small {
+  color: var(--psl-text-muted);
+  font-size: 0.71875rem;
+}
+
+/* The whole box opens the match; phones also say so. */
+.psl-playoff-box-link {
+  margin-left: auto;
+  color: var(--accent-gold-hover);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.psl-playoff-box-link:focus-visible {
+  outline: none;
+}
+
+.psl-playoff-box-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.psl-playoff-box-link > span {
+  display: none;
+}
+
+.psl-playoff-place {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0.625rem 0.75rem;
+  border: 1px dashed var(--border-color-strong);
+  border-radius: 10px;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+}
+
+.psl-playoff-place-name {
+  text-transform: uppercase;
+}
+
+.psl-playoff-place b:not(.is-open) {
+  color: var(--psl-text);
+  font-weight: 600;
+}
+
+.psl-playoff-switch {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 8px;
+}
+
+.psl-playoff-switch button {
+  flex: 1;
+  min-block-size: 1.875rem;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  background: transparent;
+  color: var(--psl-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78125rem;
+}
+
+.psl-playoff-switch button + button {
+  border-left: 1px solid var(--border-color);
+}
+
+.psl-playoff-switch button:focus-visible {
+  outline-offset: -2px;
+}
+
+.psl-playoff-switch button[aria-pressed="true"] {
+  background: var(--psl-gold-soft);
+  color: var(--accent-gold-hover);
+  font-weight: 600;
+}
+
+.psl-playoff-manage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-playoff-manage-side {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-playoff-seed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.psl-playoff-seed-table tbody th,
+.psl-playoff-table tbody th {
+  font-weight: 600;
+}
+
+.psl-playoff-table tbody th small {
+  color: var(--psl-text-muted);
+  font-size: smaller;
+  font-weight: 400;
+}
+
+.psl-playoff-seed-table .select,
+.psl-playoff-seed-table .select select {
+  width: 230px;
+  max-width: 100%;
+  height: 2rem;
+}
+
+.psl-playoff-seed-table .select select {
+  min-block-size: 2rem;
+  padding-block: 0;
+}
+
+.psl-playoff-seed-table .is-clash > * {
+  background: color-mix(in srgb, var(--accent-red) 16%, transparent);
+}
+
+.psl-playoff-seed-table .is-clash > :first-child {
+  box-shadow: inset 3px 0 0 var(--psl-dot-bad);
+}
+
+.psl-playoff-seed-table .is-clash .select select {
+  border-color: color-mix(in srgb, var(--psl-dot-bad) 85%, transparent);
+}
+
+.psl-playoff-seed-error {
+  display: block;
+  margin-top: 3px;
+  color: var(--psl-seed-error-text);
+  font-size: 0.75rem;
+  white-space: normal;
+}
+
+.psl-playoff-actions,
+.psl-playoff-actions > div {
+  display: grid;
+  gap: 0.625rem;
+  align-content: start;
+}
+
+.psl-playoff-actions {
+  padding: 0.75rem 1rem 1rem;
+}
+
+.psl-playoff-actions .button {
+  width: 100%;
+  padding-block: 7px;
+}
+
+.psl-playoff-actions .button > span {
+  line-height: 1.3;
+}
+
+.psl-playoff-actions p {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+  line-height: 1.45;
+}
+
+.psl-playoff-actions .button + p {
+  color: var(--psl-off-reason-text);
+}
+
+.psl-playoff-facts {
+  margin: 0;
+  padding: 0 1rem 0 2.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  list-style: disc;
+}
+
+.psl-playoff-regular {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-season-week-picker.is-tall {
+  gap: 0.5rem;
+}
+
+.psl-season-week-picker.is-tall .psl-season-week-picker-field {
+  height: 2.25rem;
+}
+
+.psl-playoff-results {
+  padding: 0.25rem 1rem 0.875rem;
+}
+
+.psl-playoff-results li {
+  display: flex;
+  gap: 0.625rem;
+  padding: 7px 0;
+  font-size: 0.84375rem;
+}
+
+.psl-playoff-results b {
+  font-weight: 600;
+}
+
+.psl-playoff-results small {
+  flex: none;
+  margin-left: auto;
+  color: var(--psl-text-muted);
+  font-size: smaller;
+}
+
+/* The commissioner's two steps side by side once the bracket is out. */
+@media screen and (min-width: 1024px) {
+  .psl-playoff-page > .psl-season-panel > .psl-playoff-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+
+@media screen and (max-width: 1023px) {
+  .psl-playoff-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-playoff-top > .psl-playoff-next {
+    grid-column: 1 / -1;
+  }
+
+  .psl-playoff-manage,
+  .psl-playoff-regular {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media screen and (max-width: 768px) {
+  .psl-playoff-page,
+  .psl-playoff-rounds {
+    gap: 0.75rem;
+  }
+
+  .psl-playoff-rounds {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .psl-playoff-page .psl-season-band {
+    min-height: 72px;
+  }
+
+  /* The mockup's phone band is the emblem, the name and one short line. */
+  .psl-playoff-page .psl-season-stage:not(.is-plain),
+  .psl-playoff-page .psl-season-band-actions {
+    display: none;
+  }
+
+  .psl-playoff-page .psl-season-band-name {
+    font-size: 1.125rem;
+  }
+
+  .psl-playoff-tabs a {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .psl-playoff-next .psl-playoff-next-title {
+    font-size: 1rem;
+  }
+
+  .psl-playoff-champion h2 {
+    font-size: 1.0625rem;
+  }
+
+  .psl-playoff-byes {
+    padding: 0;
+  }
+
+  .psl-playoff-box {
+    font-size: 0.84375rem;
+  }
+
+  .psl-playoff-box-link > span {
+    display: inline;
+  }
+
+  .psl-playoff-seed-table .select,
+  .psl-playoff-seed-table .select select {
+    width: 100%;
+  }
+
+  /* These tables fit a phone, so they don't scroll like the Season page's. */
+  .psl-playoff-page .psl-playoff-table {
+    min-width: 0;
+  }
+
+  .psl-playoff-page .psl-playoff-table :is(th, td) {
+    padding-inline: 0.375rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .psl-playoff-page .psl-playoff-table thead th {
+    overflow-wrap: normal;
+  }
+
+  .psl-playoff-page .psl-playoff-table :is(th, td):first-child {
+    padding-left: 0.75rem;
+  }
+
+  .psl-playoff-page .psl-playoff-table :is(th, td):last-child {
+    padding-right: 0.75rem;
+  }
 }
 
 /* The match page (#733), in its mockup's sizes (#792): a band with both players, the steps, then the result and its side
@@ -5449,7 +6295,8 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-match-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -5967,6 +6814,17 @@ a.button:where(:hover, :focus-visible) {
 .psl-match-inline > .button,
 .psl-error-strip > .button {
   margin-left: auto;
+}
+
+/* The playoff page's two buttons at the end stay together (#746). */
+.psl-playoff-page .psl-match-inline > .button + .button {
+  margin-left: 0;
+}
+
+.psl-match-inline.is-plain {
+  border-color: var(--border-color-strong);
+  background: var(--psl-panel-bg);
+  color: var(--psl-text);
 }
 
 .psl-match-inline.is-info {
@@ -6843,57 +7701,6 @@ a.button:where(:hover, :focus-visible) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-
-.psl-playoff-leader-sidebar {
-  display: grid;
-  gap: 0.75rem;
-  justify-items: center;
-  text-align: center;
-}
-
-.psl-playoff-leader-title {
-  margin: 0;
-  color: var(--psl-text-muted);
-  font-weight: 700;
-}
-
-.psl-playoff-leader-copy {
-  display: grid;
-  gap: 0.15rem;
-  justify-items: center;
-}
-
-.psl-playoff-leader-copy .title {
-  margin: 0;
-}
-
-.psl-playoff-leader-record {
-  margin: 0;
-  color: var(--psl-text-strong);
-  font-weight: 600;
-  letter-spacing: 0.03em;
-}
-
-/* A stand-in keeps its line's or button's place, unseen, until the data comes or the action is available (#687). */
-.psl-loading-placeholder {
-  visibility: hidden;
-}
-
-.psl-playoff-actions {
-  margin-top: 0.45rem;
-  display: grid;
-  gap: 0.5rem;
-  justify-items: center;
-  width: 100%;
-}
-
-.psl-playoff-action-button {
-  justify-content: center;
-  width: min(100%, 15rem);
-  text-transform: none;
-  text-align: center;
-}
-
 .psl-playoff-rules-content {
   padding: 0.15rem 1rem;
 }
@@ -6904,141 +7711,6 @@ a.button:where(:hover, :focus-visible) {
 
 .psl-playoff-rules-modal {
   width: min(40rem, calc(100vw - 2rem));
-}
-
-.psl-playoff-standings-modal {
-  width: min(54rem, calc(100vw - 2rem));
-}
-
-.psl-playoff-bracket-panel {
-  display: grid;
-  gap: 0.5rem;
-}
-
-.psl-playoff-bracket-placeholder {
-  display: grid;
-  gap: 0.35rem;
-  padding: 1rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-playoff-bracket-placeholder p {
-  margin: 0;
-}
-
-.psl-playoff-bracket-placeholder p:last-child {
-  color: var(--psl-text-muted);
-}
-
-.psl-playoff-week-select {
-  margin-left: auto;
-  color: var(--psl-text-strong);
-  font-weight: 700;
-}
-
-.psl-playoff-week-select .select {
-  display: flex;
-}
-
-.psl-playoff-week-select .select,
-.psl-playoff-week-select select {
-  min-width: 6.75rem;
-  width: 6.75rem;
-}
-
-.psl-playoff-week-select select {
-  height: 2.25rem;
-  padding-block: 0.35rem;
-}
-
-.psl-playoff-matchup-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.75rem;
-}
-
-.psl-playoff-matchup-card {
-  display: grid;
-  gap: 0.75rem;
-  padding: 0.85rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-playoff-matchup-label,
-.psl-playoff-matchup-player-record {
-  margin: 0;
-  color: var(--psl-text-muted);
-}
-
-.psl-playoff-matchup-label {
-  font-size: var(--psl-label-size);
-  font-weight: 700;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-playoff-matchup-player-name {
-  margin: 0;
-  color: var(--psl-text-strong);
-}
-
-.psl-playoff-matchup-player-grid {
-  display: grid;
-  gap: 0.65rem;
-}
-
-.psl-playoff-matchup-versus {
-  margin: 0;
-  justify-self: center;
-  color: var(--psl-text-muted);
-  font-size: 0.78rem;
-  font-weight: 400;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-}
-
-.psl-playoff-matchup-player {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.65rem;
-  min-width: 0;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-}
-
-.psl-playoff-matchup-player-copy {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  text-align: center;
-}
-
-.psl-playoff-matchup-player-name {
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.psl-playoff-matchup-player-record {
-  font-weight: 700;
-}
-
-.psl-playoff-placements {
-  padding: 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-playoff-placements ol {
-  padding-left: 1.25rem;
 }
 
 .psl-standings-table th,
@@ -14914,10 +15586,6 @@ html:has(.psl-viewer-window.has-own-header) {
     display: grid;
   }
 
-  .psl-playoff-match {
-    display: grid;
-  }
-
   .psl-schedule-match-actions {
     justify-content: flex-start;
   }
@@ -14926,26 +15594,6 @@ html:has(.psl-viewer-window.has-own-header) {
     grid-column: auto;
   }
 
-  .psl-season-playoff-page {
-    grid-template-columns: 1fr;
-    align-items: start;
-  }
-
-  .psl-playoff-leader-sidebar,
-  .psl-playoff-side-column,
-  .psl-playoff-main-column {
-    grid-column: auto;
-    grid-row: auto;
-    align-self: auto;
-  }
-
-  .psl-playoff-matchup-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .psl-playoff-leader-sidebar {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* Design-foundation accessibility contract (#684) at the mockups' sizes (D-213): buttons and fields 36px, menu items 30px

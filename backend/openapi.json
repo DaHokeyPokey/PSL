@@ -3424,6 +3424,17 @@
             "title": "Match Number",
             "type": "integer"
           },
+          "player_one_game_wins": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player One Game Wins"
+          },
           "player_one_seed_number": {
             "anyOf": [
               {
@@ -3446,6 +3457,17 @@
               }
             ],
             "title": "Player One User Id"
+          },
+          "player_two_game_wins": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Two Game Wins"
           },
           "player_two_seed_number": {
             "anyOf": [
@@ -3481,9 +3503,33 @@
             ],
             "title": "Result Status"
           },
+          "round_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round End Date"
+          },
           "round_number": {
             "title": "Round Number",
             "type": "integer"
+          },
+          "round_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round Start Date"
           },
           "winner_place": {
             "anyOf": [

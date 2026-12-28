@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, Protocol, cast
@@ -36,6 +37,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
 )
 from app.modules.seasons.schedules import (
+    ScheduleResultSummary,
     _load_entered_match_ids,
     _load_match_results_by_match_id,
     _load_schedule_players,
@@ -87,8 +89,11 @@ class PlayoffBracketResult:
     warnings: tuple[str, ...] = ()
     # The schedule matches the bracket links to, for their agreed times.
     season_matches: tuple[SeasonMatch, ...] = ()
-    # Each linked schedule match's result status, as the weekly board shows it (#498).
-    result_statuses: dict[uuid.UUID, str] = field(default_factory=dict)
+    # Each linked schedule match's result status, as the weekly board shows it (#498), and its
+    # games won once final (#746).
+    result_summaries: dict[uuid.UUID, ScheduleResultSummary] = field(default_factory=dict)
+    # Each round's first and last day (#746).
+    round_dates: dict[int, tuple[date, date]] = field(default_factory=dict)
     # Whether approval can no longer be reopened; None for anyone who can't reopen it (#748).
     result_activity_started: bool | None = None
 
@@ -373,13 +378,15 @@ async def _load_schedule_matches(
     return tuple(cast(list[SeasonMatch], result.scalars().all()))
 
 
-async def _load_result_statuses(
+async def _load_result_summaries(
     db: PlayoffDbSession,
     *,
     bracket: SeasonPlayoffBracket,
     season_matches: tuple[SeasonMatch, ...],
-) -> dict[uuid.UUID, str]:
-    """The status only, never a pending score, note or deck; none for a draft bracket."""
+) -> dict[uuid.UUID, ScheduleResultSummary]:
+    """The status, and games won once final; never a pending score, note or deck.
+
+    None for a draft bracket."""
     if bracket.status is SeasonPlayoffBracketStatus.DRAFT:
         return {}
     match_ids = {match.id for match in season_matches if not match.is_bye}
@@ -391,7 +398,7 @@ async def _load_result_statuses(
             player_one=None,
             player_two=None,
             entered=match_id in entered,
-        ).status
+        )
         for match_id in match_ids
     }
 
@@ -508,6 +515,20 @@ def _round_start_date(season: Season, round_number: int) -> date | None:
     if season.playoff_start_date is None:
         return None
     return season.playoff_start_date + timedelta(days=7 * (round_number - 1))
+
+
+def _round_dates(
+    season: Season, matches: Iterable[SeasonPlayoffMatch]
+) -> dict[int, tuple[date, date]]:
+    # A playoff round is seven days (#746).
+    starts = {
+        match.round_number: _round_start_date(season, match.round_number) for match in matches
+    }
+    return {
+        round_number: (start, start + timedelta(days=6))
+        for round_number, start in starts.items()
+        if start is not None
+    }
 
 
 def _final_label(place: int) -> str:
@@ -1139,6 +1160,7 @@ async def generate_playoff_bracket(
             schedule=schedule,
             seeds=tuple(seeds),
             matches=tuple(playoff_matches),
+            round_dates=_round_dates(season, playoff_matches),
             # Its matches are new.
             result_activity_started=False,
         )
@@ -1179,9 +1201,10 @@ async def get_playoff_bracket(
         seeds=seeds,
         matches=matches,
         season_matches=season_matches,
-        result_statuses=await _load_result_statuses(
+        result_summaries=await _load_result_summaries(
             db, bracket=bracket, season_matches=season_matches
         ),
+        round_dates=_round_dates(season, matches),
         result_activity_started=(
             _result_activity_started(
                 results=await _load_results(db, schedule_id=schedule.id),
@@ -1230,9 +1253,10 @@ async def get_playoff_bracket_by_id(
         seeds=seeds,
         matches=matches,
         season_matches=season_matches,
-        result_statuses=await _load_result_statuses(
+        result_summaries=await _load_result_summaries(
             db, bracket=bracket, season_matches=season_matches
         ),
+        round_dates=_round_dates(season, matches),
         result_activity_started=(
             _result_activity_started(
                 results=await _load_results(db, schedule_id=schedule.id),
@@ -1395,6 +1419,7 @@ async def adjust_draft_playoff_seeds(
             seeds=tuple(sorted(seeds, key=lambda seed: seed.seed_number)),
             matches=tuple(sorted(playoff_matches, key=lambda match: match.match_number)),
             season_matches=tuple(season_match_by_id.values()),
+            round_dates=_round_dates(season, playoff_matches),
             result_activity_started=_result_activity_started(
                 results=result_rows, season_matches=tuple(season_match_by_id.values())
             ),
@@ -1545,9 +1570,10 @@ async def publish_playoff_bracket(
             seeds=seeds,
             matches=matches,
             season_matches=season_matches,
-            result_statuses=await _load_result_statuses(
+            result_summaries=await _load_result_summaries(
                 db, bracket=bracket, season_matches=season_matches
             ),
+            round_dates=_round_dates(season, matches),
             result_activity_started=_result_activity_started(
                 results=result_rows, season_matches=season_matches
             ),
@@ -1910,9 +1936,10 @@ async def finalize_playoff_bracket(
             seeds=seeds,
             matches=matches,
             season_matches=season_matches,
-            result_statuses=await _load_result_statuses(
+            result_summaries=await _load_result_summaries(
                 db, bracket=bracket, season_matches=season_matches
             ),
+            round_dates=_round_dates(season, matches),
             result_activity_started=_result_activity_started(
                 results=await _load_results(db, schedule_id=bracket.schedule_id),
                 season_matches=season_matches,
@@ -2009,12 +2036,15 @@ async def reopen_playoff_bracket(
         )
         await db.flush()
         await db.commit()
+        seeds = await _load_bracket_seeds(db, bracket_id=bracket.id)
+        matches = await _load_bracket_matches(db, bracket_id=bracket.id)
         return PlayoffBracketResult(
             bracket=bracket,
             schedule=schedule,
-            seeds=await _load_bracket_seeds(db, bracket_id=bracket.id),
-            matches=await _load_bracket_matches(db, bracket_id=bracket.id),
+            seeds=seeds,
+            matches=matches,
             season_matches=playoff_matches,
+            round_dates=_round_dates(season, matches),
             # Refused above otherwise.
             result_activity_started=False,
         )

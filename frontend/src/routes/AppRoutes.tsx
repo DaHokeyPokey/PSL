@@ -28,19 +28,14 @@ const CommissionerPortalPage = lazy(() =>
     default: CommissionerPortalPage
   }))
 );
-const PlayoffBracketPage = lazy(() =>
-  import("../features/playoffs/PlayoffViews").then(({ PlayoffBracketPage }) => ({
-    default: PlayoffBracketPage
+const PlayoffPage = lazy(() =>
+  import("../features/playoffs/PlayoffViews").then(({ PlayoffPage }) => ({
+    default: PlayoffPage
   }))
 );
 const ProfilePage = lazy(() =>
   import("../features/profile/ProfilePage").then(({ ProfilePage }) => ({
     default: ProfilePage
-  }))
-);
-const RegularSeasonSnapshotPage = lazy(() =>
-  import("../features/playoffs/PlayoffViews").then(({ RegularSeasonSnapshotPage }) => ({
-    default: RegularSeasonSnapshotPage
   }))
 );
 const SeasonInvitePage = lazy(() =>
@@ -122,11 +117,11 @@ export function AppRoutes() {
           />
           <Route
             path="seasons/:seasonId/playoffs/:playoffId"
-            element={<PlayoffBracketPage />}
+            element={<PlayoffPage view="bracket" />}
           />
           <Route
             path="seasons/:seasonId/playoffs/:playoffId/regular-season"
-            element={<RegularSeasonSnapshotPage />}
+            element={<PlayoffPage view="regular-season" />}
           />
           <Route
             path="seasons/:seasonId/season-vault-deck-builder"
