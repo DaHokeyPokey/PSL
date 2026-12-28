@@ -22,8 +22,9 @@ from app.modules.seasons.shared import ENDED_SEASON_STATUSES
 from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 
-# An entry's total (personal plus season copies), for saves and imports (D-055). The quantity
-# columns are PostgreSQL INTEGERs and Vault reads add them in SQL, so it must fit one (#304).
+# An entry's total (personal plus season copies), for saves, imports (D-055) and season writes
+# that add copies (#817). The quantity columns are PostgreSQL INTEGERs and Vault reads add them
+# in SQL, so it must fit one (#304).
 MAX_PROFILE_VAULT_QUANTITY = 100_000
 _IMPORT_AUDIT_ACTION = "user.profile_vault_import"
 PROFILE_VAULT_KEY_CONSTRAINT = "profile_vault_entries_user_card_finish_uq"
