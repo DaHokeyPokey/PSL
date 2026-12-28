@@ -3724,9 +3724,14 @@ describe("season routes", () => {
       function BrowserBack() {
         const navigate = useNavigate();
         return (
-          <button onClick={() => void navigate(-1)} type="button">
-            Browser Back
-          </button>
+          <>
+            <button onClick={() => void navigate(-1)} type="button">
+              Browser Back
+            </button>
+            <button onClick={() => void navigate("/home")} type="button">
+              Leave Profile
+            </button>
+          </>
         );
       }
       render(
@@ -3745,7 +3750,7 @@ describe("season routes", () => {
       await user.click(screen.getByRole("button", { name: "Browser Back" }));
       await waitFor(() => expect(paths.at(-1)).toBe("/profile"));
 
-      // An unsaved timezone on Profile, then the generation finishes and its page tries to show the new draft.
+      // An unsaved timezone on Profile, then the generation finishes.
       await user.click(await screen.findByRole("button", { name: "Settings" }));
       await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
@@ -3753,7 +3758,12 @@ describe("season routes", () => {
         answerGenerate(jsonResponse({ playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } }, { status: 201 }));
       });
 
+      // It doesn't take the commissioner back to the playoffs (#746).
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(paths.at(-1)).toBe("/profile");
+
       // Profile's own warning still guards its edits: Stay keeps them on Profile.
+      await user.click(screen.getByRole("button", { name: "Leave Profile" }));
       const leaveDialog = await findLeaveDialog();
       expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
       await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));

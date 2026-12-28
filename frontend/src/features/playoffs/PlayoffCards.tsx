@@ -128,7 +128,8 @@ export function ThisRoundCard({ match, view }: { match: PlayoffMatch; view: Brac
   const start = agreedMatchStart(match);
   useTimerAt(start?.getTime() ?? null, showAgain);
   const opponent = nameOf((match.playerOneUserId === viewerId ? match.playerTwoUserId : match.playerOneUserId) ?? "");
-  const result = view.pendingResults.get(match.matchId ?? "") ?? null;
+  // The bracket's own answer once the entry is settled, as in the match's box.
+  const result = match.resultStatus === "entered" ? (view.pendingResults.get(match.matchId ?? "") ?? null) : null;
   const next = matchStep(
     {
       agreedMatchDate: match.agreedMatchDate,
@@ -159,8 +160,7 @@ export function ThisRoundCard({ match, view }: { match: PlayoffMatch; view: Brac
       entry.playerOneGameWins,
       entry.playerTwoGameWins
     )} ${entry.winnerUserId === viewerId ? "for you" : "for themselves"}`;
-  const isFinal = match.resultStatus === "confirmed" || result?.status === "confirmed";
-  const tone = isFinal ? " is-done" : next.status === "Disputed" ? " is-bad" : " is-wait";
+  const tone = match.resultStatus === "confirmed" ? " is-done" : next.status === "Disputed" ? " is-bad" : " is-wait";
   return (
     <section aria-labelledby="playoff-next-heading" className="psl-playoff-next">
       <h2 className="psl-season-kicker" id="playoff-next-heading">

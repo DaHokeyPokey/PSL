@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppRoutes } from "../../../src/routes/AppRoutes";
@@ -88,6 +89,32 @@ function seasonEnvelope(role: "commissioner" | "member" | null, phase: string, s
   };
 }
 
+function signedInUser() {
+  return {
+    user: {
+      id: "user-1",
+      email: "player@example.test",
+      username: "planeswalker",
+      display_name: "Planeswalker",
+      email_verified: true,
+      disabled: false,
+      global_roles: ["user"],
+      permissions: [],
+      timezone: null
+    }
+  };
+}
+
+function standingsEnvelope(size: number, options: PlannedBracketOptions) {
+  const { standings } = plannedSnapshotEnvelope(size, options).regular_season_snapshot;
+  return {
+    standings: standings.map(({ display_name, user_id, username, ...row }) => ({
+      ...row,
+      member: { id: user_id, username, display_name, avatar_url: null }
+    }))
+  };
+}
+
 function entryResult(matchId: string, entrantId: string, winnerId: string, games: [number, number]) {
   return {
     locked_reason: null,
@@ -156,19 +183,7 @@ function renderPage({
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost").pathname.replace("/api/v1", "");
     if (url === "/auth/me") {
-      return jsonResponse({
-        user: {
-          id: "user-1",
-          email: "player@example.test",
-          username: "planeswalker",
-          display_name: "Planeswalker",
-          email_verified: true,
-          disabled: false,
-          global_roles: ["user"],
-          permissions: [],
-          timezone: null
-        }
-      });
+      return jsonResponse(signedInUser());
     }
     if (url === "/seasons/season-1") {
       return season ? season() : jsonResponse(seasonEnvelope(role, phase, status));
@@ -183,13 +198,7 @@ function renderPage({
       return typeof envelope === "function" ? envelope() : jsonResponse(envelope);
     }
     if (url === "/seasons/season-1/standings") {
-      const { standings } = plannedSnapshotEnvelope(size, options).regular_season_snapshot;
-      return jsonResponse({
-        standings: standings.map(({ display_name, user_id, username, ...row }) => ({
-          ...row,
-          member: { id: user_id, username, display_name, avatar_url: null }
-        }))
-      });
+      return jsonResponse(standingsEnvelope(size, options));
     }
     const matchId = /^\/seasons\/season-1\/matches\/([^/]+)\/result$/.exec(url)?.[1];
     if (matchId && results[matchId]) {
@@ -277,8 +286,13 @@ describe("playoff page band and tabs (#746)", () => {
     fireEvent.click(tab("Regular season"));
     expect(await screen.findByRole("heading", { name: "Final standings" })).toBeTruthy();
     expect(tab("Regular season").getAttribute("aria-current")).toBe("page");
-    expect(reads().filter((path) => path === "/api/v1/seasons/season-1")).toHaveLength(1);
     expect(screen.queryByRole("heading", { name: "Playoff bracket" })).toBeNull();
+
+    fireEvent.click(tab("Bracket"));
+    expect(await screen.findByRole("heading", { name: "Playoff bracket" })).toBeTruthy();
+    for (const read of ["", "/participants", "/playoffs/bracket-1"]) {
+      expect(reads().filter((path) => path === `/api/v1/seasons/season-1${read}`)).toHaveLength(1);
+    }
   });
 
   it("keeps the band and the tabs while the page loads and when it can't load", async () => {
@@ -998,5 +1012,307 @@ describe("the Regular season tab (#746)", () => {
       fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     });
     await waitFor(() => expect(screen.getByRole("heading", { name: "Final standings" })).toBeTruthy());
+  });
+});
+
+// Lets answers already given reach the page.
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+}
+
+function held() {
+  let release: (answer: Response) => void = () => undefined;
+  const answer = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  return { answer: () => answer, release: (response: Response) => release(response) };
+}
+
+function Elsewhere({ to }: { to: string }) {
+  return (
+    <>
+      <Link to={to}>Other season</Link>
+      <output aria-label="Address">{useLocation().pathname}</output>
+    </>
+  );
+}
+
+const OTHER_PATH = "/seasons/season-2/playoffs/bracket-2";
+
+// Two seasons the viewer runs, in one app: Friday Sealed (season-1), and Monday Sealed (season-2) behind a link.
+function renderSeasons({
+  answers = {},
+  first,
+  second = ROUND_TWO,
+  secondLoads = Promise.resolve(),
+  to = OTHER_PATH
+}: {
+  answers?: Record<string, () => Promise<Response> | Response>;
+  first: PlannedBracketOptions;
+  second?: PlannedBracketOptions;
+  secondLoads?: Promise<void>;
+  to?: string;
+}) {
+  const bodiesOf = (options: PlannedBracketOptions): Record<string, unknown> => ({
+    "/seasons/season-1": seasonEnvelope("commissioner", "playoffs_active", "active"),
+    "/seasons/season-1/participants": plannedParticipantsResponse(9, options),
+    "/seasons/season-1/playoffs/bracket-1": plannedBracketEnvelope(9, options),
+    "/seasons/season-1/playoffs/bracket-1/regular-season": plannedSnapshotEnvelope(9, options),
+    "/seasons/season-1/standings": standingsEnvelope(9, options)
+  });
+  const bodies: Record<string, unknown> = {
+    "/auth/me": signedInUser(),
+    ...bodiesOf(first),
+    ...JSON.parse(
+      JSON.stringify(bodiesOf(second))
+        .replaceAll("season-1", "season-2")
+        .replaceAll("bracket-1", "bracket-2")
+        .replaceAll("Friday", "Monday")
+    )
+  };
+  const writes: string[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), "http://localhost").pathname.replace("/api/v1", "");
+    const isWrite = (init?.method ?? "GET") !== "GET";
+    if (isWrite) {
+      writes.push(path);
+    } else if (path.startsWith("/seasons/season-2")) {
+      await secondLoads;
+    }
+    if (answers[path]) {
+      return answers[path]();
+    }
+    return !isWrite && bodies[path] ? jsonResponse(bodies[path]) : refusal(404, "not_found", "Not found.");
+  }) as unknown as typeof fetch;
+  render(
+    <MemoryDataRouter initialEntries={[BRACKET_PATH]}>
+      <AppRoutes />
+      <Elsewhere to={to} />
+    </MemoryDataRouter>
+  );
+  return { writes };
+}
+
+const address = () => screen.getByLabelText("Address").textContent;
+const goToOtherSeason = () => fireEvent.click(screen.getByRole("link", { name: "Other season" }));
+const enabledButton = async (name: string) => {
+  const button = await screen.findByRole<HTMLButtonElement>("button", { name });
+  expect(button.disabled).toBe(false);
+  return button;
+};
+const inStep = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+
+describe("moving from one season's playoffs to another's (#746)", () => {
+  const played: PlannedBracketOptions = { ...SEEDS, results: ALL_RESULTS };
+  const draft: PlannedBracketOptions = { ...SEEDS, status: "draft" };
+
+  it.each([
+    ["published", played, ["Finalize season", "Reopen playoff approval"]],
+    ["draft", draft, ["Approve playoffs & complete the regular season", "Save seed order"]]
+  ])("shows the loading page, not a %s bracket's controls, until the other season loads", async (_, first, names) => {
+    let load: () => void = () => undefined;
+    const secondLoads = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    const { writes } = renderSeasons({ first, secondLoads });
+    // The open step belongs to the season it names.
+    fireEvent.click(await enabledButton(names[0]));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    goToOtherSeason();
+    expect(await screen.findByText("Loading the playoffs…")).toBeTruthy();
+    expect(address()).toBe(OTHER_PATH);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Friday Sealed" })).toBeNull();
+    for (const name of names) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+
+    load();
+    expect(await screen.findByRole("region", { name: "Monday Sealed" })).toBeTruthy();
+    expect(await box("Quarterfinal 3")).toBeTruthy();
+    expect(writes).toEqual([]);
+  });
+
+  it("opens the other season's Regular season tab from a draft bracket", async () => {
+    renderSeasons({ first: draft, to: `${OTHER_PATH}/regular-season` });
+    await screen.findByRole("heading", { name: "Seed order" });
+    goToOtherSeason();
+    expect(await screen.findByRole("heading", { name: "Final standings" })).toBeTruthy();
+    expect(address()).toBe(`${OTHER_PATH}/regular-season`);
+  });
+
+  it.each([
+    ["succeeds", () => jsonResponse(plannedBracketEnvelope(9, { ...played, status: "finalized" }))],
+    ["is refused", () => refusal(422, "playoff_not_complete", "The bracket isn't complete.")]
+  ])("leaves the other season's page alone when an action from the last one %s late", async (_, answer) => {
+    const finalize = held();
+    const { writes } = renderSeasons({
+      answers: { "/seasons/season-1/playoffs/finalize": finalize.answer },
+      first: played
+    });
+    fireEvent.click(await enabledButton("Finalize season"));
+    expect(screen.getByRole("dialog").textContent).toContain("Finalize Friday Sealed?");
+    fireEvent.click(inStep("Finalize season"));
+    await waitFor(() => expect(writes).toEqual(["/seasons/season-1/playoffs/finalize"]));
+
+    goToOtherSeason();
+    await screen.findByRole("region", { name: "Monday Sealed" });
+    finalize.release(answer());
+    await settle();
+
+    expect(address()).toBe(OTHER_PATH);
+    expect(screen.getByRole("region", { name: "Monday Sealed" })).toBeTruthy();
+    expect(document.querySelector(".psl-playoff-champion")).toBeNull();
+    expect(screen.queryByText("Season finalized.")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still says the bracket is generated after moving to the new one's address", async () => {
+    const generated = plannedBracketEnvelope(9, draft);
+    generated.playoff_bracket.id = "bracket-3";
+    renderSeasons({
+      answers: {
+        "/seasons/season-1/playoffs/bracket-3": () => jsonResponse(generated),
+        "/seasons/season-1/playoffs/generate": () => jsonResponse(generated),
+        "/seasons/season-1/playoffs/publish": () =>
+          refusal(422, "playoff_seed_order_differs", "The standings now order these players differently.")
+      },
+      first: draft
+    });
+    fireEvent.click(await enabledButton("Approve playoffs & complete the regular season"));
+    fireEvent.click(inStep("Approve Playoffs & Complete Regular Season"));
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate bracket" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Generate again" }));
+
+    expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
+    expect(address()).toBe("/seasons/season-1/playoffs/bracket-3");
+    expect(await screen.findByRole("heading", { name: "Seed order" })).toBeTruthy();
+    expect(screen.getByText("Playoff bracket generated.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("a result settled after the bracket was read (#746)", () => {
+  const roundTwo: PlannedBracketOptions = { ...SEEDS, results: [["Play-in", 1, [2, 1]]] };
+  const WAITING = "Awaiting confirmation";
+
+  // Round 2 with the given result statuses, by match.
+  function bracketWith(statuses: Record<string, string>, options = roundTwo): Envelope {
+    const envelope = plannedBracketEnvelope(9, options);
+    for (const [label, status] of Object.entries(statuses)) {
+      matchOf(envelope, label).result_status = status;
+    }
+    return envelope;
+  }
+
+  // Each read of the bracket gets the next answer, and the last one from then on.
+  function inTurn(...answers: Array<() => Response>): () => Response {
+    return () => (answers.length > 1 ? (answers.shift() as () => Response) : answers[0])();
+  }
+
+  function resultWith(matchId: string, change: Record<string, unknown>) {
+    const answer = entryResult(matchId, "player-7", "user-1", [2, 0]);
+    Object.assign(answer.result, change);
+    return answer;
+  }
+
+  const confirmed = { player_one_game_wins: 2, player_two_game_wins: 0, status: "confirmed", winner_user_id: "user-1" };
+  const bracketReads = (reads: () => string[]) =>
+    reads().filter((path) => path === "/api/v1/seasons/season-1/playoffs/bracket-1").length;
+  const chipIn = (element: HTMLElement) => text(element.querySelector(".psl-season-status") as Element);
+
+  it("reads the bracket again once a result is confirmed, so the card, the box and the next match agree", async () => {
+    const { reads } = renderPage({
+      bracket: inTurn(
+        () => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })),
+        () => jsonResponse(plannedBracketEnvelope(9, ROUND_TWO))
+      ),
+      results: { "match-4": resultWith("match-4", confirmed) }
+    });
+    const card = await screen.findByRole("region", { name: "Your next match" });
+    expect(text(card.querySelector(".psl-playoff-next-title") as Element)).toBe("Semifinal 2");
+    expect(chipIn(await box("Quarterfinal 3"))).toBe("Final");
+    expect(within(await box("Semifinal 2")).getByText("Planeswalker")).toBeTruthy();
+    await settle();
+    expect(bracketReads(reads)).toBe(2);
+  });
+
+  it.each([
+    ["is disputed", resultWith("match-4", { status: "disputed" }), "dispute", "Disputed"],
+    ["has no entry any more", resultWith("match-4", { submissions: [] }), "tbd", "Time not set"],
+    ["is gone", { ...resultWith("match-4", {}), result: null }, "tbd", "Time not set"]
+  ])("shows one state on the card and the box when the result %s", async (_, result, status, shown) => {
+    const { reads } = renderPage({
+      bracket: inTurn(
+        () => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })),
+        () => jsonResponse(bracketWith({ "Quarterfinal 3": status }))
+      ),
+      results: { "match-4": result }
+    });
+    await waitFor(() => expect(bracketReads(reads)).toBe(2));
+    await waitFor(() => expect(chipIn(panel("Your match this round"))).toBe(shown));
+    expect(chipIn(await box("Quarterfinal 3"))).toBe(shown);
+    await settle();
+    expect(bracketReads(reads)).toBe(2);
+  });
+
+  it("drops an entry it read before when the bracket read again has settled it", async () => {
+    renderPage({
+      bracket: inTurn(
+        () => jsonResponse(bracketWith({ "Quarterfinal 2": "entered", "Quarterfinal 3": "entered" })),
+        () => jsonResponse(bracketWith({ "Quarterfinal 2": "dispute", "Quarterfinal 3": "dispute" }))
+      ),
+      results: {
+        "match-3": resultWith("match-3", { status: "disputed" }),
+        "match-4": entryResult("match-4", "player-7", "user-1", [2, 0])
+      },
+      role: "commissioner"
+    });
+    await waitFor(async () => expect(chipIn(await box("Quarterfinal 3"))).toBe("Disputed"));
+    expect(chipIn(panel("Your match this round"))).toBe("Disputed");
+  });
+
+  it.each([
+    ["still says the result waits", () => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" }))],
+    ["can't load", () => refusal(503, "unavailable", "")]
+  ])("asks only once, and keeps the page as it was, when the bracket read again %s", async (_, again) => {
+    const { reads } = renderPage({
+      bracket: inTurn(() => jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })), again),
+      results: { "match-4": resultWith("match-4", confirmed) }
+    });
+    await waitFor(() => expect(bracketReads(reads)).toBe(2));
+    await settle();
+    expect(bracketReads(reads)).toBe(2);
+    expect(chipIn(panel("Your match this round"))).toBe(WAITING);
+    expect(chipIn(await box("Quarterfinal 3"))).toBe(WAITING);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("doesn't put a bracket read again late on another season's page", async () => {
+    const again = held();
+    let reads = 0;
+    renderSeasons({
+      answers: {
+        "/seasons/season-1/matches/match-4/result": () => jsonResponse(resultWith("match-4", confirmed)),
+        "/seasons/season-1/playoffs/bracket-1": () => {
+          reads += 1;
+          return reads === 1 ? jsonResponse(bracketWith({ "Quarterfinal 3": "entered" })) : again.answer();
+        }
+      },
+      first: roundTwo,
+      second: roundTwo
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    goToOtherSeason();
+    await screen.findByRole("region", { name: "Monday Sealed" });
+    again.release(jsonResponse(plannedBracketEnvelope(9, { ...SEEDS, results: ALL_RESULTS, status: "finalized" })));
+    await settle();
+    expect(address()).toBe(OTHER_PATH);
+    expect(chipIn(panel("Your match this round"))).toBe("Time not set");
+    expect(document.querySelector(".psl-playoff-champion")).toBeNull();
   });
 });

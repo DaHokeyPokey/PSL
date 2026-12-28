@@ -1,5 +1,5 @@
 import { Lock, Trophy } from "lucide-react";
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
@@ -77,20 +77,49 @@ interface LoadedPlayoffs {
   season: SeasonDetail;
 }
 
-// Both of the page's addresses show it, so switching its tabs keeps the band and what it loaded (#746).
+// Both of a bracket's addresses show one page, so switching its tabs keeps the band and what it loaded (#746). Another
+// bracket's address starts a new page: nothing the last one loaded, opened or still runs can act on this one's season.
+// Only the success message stays, as generating again moves to the new bracket's address.
 export function PlayoffPage({ view }: { view: PlayoffPageView }) {
-  const navigate = useNavigate();
   const { playoffId = "", seasonId = "" } = useParams();
+  const { confirmElements: successMessage, showSuccess } = useConfirmAction();
+  return (
+    <>
+      <BracketPage
+        key={playoffPath(seasonId, playoffId)}
+        onSuccess={showSuccess}
+        playoffId={playoffId}
+        seasonId={seasonId}
+        view={view}
+      />
+      {successMessage}
+    </>
+  );
+}
+
+function BracketPage({
+  onSuccess,
+  playoffId,
+  seasonId,
+  view
+}: {
+  onSuccess: (message: string) => void;
+  playoffId: string;
+  seasonId: string;
+  view: PlayoffPageView;
+}) {
+  const navigate = useNavigate();
   const setNavbarTitle = useContext(NavbarTitleContext);
   const session = useAuthSession();
   const isPhone = useIsPhone();
   const [page, setPage] = useState<LoadedPlayoffs | null>(null);
   const [failure, setFailure] = useState<{ caught: unknown; season: SeasonDetail | null } | null>(null);
-  const [moved, setMoved] = useState<{ currentId: string; playoffId: string } | null>(null);
+  const [movedToId, setMovedToId] = useState<string | null>(null);
   const [seedOrder, setSeedOrder] = useState<string[]>([]);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [regularSeasonAttempt, setRegularSeasonAttempt] = useState(0);
   const [isMutating, setIsMutating] = useState(false);
+  const isMountedRef = useRef(false);
   const { confirmAction, confirmElements } = useConfirmAction();
 
   const season = page?.season ?? failure?.season ?? null;
@@ -103,7 +132,39 @@ export function PlayoffPage({ view }: { view: PlayoffPageView }) {
   const hasUnsavedSeedOrder = isDraft && seedOrder.join() !== seedOrderFromBracket(bracket).join();
   const leaveWarning = useUnsavedChangesWarning(hasUnsavedSeedOrder, "the seed order");
   const regularSeason = useRegularSeason(bracket, regularSeasonAttempt);
-  const pendingResults = usePendingResults(isDraft ? null : bracket, viewerId, canManage);
+  const { pendingResults, superseded } = usePendingResults(isDraft ? null : bracket, viewerId, canManage);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const showBracket = useCallback((nextBracket: PlayoffBracket | null) => {
+    setPage((current) => current && { ...current, bracket: nextBracket });
+    setSeedOrder(seedOrderFromBracket(nextBracket));
+  }, []);
+
+  // A result moved on after the bracket was read, so the page reads the bracket again rather than work out who
+  // advances. If that fails, it keeps what it shows.
+  useEffect(() => {
+    if (superseded.length === 0) {
+      return;
+    }
+    let isCurrent = true;
+    loadPlayoffBracketById(seasonId, playoffId).then(
+      (nextBracket) => {
+        if (isCurrent) {
+          showBracket(nextBracket);
+        }
+      },
+      () => undefined
+    );
+    return () => {
+      isCurrent = false;
+    };
+  }, [playoffId, seasonId, showBracket, superseded]);
 
   useEffect(() => {
     let isMounted = true;
@@ -124,14 +185,12 @@ export function PlayoffPage({ view }: { view: PlayoffPageView }) {
         try {
           const currentId = await currentPlayoffId(caught, seasonId, playoffId);
           if (isMounted) {
-            setMoved({ currentId, playoffId });
+            setMovedToId(currentId);
           }
         } catch (failed) {
           // The season keeps its band over the reason when it loaded; someone outside it isn't told its name (AID-865).
           const loadedSeason = isOutsideSeason(failed) ? null : await seasonLoad.catch(() => null);
           if (isMounted) {
-            // Try again starts from the loading page, not from what an earlier address showed.
-            setPage(null);
             setFailure({ caught: failed, season: loadedSeason });
           }
         }
@@ -153,8 +212,8 @@ export function PlayoffPage({ view }: { view: PlayoffPageView }) {
   }, [seasonName, setNavbarTitle]);
 
   const isRegularSeason = view === "regular-season";
-  if (moved?.playoffId === playoffId) {
-    return <Navigate replace to={`${playoffPath(seasonId, moved.currentId)}${isRegularSeason ? "/regular-season" : ""}`} />;
+  if (movedToId) {
+    return <Navigate replace to={`${playoffPath(seasonId, movedToId)}${isRegularSeason ? "/regular-season" : ""}`} />;
   }
   // A draft has no frozen regular season.
   if (isDraft && isRegularSeason) {
@@ -174,19 +233,19 @@ export function PlayoffPage({ view }: { view: PlayoffPageView }) {
         setIsMutating(true);
         try {
           const nextBracket = await action();
-          if (!nextBracket) {
-            return null;
+          // By now the commissioner may be on another page, which keeps its own address.
+          if (!nextBracket || !isMountedRef.current) {
+            return;
           }
-          setPage((current) => current && { ...current, bracket: nextBracket });
-          setSeedOrder(seedOrderFromBracket(nextBracket));
+          showBracket(nextBracket);
           navigate(playoffPath(seasonId, nextBracket.id), { replace: true });
+          onSuccess(message);
         } catch (caught) {
           throw new Error(safeSeasonError(caught, "We could not update this playoff page."));
         } finally {
           setIsMutating(false);
         }
-      },
-      success: message
+      }
     });
   }
 

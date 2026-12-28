@@ -57,13 +57,15 @@ export function placeName(place: number): string {
 }
 
 // The bracket doesn't say who entered a result: only its two players and the season's managers may know (#494, D-254).
-// For their matches this reads it from the match, as the match page does.
+// For their matches this reads it from the match, as the match page does. A result that waits for nobody any more moved
+// on after the bracket was read: superseded lists each one once, for the page to read the bracket again.
 export function usePendingResults(
   bracket: PlayoffBracket | null,
   viewerId: string | null,
   canManage: boolean
-): Map<string, MatchResult> {
-  const [results, setResults] = useState<Map<string, MatchResult>>(new Map());
+): { pendingResults: Map<string, MatchResult>; superseded: string[] } {
+  const [pendingResults, setPendingResults] = useState<Map<string, MatchResult>>(new Map());
+  const [superseded, setSuperseded] = useState<string[]>([]);
   const seasonId = bracket?.seasonId;
   const matchIds =
     bracket?.matches
@@ -78,9 +80,15 @@ export function usePendingResults(
     for (const matchId of matchIds.split(",")) {
       loadMatchResult(seasonId, matchId).then(
         (result) => {
-          if (isCurrent && result) {
-            setResults((current) => new Map(current).set(matchId, result));
+          if (!isCurrent) {
+            return;
           }
+          if (result && pendingEntry(result)) {
+            setPendingResults((current) => new Map(current).set(matchId, result));
+            return;
+          }
+          const key = [matchId, result?.id, result?.attemptNumber, result?.status].join(" ");
+          setSuperseded((current) => (current.includes(key) ? current : [...current, key]));
         },
         // The match keeps the neutral wording.
         () => undefined
@@ -90,7 +98,7 @@ export function usePendingResults(
       isCurrent = false;
     };
   }, [matchIds, seasonId]);
-  return results;
+  return { pendingResults, superseded };
 }
 
 // The Championship in the center with each round out to the sides, and the placement matches under it on the same
