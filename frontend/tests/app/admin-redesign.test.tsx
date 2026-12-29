@@ -599,6 +599,32 @@ describe("Admin portal redesign (#712)", () => {
     expect(noMatch()).toBeNull();
   });
 
+  it("finds a module by the name the grid shows as well as by its key (AID-904)", async () => {
+    serveAdmin();
+    renderAt("/admin/roles-permissions");
+    fireEvent.click(await screen.findByRole("button", { name: /^Commissioner/ }));
+    await screen.findByRole("table");
+    const note = () => screen.queryByText(/Only the Admin role holds these; they can't be granted\./)?.textContent ?? null;
+    const noMatch = () => screen.queryByText("No permissions match the current filters.");
+    const search = (text: string) => fireEvent.change(screen.getByLabelText("Search permissions"), { target: { value: text } });
+    const websiteLogs = "Admin only: Website logs. Only the Admin role holds these; they can't be granted.";
+
+    search("Website LOGS");
+    expect(note()).toBe(websiteLogs);
+    expect(noMatch()).toBeNull();
+    search("audit");
+    expect(note()).toBe(websiteLogs);
+    search("Season overview");
+    const grid = screen.getByRole("table");
+    expect(within(grid).getByText("Season Overview")).toBeTruthy();
+    expect(within(grid).queryByText("Standings")).toBeNull();
+    expect(note()).toBeNull();
+
+    search("Website logz");
+    expect(noMatch()).toBeTruthy();
+    expect(note()).toBeNull();
+  });
+
   it("names what includes a box: All for a module's wildcard, Write for Read (L2)", async () => {
     serveAdmin((url) =>
       url.endsWith("/admin/rbac/roles")

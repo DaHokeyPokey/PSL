@@ -462,7 +462,10 @@ function RoleDetail({
   const isShown = ([moduleName, modulePermissions]: [string, AdminPermission[]]) =>
     (!moduleFilter || moduleName === moduleFilter) &&
     (!grantedOnly || holdsAny(modulePermissions)) &&
-    (!query || modulePermissions.some((permission) => permissionMatches(permission, query)));
+    // The module's shown name too ("Website logs" for audit), not only the permissions' own fields.
+    (!query ||
+      formatModuleName(moduleName).toLowerCase().includes(query) ||
+      modulePermissions.some((permission) => permissionMatches(permission, query)));
   const rows = modules.filter((entry) => !isAdminOnly(entry[1]) && isShown(entry));
   // The same filters pick the admin-only line's modules, so a filter that finds one says why it can't be granted.
   const adminOnlyModules = modules.filter((entry) => isAdminOnly(entry[1]) && isShown(entry));
