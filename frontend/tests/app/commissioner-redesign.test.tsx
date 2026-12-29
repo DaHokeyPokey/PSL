@@ -743,7 +743,9 @@ describe("Commissioner portal redesign (#722): other Dashboard states", () => {
     await waitFor(() => expect(bracketCheck.isAsked()).toBe(true));
     bracketCheck.answer(() => notFound("playoff_not_found"));
     // "Checking bracket…" is the reason until the bracket's answer comes (AID-905).
-    await waitFor(() => expect(reasonOf(generate)).toBe("Generate needs a result for the 2 matches above."));
+    await waitFor(() =>
+      expect([generate.disabled, reasonOf(generate)]).toEqual([true, "Generate needs a result for the 2 matches above."])
+    );
     expect(await within(prep).findByRole("table", { name: "Seed preview" })).toBeTruthy();
 
     await user.click(within(prep).getByRole("button", { name: "Open match Data vs Wesley" }));
