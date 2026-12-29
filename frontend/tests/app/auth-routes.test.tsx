@@ -630,7 +630,9 @@ describe("auth route behavior", () => {
       .mockResolvedValueOnce(
         jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
       )
-      .mockResolvedValueOnce(profileResponse());
+      // The user menu's profile and unread count, loaded when it opens (#690).
+      .mockResolvedValueOnce(profileResponse())
+      .mockResolvedValueOnce(notificationsResponse());
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -658,12 +660,16 @@ describe("auth route behavior", () => {
     expect(document.querySelectorAll(".psl-home-tile-symbol.psl-mana-token").length).toBe(2);
 
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    expect(screen.queryByRole("menuitem", { name: "Home" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Profile" })).toBeTruthy();
+    // The top bar's links are not in the user menu (#690).
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Notifications",
+      "Settings",
+      "Logout"
+    ]);
 
-    await user.click(await screen.findByRole("menuitem", { name: "Season" }));
+    await user.click(screen.getByRole("menuitem", { name: "Notifications" }));
     await waitFor(() => {
-      expect(paths.at(-1)).toBe("/seasons/season-current");
+      expect(paths.at(-1)).toBe("/profile?view=notifications");
     });
 
     expect(fetchMock).toHaveBeenCalledWith(

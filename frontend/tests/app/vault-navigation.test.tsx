@@ -114,8 +114,10 @@ describe("Vault navigation and home", () => {
       "psl-navbar-page-title"
     );
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    // The top bar's links are not in the user menu (#690).
     expect(screen.queryByRole("menuitem", { name: "Vault / Deck Builder" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Profile" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Profile" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Settings" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
     expect(document.documentElement.classList.contains("psl-document-vault")).toBe(true);
