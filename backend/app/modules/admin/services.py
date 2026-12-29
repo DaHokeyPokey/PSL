@@ -84,8 +84,15 @@ class AdminMemberPage:
 
 
 @dataclass(frozen=True, kw_only=True)
+class AdminAuditLogView:
+    audit_log: AuditLog
+    # None for an entry with no actor, and for an unaccepted invite, whose username is random.
+    actor_username: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class AdminAuditLogPage:
-    results: tuple[AuditLog, ...]
+    results: tuple[AdminAuditLogView, ...]
     limit: int
     offset: int
     has_more: bool
@@ -1020,7 +1027,11 @@ async def list_admin_audit_logs(
     limit: int,
     offset: int,
 ) -> AdminAuditLogPage:
-    statement = select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    statement = (
+        select(AuditLog, User)
+        .outerjoin(User, AuditLog.actor_user_id == User.id)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    )
     if outcome:
         try:
             normalized_outcome = AuditOutcome(outcome.strip().casefold())
@@ -1040,12 +1051,22 @@ async def list_admin_audit_logs(
             )
         )
     result = await db.execute(statement.offset(offset).limit(limit + 1))
-    audit_logs = tuple(cast(list[AuditLog], result.scalars().all()))
+    rows = cast(list[tuple[AuditLog, User | None]], result.all())
     return AdminAuditLogPage(
-        results=audit_logs[:limit],
+        results=tuple(
+            AdminAuditLogView(
+                audit_log=audit_log,
+                actor_username=(
+                    actor.username
+                    if actor is not None and not is_pending_account_invite(actor)
+                    else None
+                ),
+            )
+            for audit_log, actor in rows[:limit]
+        ),
         limit=limit,
         offset=offset,
-        has_more=len(audit_logs) > limit,
+        has_more=len(rows) > limit,
     )
 
 
@@ -1193,6 +1214,7 @@ async def load_latest_scryfall_sync_run(db: AdminReadDbSession) -> ScryfallSyncR
 __all__ = [
     "AdminDbSession",
     "AdminAuditLogPage",
+    "AdminAuditLogView",
     "AdminHealthView",
     "AdminMemberPage",
     "AdminMemberView",

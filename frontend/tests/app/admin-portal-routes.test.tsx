@@ -92,7 +92,20 @@ function rolesResponse(): Response {
   });
 }
 
-function permissionsResponse(withWebsiteLogs = false): Response {
+// A permission any role can be granted, beside the Admin-only ones: the grid offers only these (#695).
+const STANDINGS_READ = {
+  id: "permission-4",
+  module_name: "standings",
+  action: "read",
+  permission_key: "standings.read",
+  display_name: "Standings Read",
+  description: "View standings.",
+  is_wildcard: false,
+  is_admin_only: false,
+  is_assignable: true
+};
+
+function permissionsResponse(withWebsiteLogs = false, grantable: object[] = []): Response {
   const websiteLogs = {
     id: "permission-3",
     module_name: "audit",
@@ -107,6 +120,7 @@ function permissionsResponse(withWebsiteLogs = false): Response {
   return jsonResponse({
     permissions: [
       ...(withWebsiteLogs ? [websiteLogs] : []),
+      ...grantable,
       {
         id: "permission-1",
         module_name: "role_management",
@@ -244,6 +258,53 @@ function renderAt(path: string) {
   );
 }
 
+// A member's role chips, and the access chips beside them (#712).
+function roleChips(row: HTMLElement): string[] {
+  return Array.from(
+    row.querySelectorAll(".psl-admin-chips:not(.psl-admin-access-chips) > *"),
+    (chip) => chip.textContent ?? ""
+  );
+}
+
+function accessChips(row: HTMLElement): string[] {
+  return Array.from(row.querySelectorAll(".psl-admin-access-chips > *"), (chip) => chip.textContent ?? "");
+}
+
+// The access tree under a member's row, open from its Access toggle: each tile's title with what it lists.
+function accessTiles(row: HTMLElement): Map<string, string> {
+  const tiles = row.nextElementSibling?.querySelectorAll(".psl-admin-tree > div") ?? [];
+  return new Map(
+    Array.from(tiles, (tile) => {
+      const title = tile.querySelector("b")?.textContent ?? "";
+      return [title, (tile.textContent ?? "").slice(title.length)];
+    })
+  );
+}
+
+// Edit roles: sets each named role's box and saves; each change then confirms on its own (#696).
+function editRoles(name: string, roles: Record<string, boolean>) {
+  fireEvent.click(screen.getByRole("button", { name: `Edit roles for ${name}` }));
+  const popover = within(screen.getByRole("dialog", { name: `Roles for ${name}` }));
+  for (const [role, checked] of Object.entries(roles)) {
+    const box = popover.getByRole<HTMLInputElement>("checkbox", { name: new RegExp(`^${role}\\b`) });
+    if (box.checked !== checked) {
+      fireEvent.click(box);
+    }
+  }
+  fireEvent.click(popover.getByRole("button", { name: "Save" }));
+}
+
+// The roles Edit roles shows a member holding, each by its name; closes it again.
+function heldRoles(name: string): Record<string, boolean> {
+  fireEvent.click(screen.getByRole("button", { name: `Edit roles for ${name}` }));
+  const popover = within(screen.getByRole("dialog", { name: `Roles for ${name}` }));
+  const boxes = popover
+    .getAllByRole<HTMLInputElement>("checkbox")
+    .map((box) => [box.closest("label")?.querySelector("span")?.firstChild?.textContent ?? "", box.checked]);
+  fireEvent.click(popover.getByRole("button", { name: "Cancel" }));
+  return Object.fromEntries(boxes);
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   window.localStorage.clear();
@@ -301,8 +362,9 @@ describe("Admin portal routes", () => {
     expect(await screen.findByRole("heading", { name: "Members" })).toBeTruthy();
     // One member, not "1 members" (#686).
     expect(await screen.findByText("Page 1 of 1 · 1 member")).toBeTruthy();
+    // The session, the members and their roles, then the rail's sync and health hints (#712).
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
   });
 
@@ -350,7 +412,7 @@ describe("Admin portal routes", () => {
 
     renderAt("/admin");
 
-    expect(await screen.findByRole("heading", { name: "Invite beta member" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Invite a beta member" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Invite email"), {
       target: { value: "new-player@example.test" }
     });
@@ -502,7 +564,8 @@ describe("Admin portal routes", () => {
         expect.objectContaining({ credentials: "include" })
       );
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // With the rail's sync and health hints (#712).
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("loads members and assigns roles through the Admin member workbench", async () => {
@@ -574,27 +637,17 @@ describe("Admin portal routes", () => {
     if (!(memberRow instanceof HTMLElement)) {
       throw new Error("Member row was not rendered.");
     }
-    expect(within(memberRow).getByText("member")).toBeTruthy();
-    const permissionSummary = memberRow.querySelector(".psl-admin-permission-tree-summary");
-    if (!(permissionSummary instanceof HTMLElement)) {
-      throw new Error("Permission summary was not rendered.");
-    }
-    expect(within(permissionSummary).getByText("Profile")).toBeTruthy();
-    expect(within(permissionSummary).getByText("Season")).toBeTruthy();
-    expect(within(permissionSummary).getByText("Vault")).toBeTruthy();
-    expect(within(permissionSummary).queryByText("Commissioner")).toBeNull();
+    // Role names, and the access they add up to (#712).
+    expect(roleChips(memberRow)).toEqual(["Member"]);
+    expect(accessChips(memberRow)).toEqual(["Player"]);
     fireEvent.click(within(memberRow).getByRole("button", { name: "Show access for embermage" }));
-    expect(within(memberRow).getByLabelText("Profile")).toBeTruthy();
-    expect(within(memberRow).getByLabelText("Decks")).toBeTruthy();
-    expect(
-      within(memberRow)
-        .getByLabelText("Invites")
-        .closest(".psl-admin-permission-tree-group")
-        ?.querySelector("strong")?.textContent
-    ).toBe("Season");
+    const tiles = accessTiles(memberRow);
+    expect(tiles.get("Player · Profile")).toContain("Profile Decks: Read, Write");
+    // Reading season invites is a player's; sending them is the Commissioner's.
+    expect(tiles.get("Player · Season")).toContain("Invites: Read");
+    expect(tiles.has("Commissioner")).toBe(false);
     fireEvent.click(within(memberRow).getByRole("button", { name: "Hide access for embermage" }));
-    fireEvent.change(within(memberRow).getByLabelText("Role to assign"), { target: { value: "commissioner" } });
-    fireEvent.click(within(memberRow).getByRole("button", { name: "Assign Role" }));
+    editRoles("embermage", { Commissioner: true });
     expect(screen.getByRole("dialog", { name: "Assign member role" })).toBeTruthy();
     await fireConfirmStep("Assign role");
 
@@ -616,16 +669,11 @@ describe("Admin portal routes", () => {
     if (!(assignedMemberRow instanceof HTMLElement)) {
       throw new Error("Assigned member row was not rendered.");
     }
-    const assignedPermissionSummary = assignedMemberRow.querySelector(".psl-admin-permission-tree-summary");
-    if (!(assignedPermissionSummary instanceof HTMLElement)) {
-      throw new Error("Assigned permission summary was not rendered.");
-    }
-    expect(within(assignedMemberRow).getByText("member")).toBeTruthy();
-    expect(within(assignedMemberRow).getByText("commissioner")).toBeTruthy();
-    expect(within(assignedPermissionSummary).getByText("Commissioner")).toBeTruthy();
+    expect(roleChips(assignedMemberRow)).toEqual(["Member", "Commissioner"]);
+    expect(accessChips(assignedMemberRow)).toEqual(["Commissioner", "Player"]);
 
     const removeRoleButton = within(assignedMemberRow).getByRole("button", {
-      name: "Remove commissioner from embermage"
+      name: "Remove Commissioner from embermage"
     });
     removeRoleButton.focus();
     fireEvent.click(removeRoleButton);
@@ -649,13 +697,8 @@ describe("Admin portal routes", () => {
     if (!(removedMemberRow instanceof HTMLElement)) {
       throw new Error("Removed member row was not rendered.");
     }
-    const removedPermissionSummary = removedMemberRow.querySelector(".psl-admin-permission-tree-summary");
-    if (!(removedPermissionSummary instanceof HTMLElement)) {
-      throw new Error("Removed permission summary was not rendered.");
-    }
-    expect(within(removedMemberRow).getByText("member")).toBeTruthy();
-    expect(within(removedMemberRow).queryByText("commissioner")).toBeNull();
-    expect(within(removedPermissionSummary).queryByText("Commissioner")).toBeNull();
+    await waitFor(() => expect(roleChips(removedMemberRow)).toEqual(["Member"]));
+    expect(accessChips(removedMemberRow)).toEqual(["Player"]);
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Member directory" }));
     });
@@ -711,14 +754,10 @@ describe("Admin portal routes", () => {
     if (!(memberRow instanceof HTMLElement)) {
       throw new Error("Member row was not rendered.");
     }
-    const permissionSummary = memberRow.querySelector(".psl-admin-permission-tree-summary");
-    if (!(permissionSummary instanceof HTMLElement)) {
-      throw new Error("Permission summary was not rendered.");
-    }
-    expect(within(memberRow).getByText("commissioner")).toBeTruthy();
-    expect(within(permissionSummary).getByText("Commissioner")).toBeTruthy();
+    expect(roleChips(memberRow)).toEqual(["Member", "Commissioner"]);
+    expect(accessChips(memberRow)).toContain("Commissioner");
 
-    fireEvent.click(within(memberRow).getByRole("button", { name: "Remove commissioner from embermage" }));
+    fireEvent.click(within(memberRow).getByRole("button", { name: "Remove Commissioner from embermage" }));
     expect(screen.getByRole("dialog", { name: "Remove member role" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove role" }));
 
@@ -729,12 +768,9 @@ describe("Admin portal routes", () => {
     if (!(updatedMemberRow instanceof HTMLElement)) {
       throw new Error("Updated member row was not rendered.");
     }
-    const updatedPermissionSummary = updatedMemberRow.querySelector(".psl-admin-permission-tree-summary");
-    if (!(updatedPermissionSummary instanceof HTMLElement)) {
-      throw new Error("Updated permission summary was not rendered.");
-    }
-    expect(within(updatedMemberRow).queryByText("commissioner")).toBeNull();
-    expect(within(updatedPermissionSummary).getByText("Commissioner")).toBeTruthy();
+    expect(roleChips(updatedMemberRow)).toEqual(["Member"]);
+    // The access is the server's, which still grants season_settings.write.
+    expect(accessChips(updatedMemberRow)).toContain("Commissioner");
   });
 
   it("shows only the invite action each split Invites node covers, checked when held", async () => {
@@ -772,16 +808,6 @@ describe("Admin portal routes", () => {
       return Promise.resolve(jsonResponse({}));
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
-    const isChecked = (element: HTMLElement) => element instanceof HTMLInputElement && element.checked;
-    const treeGroup = (row: HTMLElement, label: string) => {
-      const group = Array.from(row.querySelectorAll<HTMLElement>(".psl-admin-permission-tree-group")).find(
-        (candidate) => candidate.querySelector("strong")?.textContent === label
-      );
-      if (!group) {
-        throw new Error(`Permission group ${label} was not rendered.`);
-      }
-      return group;
-    };
 
     renderAt("/admin");
 
@@ -791,20 +817,10 @@ describe("Admin portal routes", () => {
         throw new Error(`Member row ${username} was not rendered.`);
       }
       fireEvent.click(within(memberRow).getByRole("button", { name: `Show access for ${username}` }));
-      for (const [groupLabel, heldAction, otherAction] of [
-        ["Season", "Read", "Write"],
-        ["Commissioner", "Write", "Read"]
-      ]) {
-        const group = treeGroup(memberRow, groupLabel);
-        const invitesNode = within(group).getByLabelText("Invites").closest(".psl-admin-permission-tree-node");
-        if (!(invitesNode instanceof HTMLElement)) {
-          throw new Error(`Invites node under ${groupLabel} was not rendered.`);
-        }
-        expect(isChecked(within(group).getByLabelText(groupLabel))).toBe(true);
-        expect(isChecked(within(invitesNode).getByLabelText("Invites"))).toBe(true);
-        expect(isChecked(within(invitesNode).getByLabelText(heldAction))).toBe(true);
-        expect(within(invitesNode).queryByLabelText(otherAction)).toBeNull();
-      }
+      // Each Invites node lists only the action it covers: reading under Season, sending under Commissioner.
+      const tiles = accessTiles(memberRow);
+      expect(tiles.get("Player · Season")).toBe("Invites: Read");
+      expect(tiles.get("Commissioner")).toBe("Invites: Write");
     }
   });
 
@@ -852,9 +868,9 @@ describe("Admin portal routes", () => {
         return Promise.resolve(jsonResponse({ role: scorekeeper }));
       }
       if (url.endsWith("/admin/rbac/roles/scorekeeper/permissions") && method === "POST") {
-        return Promise.resolve(jsonResponse({ role: { ...scorekeeper, permissions: ["role_management.read"] } }));
+        return Promise.resolve(jsonResponse({ role: { ...scorekeeper, permissions: ["standings.read"] } }));
       }
-      if (url.endsWith("/admin/rbac/roles/scorekeeper/permissions/role_management.read") && method === "DELETE") {
+      if (url.endsWith("/admin/rbac/roles/scorekeeper/permissions/standings.read") && method === "DELETE") {
         return Promise.resolve(jsonResponse({ role: scorekeeper }));
       }
       if (method === "DELETE") {
@@ -864,7 +880,7 @@ describe("Admin portal routes", () => {
         return Promise.resolve(rolesResponse());
       }
       if (url.includes("/admin/rbac/permissions")) {
-        return Promise.resolve(permissionsResponse());
+        return Promise.resolve(permissionsResponse(false, [STANDINGS_READ]));
       }
       return Promise.resolve(jsonResponse({}));
     });
@@ -873,15 +889,15 @@ describe("Admin portal routes", () => {
 
     renderAt("/admin/roles-permissions");
 
-    expect(await screen.findByText("role_management.read")).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText("scorekeeper"), { target: { value: "scorekeeper" } });
-    fireEvent.change(screen.getByPlaceholderText("Scorekeeper"), { target: { value: "Scorekeeper" } });
+    fireEvent.click(await screen.findByRole("button", { name: "+ New role" }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. scorekeeper"), { target: { value: "scorekeeper" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. Scorekeeper"), { target: { value: "Scorekeeper" } });
     fireEvent.click(screen.getByRole("button", { name: "Create role" }));
     const createDialog = await findStepDialog(/^Create role$/);
     expect(within(createDialog).getByText("Create the role Scorekeeper (scorekeeper)?")).toBeTruthy();
     fireEvent.click(within(createDialog).getByRole("button", { name: "Cancel" }));
     expect(writes()).toBe(0);
-    expect((screen.getByPlaceholderText("scorekeeper") as HTMLInputElement).value).toBe("scorekeeper");
+    expect((screen.getByPlaceholderText("e.g. scorekeeper") as HTMLInputElement).value).toBe("scorekeeper");
 
     fireEvent.click(screen.getByRole("button", { name: "Create role" }));
     await fireConfirmStep(/^Create role$/);
@@ -890,23 +906,23 @@ describe("Admin portal routes", () => {
     await fireConfirmStep(/^Create role$/);
     expect(await screen.findByText("Role Scorekeeper created.")).toBeTruthy();
 
-    const grantButtons = await screen.findAllByRole("button", { name: "Grant" });
-    fireEvent.click(grantButtons[0]);
+    // The grid's empty box grants, and the granted one removes (#695).
+    fireEvent.click(await screen.findByRole("button", { name: "Standings Read", pressed: false }));
     const grantDialog = await findStepDialog("Grant permission");
     expect(
       within(grantDialog).getByText(
-        "Grant role_management.read to Scorekeeper? Members with this role may immediately gain access tied to that permission."
+        "Grant standings.read to Scorekeeper? Members with this role may immediately gain access tied to that permission."
       )
     ).toBeTruthy();
     expect(writes()).toBe(2);
     await fireConfirmStep("Grant permission");
-    expect(await screen.findByText("role_management.read granted to Scorekeeper.")).toBeTruthy();
+    expect(await screen.findByText("standings.read granted to Scorekeeper.")).toBeTruthy();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Standings Read", pressed: true }));
     const removeDialog = await findStepDialog("Remove permission");
     expect(within(removeDialog).getByRole("button", { name: "Remove permission" }).className).toContain("is-danger");
     await fireConfirmStep("Remove permission");
-    expect(await screen.findByText("role_management.read removed from Scorekeeper.")).toBeTruthy();
+    expect(await screen.findByText("standings.read removed from Scorekeeper.")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete Scorekeeper" }));
     const deleteDialog = await findStepDialog("Delete role");
@@ -939,19 +955,21 @@ describe("Admin portal routes", () => {
     renderAt("/admin/roles-permissions");
 
     expect(await screen.findByRole("heading", { name: "Roles & Permissions" })).toBeTruthy();
-    // The audit module is "Website logs", and each module's count agrees in number (#686).
-    expect(await screen.findByRole("heading", { name: "Website logs" })).toBeTruthy();
+    // The first role opens: the Admin role, with the modules it holds as rows (#695).
+    const grid = await screen.findByRole("table");
+    expect(screen.getByRole("heading", { name: "Admin" })).toBeTruthy();
+    expect(within(grid).getByRole("button", { name: "Role Management Read", pressed: true })).toBeTruthy();
+    expect(within(grid).getByRole("button", { name: "Scryfall Sync Write", pressed: true })).toBeTruthy();
+    // The audit module is "Website logs" (#686), on the line of modules only the Admin role holds.
+    expect(within(grid).getByText(/Website logs\. Only the Admin role holds these; they can't be granted\./)).toBeTruthy();
     expect(screen.getByRole("option", { name: "Website logs" })).toBeTruthy();
     expect(screen.queryByText("Audit")).toBeNull();
-    expect(screen.getAllByText("1 permission")).toHaveLength(3);
-    expect(await screen.findByText("role_management.read")).toBeTruthy();
-    expect(screen.getAllByText("Admin").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("scryfall_sync.write").length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: "Create role" })).toBeTruthy();
+    // Each role's count agrees in number (#686).
+    expect(screen.getByText("commissioner · 1 permission")).toBeTruthy();
+    expect(screen.getByText("admin · 2 permissions")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Roles" })).toBeTruthy();
-    expect(screen.getByText("Selected role")).toBeTruthy();
     expect(screen.getAllByText("Role Management").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole("button", { name: "Create role" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "+ New role" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/admin/rbac/roles",
@@ -965,8 +983,8 @@ describe("Admin portal routes", () => {
   });
 
   it.each([
-    ["manual", "Mode: Manual (Sync button only)"],
-    ["worker", "Mode: Worker (syncs at startup and every 6 hours)"]
+    ["manual", "Manual: runs only from this button"],
+    ["worker", "Automatic: syncs at startup and every 6 hours"]
   ])("reuses the Scryfall sync surface inside the Admin portal shell in %s mode", async (syncMode, modeText) => {
     switchLocale("en-US");
     const fetchMock = vi.fn((url: string) => {
@@ -985,18 +1003,20 @@ describe("Admin portal routes", () => {
     expect(await screen.findByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Admin portal sections" })).toBeTruthy();
     expect(await screen.findAllByText("Succeeded")).toHaveLength(1);
-    expect(screen.getByText(modeText)).toBeTruthy();
+    // The mode in its own label, never "Worker" (#712).
+    expect(document.querySelector(".psl-admin-sync-mode")?.textContent).toBe(modeText);
     expect(screen.getByRole("button", { name: "Run sync" })).toBeTruthy();
-    // Counts agree in number and group thousands; "updated", not "upserted" (#686).
-    expect(
-      Array.from(document.querySelectorAll(".psl-sync-metrics span"), (metric) => metric.textContent)
-    ).toEqual([
-      "1,070 sets seen",
-      "1 set updated",
-      "0 sets failed",
-      "120,278 cards seen",
-      "80,781 cards updated",
-      "0 cards failed"
+    // Counts group thousands; "updated", not "upserted" (#686).
+    const tiles = Array.from(document.querySelectorAll(".psl-admin-sync .psl-admin-tile"));
+    expect(tiles.map((tile) => tile.querySelector("small")?.textContent)).toEqual([
+      "Sets seen · updated · failed",
+      "Cards seen · updated · failed",
+      "Took"
+    ]);
+    expect(tiles.map((tile) => tile.querySelector("b")?.textContent)).toEqual([
+      "1,070 · 1 · 0",
+      "120,278 · 80,781 · 0",
+      "2 minutes"
     ]);
   });
 
@@ -1042,13 +1062,16 @@ describe("Admin portal routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Website logs" })).toBeTruthy();
     expect(await screen.findByText("role.user_role_grant")).toBeTruthy();
-    expect(screen.getByText("Jul 4, 2026, 8:00 AM EDT")).toBeTruthy();
+    // The day and time, with the year and zone on hover (#712).
+    expect(screen.getByTitle("Jul 4, 2026, 8:00 AM EDT").textContent).toBe("Jul 4, 8:00 AM");
     expect(screen.queryByText(/T\d{2}:\d{2}:\d{2}Z/)).toBeNull();
     expect(screen.queryByText("succeeded")).toBeNull();
-    expect(screen.getByText("Succeeded", { selector: ".psl-admin-status-badge" })).toBeTruthy();
+    expect(screen.getByText("Succeeded", { selector: ".psl-season-status" })).toBeTruthy();
     expect(screen.getByText("Search website log entries.")).toBeTruthy();
     expect(screen.queryByText(/audit|debugging/i)).toBeNull();
-    expect(screen.getByText('"role": "scorekeeper"')).toBeTruthy();
+    // Three details open under the row, the safe metadata in words (#712).
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(document.querySelector(".psl-admin-tree")?.textContent).toContain("role scorekeeper");
     fireEvent.change(screen.getByLabelText("Log search"), { target: { value: "role" } });
     fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "succeeded" } });
     fireEvent.click(screen.getByRole("button", { name: "Filter logs" }));
@@ -1069,7 +1092,8 @@ describe("Admin portal routes", () => {
       username: string;
     }
 
-    // 21 members on 3 pages. The last one, member21, is a scorekeeper with a pending invite; every change is theirs.
+    // 21 members on 3 pages. The last one, member21, is a scorekeeper with a pending invite, listed by its email
+    // (#712); every change is theirs.
     // `searches` lists the query of each member list request, null for none; `nextAnswer` replaces one answer.
     async function serveMembers() {
       const { items } = (await membersResponse(21).json()) as { items: ServedMember[] };
@@ -1126,11 +1150,9 @@ describe("Admin portal routes", () => {
       });
     }
 
+    const last = "last@example.test";
     const searchBox = () => screen.getByLabelText<HTMLInputElement>("Search members");
-    const row = (username: string) => within(screen.getByText(username).closest("tr") as HTMLElement);
-    const rolesOffered = (username: string) =>
-      Array.from(row(username).getByLabelText<HTMLSelectElement>("Role to assign").options, (option) => option.text);
-    const assignButton = () => row("member21").getByRole<HTMLButtonElement>("button", { name: "Assign Role" });
+    const row = (name: string) => within(screen.getByText(name).closest("tr") as HTMLElement);
 
     function type(text: string) {
       fireEvent.change(searchBox(), { target: { value: text } });
@@ -1147,8 +1169,7 @@ describe("Admin portal routes", () => {
     }
 
     function askToAssign() {
-      fireEvent.change(row("member21").getByLabelText("Role to assign"), { target: { value: "commissioner" } });
-      fireEvent.click(assignButton());
+      editRoles(last, { Commissioner: true });
     }
 
     async function assign() {
@@ -1158,13 +1179,13 @@ describe("Admin portal routes", () => {
     }
 
     async function remove() {
-      fireEvent.click(row("member21").getByRole("button", { name: "Remove scorekeeper from member21" }));
+      fireEvent.click(row(last).getByRole("button", { name: `Remove Scorekeeper from ${last}` }));
       await fireConfirmStep("Remove role");
       await screen.findByText("Role removed from member21.");
     }
 
     async function deleteInvite() {
-      fireEvent.click(row("member21").getByRole("button", { name: "Delete signup invite for last@example.test" }));
+      fireEvent.click(row(last).getByRole("button", { name: `Delete signup invite for ${last}` }));
       await fireConfirmStep("Delete invite");
       await screen.findByText("Signup invite deleted.");
     }
@@ -1209,7 +1230,7 @@ describe("Admin portal routes", () => {
       await remove();
 
       expect(await screen.findByText("Page 2 of 2 · 16 members")).toBeTruthy();
-      expect(row("member21").queryByText("scorekeeper")).toBeNull();
+      expect(row(last).queryByText("Scorekeeper")).toBeNull();
     });
 
     it("repeats the search on screen when a later one failed", async () => {
@@ -1277,7 +1298,7 @@ describe("Admin portal routes", () => {
       await assignWhileSearching(server, "member2", listed(server.members, "member2"));
 
       expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
-      expect(row("member21").getByText("commissioner")).toBeTruthy();
+      expect(row(last).getByText("Commissioner")).toBeTruthy();
       expect(server.searches).toEqual([null, "member2", "member2"]);
 
       await remove();
@@ -1293,7 +1314,7 @@ describe("Admin portal routes", () => {
 
       expect(server.searches).toEqual([null, "member2", "member3", "member2"]);
       expect(screen.getByText("Page 1 of 1 · 3 members")).toBeTruthy();
-      expect(row("member21").getByText("commissioner")).toBeTruthy();
+      expect(row(last).getByText("Commissioner")).toBeTruthy();
       expect(document.querySelector(".notification.is-warning")).toBeTruthy();
     });
 
@@ -1320,7 +1341,7 @@ describe("Admin portal routes", () => {
       server.nextAnswer = running.promise;
       search("member3");
       await waitFor(() => expect(server.searches).toHaveLength(3));
-      fireEvent.click(row("member21").getByRole("button", { name: "Delete signup invite for last@example.test" }));
+      fireEvent.click(row(last).getByRole("button", { name: `Delete signup invite for ${last}` }));
       await fireConfirmStep("Delete invite");
       await waitFor(() => expect(server.members).toHaveLength(20));
 
@@ -1328,7 +1349,7 @@ describe("Admin portal routes", () => {
       await screen.findByText("Signup invite deleted.");
 
       expect(server.searches).toEqual([null, "member21", "member3", "member21"]);
-      expect(screen.queryByText("member21")).toBeNull();
+      expect(screen.queryByText(last)).toBeNull();
       expect(screen.getByText(loadError)).toBeTruthy();
       expect(screen.queryByText(/^No members/)).toBeNull();
 
@@ -1347,18 +1368,17 @@ describe("Admin portal routes", () => {
       expect(await screen.findByText("Page 1 of 2 · 20 members")).toBeTruthy();
     });
 
-    it("offers only the roles the member doesn't have", async () => {
+    it("checks the roles the member has in Edit roles, after each change too (#696)", async () => {
       await serveMembers();
-      expect(rolesOffered("embermage")).toEqual(["--", "Commissioner", "Scorekeeper"]);
+      expect(heldRoles("embermage")).toEqual({ Commissioner: false, Scorekeeper: false });
       openLastPage();
-      expect(rolesOffered("member21")).toEqual(["--", "Commissioner"]);
+      expect(heldRoles(last)).toEqual({ Commissioner: false, Scorekeeper: true });
 
       await assign();
-      expect(rolesOffered("member21")).toEqual(["--"]);
-      expect(assignButton().disabled).toBe(true);
+      expect(heldRoles(last)).toEqual({ Commissioner: true, Scorekeeper: true });
 
       await remove();
-      expect(rolesOffered("member21")).toEqual(["--", "Scorekeeper"]);
+      expect(heldRoles(last)).toEqual({ Commissioner: true, Scorekeeper: false });
     });
   });
 
@@ -1661,7 +1681,7 @@ describe("Admin portal routes", () => {
       const requests: string[] = [];
       const served: Record<string, Answer[]> = {
         "GET /members": [oneMember],
-        "GET /rbac/permissions": [() => permissionsResponse()],
+        "GET /rbac/permissions": [() => permissionsResponse(false, [STANDINGS_READ])],
         "GET /rbac/roles": [() => rolesResponse()],
         "GET /scryfall-sync": [() => syncStatusResponse()],
         ...answers
@@ -1684,23 +1704,22 @@ describe("Admin portal routes", () => {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
     const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
-    it.each<[string, object, string, string, string]>([
-      ["deleted", { deleted_at: "2026-07-01T12:00:00Z" }, "Deleted", "is-warning", "Custom"],
-      ["deleted and protected", { deleted_at: "2026-07-01T12:00:00Z", is_protected: true }, "Deleted", "is-warning", "Custom"],
-      ["protected", { is_protected: true }, "Protected", "is-warning", "Custom"],
-      ["admin", { is_admin_role: true, is_system: true }, "Protected", "is-warning", "Admin"],
-      ["system", { is_system: true }, "Editable", "is-success", "System"],
-      ["default", { is_default: true, is_system: true }, "Editable", "is-success", "Default"],
-      ["custom", {}, "Editable", "is-success", "Custom"]
-    ])("labels a role by its state and kind: %s", async (_kind, flags, label, tone, accessLevel) => {
+    it.each<[string, object, string, string]>([
+      ["deleted", { deleted_at: "2026-07-01T12:00:00Z" }, "Custom · Deleted", "Custom"],
+      ["deleted and protected", { deleted_at: "2026-07-01T12:00:00Z", is_protected: true }, "Custom · Deleted", "Custom"],
+      ["protected", { is_protected: true }, "Custom · Protected", "Custom"],
+      ["admin", { is_admin_role: true, is_system: true }, "System · Protected", "Admin"],
+      ["system", { is_system: true }, "System · Editable", "System"],
+      ["default", { is_default: true, is_system: true }, "System · Editable", "Default"],
+      ["custom", {}, "Custom · Editable", "Custom"]
+    ])("labels a role by its state and kind: %s", async (_kind, flags, label, accessLevel) => {
       open("/admin/roles-permissions", {
         "GET /rbac/roles": [() => jsonResponse({ roles: [{ ...scorekeeper, ...flags }] })]
       });
 
-      const detail = within((await screen.findByText("Selected role")).closest("article") as HTMLElement);
-      const badge = detail.getByText(label);
-      expect(badge.className).toBe(`psl-admin-status-badge ${tone}`);
-      expect(badge.querySelector("svg") !== null).toBe(tone === "is-warning");
+      const detail = within((await screen.findByText("Access level")).closest("article") as HTMLElement);
+      // One chip in the role's head: its kind and state (#712).
+      expect(detail.getByText(label).className).toBe("psl-season-status is-flat");
       expect(detail.getByText("Access level").nextElementSibling?.textContent).toBe(accessLevel);
       expect(screen.getByText("1 role")).toBeTruthy();
     });
@@ -1833,6 +1852,7 @@ describe("Admin portal routes", () => {
       expect(await screen.findByText(loadError)).toBeTruthy();
       expectNoRolesText();
 
+      click("+ New role");
       click("Create role");
       expect(screen.getByText("Role slug and display name are required.")).toBeTruthy();
       expect(screen.queryByText(loadError)).toBeNull();
@@ -1842,7 +1862,7 @@ describe("Admin portal routes", () => {
       type("Display name", "Scorekeeper");
       click("Create role");
       await fireConfirmStep(/^Create role$/);
-      expect(await screen.findByText("Selected role")).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "Scorekeeper" })).toBeTruthy();
       expect(screen.getByRole("button", { current: true, name: /^Scorekeeper/ })).toBeTruthy();
       // The server has more roles than the created one.
       expect(screen.queryByText(/^\d+ roles?$/)).toBeNull();
@@ -1857,7 +1877,7 @@ describe("Admin portal routes", () => {
 
     it("still says when no permission matches the filters", async () => {
       open("/admin/roles-permissions", { "GET /rbac/roles": [oneRole] });
-      await screen.findByText("Selected role");
+      await screen.findByText("Access level");
 
       type("Search permissions", "zzz");
 
@@ -1873,20 +1893,18 @@ describe("Admin portal routes", () => {
       request: string;
     }
 
+    // The member is a pending invite, listed by its email (#712).
     const assignRole: Change = {
-      ask: () => {
-        type("Role to assign", "commissioner");
-        click("Assign Role");
-      },
+      ask: () => editRoles("ember@example.test", { Commissioner: true }),
       button: "Assign role",
       failure: "We could not save this role change. Try again.",
       path: "/admin",
-      ready: "embermage",
+      ready: "ember@example.test",
       request: "POST /members/user-2/roles"
     };
     const removeRole: Change = {
       ...assignRole,
-      ask: () => click("Remove scorekeeper from embermage"),
+      ask: () => click("Remove scorekeeper from ember@example.test"),
       button: "Remove role",
       request: "DELETE /members/user-2/roles/scorekeeper"
     };
@@ -1908,22 +1926,23 @@ describe("Admin portal routes", () => {
       request: "POST /account-invites"
     };
     const grantPermission: Change = {
-      ask: () => click("Grant"),
+      ask: () => click("Standings Read"),
       button: "Grant permission",
       failure: "We could not save this permission change. Try again.",
       path: "/admin/roles-permissions",
-      ready: "Selected role",
+      ready: "Access level",
       request: "POST /rbac/roles/scorekeeper/permissions"
     };
     const removePermission: Change = {
       ...grantPermission,
-      ask: () => click("Remove"),
+      ask: () => click("Scryfall Sync Write"),
       button: "Remove permission",
       request: "DELETE /rbac/roles/scorekeeper/permissions/scryfall_sync.write"
     };
     const createRole: Change = {
       ...grantPermission,
       ask: () => {
+        click("+ New role");
         type("Role slug", "judge");
         type("Display name", "Judge");
         click("Create role");
@@ -1985,7 +2004,7 @@ describe("Admin portal routes", () => {
         ["is refused", refused, refusal]
       ])("isn't taken for a failed change when it %s", async (_outcome, reload, message) => {
         const requests = open("/admin", { "GET /members": [oneMember, reload], [change.request]: [saved] });
-        await screen.findByText("embermage");
+        await screen.findByText("ember@example.test");
         change.ask();
 
         await fireConfirmStep(change.button);
@@ -2003,14 +2022,14 @@ describe("Admin portal routes", () => {
       await screen.findByText("Showing 3 entries, newest first");
 
       expect(
-        Array.from(document.querySelectorAll(".psl-admin-audit-row .psl-admin-status-badge"), (badge) => [
+        Array.from(document.querySelectorAll(".psl-admin-log-row .psl-season-status"), (badge) => [
           badge.textContent,
           badge.className
         ])
       ).toEqual([
-        ["Succeeded", "psl-admin-status-badge is-success"],
-        ["Failed", "psl-admin-status-badge is-danger"],
-        ["Denied", "psl-admin-status-badge is-warning"]
+        ["Succeeded", "psl-season-status is-flat is-done"],
+        ["Failed", "psl-season-status is-flat is-bad"],
+        ["Denied", "psl-season-status is-flat is-wait"]
       ]);
     });
   });
@@ -2020,7 +2039,8 @@ describe("Admin portal routes", () => {
     const membersReason = "You can view members but not change them.";
     const rolesReason = "You can view roles but not change them.";
 
-    // A custom role that can be deleted, and a member with a removable role and a pending invite.
+    // A custom role that can be deleted, and a member with a removable role and a pending invite, listed by its email
+    // (#712). The grid offers a box to grant beside the role's held one (#695).
     async function mockPortal(roles: string[], permissions: string[], customRole: object = {}) {
       const rolesBody = await rolesResponse().json();
       rolesBody.roles.push({
@@ -2041,7 +2061,7 @@ describe("Admin portal routes", () => {
       const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url) => {
         if (url.includes("/auth/me")) return verifiedUserResponse(permissions, roles);
         if (url.includes("/admin/rbac/roles")) return jsonResponse(rolesBody);
-        if (url.includes("/admin/rbac/permissions")) return permissionsResponse();
+        if (url.includes("/admin/rbac/permissions")) return permissionsResponse(false, [STANDINGS_READ]);
         if (url.includes("/admin/members")) return jsonResponse(membersBody);
         if (url.includes("/admin/scryfall-sync")) return syncStatusResponse();
         if (url.includes("/admin/health")) return healthResponse();
@@ -2080,7 +2100,10 @@ describe("Admin portal routes", () => {
         return;
       }
       const rail = await screen.findByRole("navigation", { name: "Admin portal sections" });
-      expect(within(rail).getAllByRole("link").map((link) => link.textContent)).toEqual(open);
+      // The links, in order, by their names: a phone's short names and the hints are hidden from them (#712).
+      expect(open.map((title) => within(rail).getByRole("link", { name: title }))).toEqual(
+        within(rail).getAllByRole("link")
+      );
       expect(screen.getByRole("heading", { level: 2, name: open[0] })).toBeTruthy();
     });
 
@@ -2099,17 +2122,16 @@ describe("Admin portal routes", () => {
 
       renderAt("/admin");
 
-      expect(await screen.findByText("embermage")).toBeTruthy();
+      expect(await screen.findByText("ember@example.test")).toBeTruthy();
       expect(screen.getAllByText(membersReason)).toHaveLength(1);
       const inviteEmail = screen.getByRole("textbox", { description: membersReason, name: "Invite email" });
-      const row = within(screen.getByText("embermage").closest("tr") as HTMLElement);
+      const row = within(screen.getByText("ember@example.test").closest("tr") as HTMLElement);
       for (const control of [
         inviteEmail,
         screen.getByRole("button", { description: membersReason, name: "Send signup invite" }),
         row.getByRole("button", { description: membersReason, name: "Delete signup invite for ember@example.test" }),
-        row.getByRole("button", { description: membersReason, name: "Remove scorekeeper from embermage" }),
-        row.getByRole("combobox", { description: membersReason, name: "Role to assign" }),
-        row.getByRole("button", { description: membersReason, name: "Assign Role" })
+        row.getByRole("button", { description: membersReason, name: "Remove Scorekeeper from ember@example.test" }),
+        row.getByRole("button", { description: membersReason, name: "Edit roles for ember@example.test" })
       ]) {
         expect(isDisabled(control)).toBe(true);
       }
@@ -2135,29 +2157,21 @@ describe("Admin portal routes", () => {
 
       const deleteRole = await screen.findByRole("button", { description: rolesReason, name: "Delete Scorekeeper" });
       fireEvent.click(screen.getByRole("button", { name: /^Scorekeeper/ }));
-      expect(screen.getByText("Editable")).toBeTruthy();
+      expect(screen.getByText("Custom · Editable")).toBeTruthy();
       expect(screen.getAllByText(rolesReason)).toHaveLength(1);
-      const slug = screen.getByRole("textbox", { description: rolesReason, name: "Role slug" });
-      const displayName = screen.getByRole("textbox", { description: rolesReason, name: "Display name" });
+      // New role doesn't open its form, and neither grid box changes anything (#695).
       for (const control of [
         deleteRole,
-        slug,
-        displayName,
-        screen.getByRole("textbox", { description: rolesReason, name: "Description" }),
-        screen.getByRole("button", { description: rolesReason, name: "Create role" }),
-        screen.getByRole("button", { description: rolesReason, name: "Grant" }),
-        screen.getByRole("button", { description: rolesReason, name: "Remove" })
+        screen.getByRole("button", { description: rolesReason, name: "+ New role" }),
+        screen.getByRole("button", { description: rolesReason, name: "Standings Read" }),
+        screen.getByRole("button", { description: rolesReason, name: "Scryfall Sync Write" })
       ]) {
         expect(isDisabled(control)).toBe(true);
       }
-
-      fireEvent.change(slug, { target: { value: "judge" } });
-      fireEvent.change(displayName, { target: { value: "Judge" } });
-      fireEvent.submit(slug.closest("form") as HTMLFormElement);
-      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("textbox", { name: "Role slug" })).toBeNull();
 
       fireEvent.change(screen.getByLabelText("Search permissions"), { target: { value: "scryfall" } });
-      expect(screen.queryByText("role_management.read")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Standings Read" })).toBeNull();
       expect(isDisabled(screen.getByLabelText("Module"))).toBe(false);
       expect(writes(fetchMock)).toEqual([]);
     });
@@ -2169,7 +2183,7 @@ describe("Admin portal routes", () => {
       await mockPortal(roles, permissions);
 
       const members = renderAt("/admin");
-      const remove = await screen.findByRole("button", { name: "Remove scorekeeper from embermage" });
+      const remove = await screen.findByRole("button", { name: "Remove Scorekeeper from ember@example.test" });
       const send = screen.getByRole("button", { name: "Send signup invite" });
       for (const control of [remove, send, screen.getByLabelText("Invite email")]) {
         expect(isDisabled(control)).toBe(false);
@@ -2181,7 +2195,7 @@ describe("Admin portal routes", () => {
       renderAt("/admin/roles-permissions");
       const deleteRole = await screen.findByRole("button", { name: "Delete Scorekeeper" });
       fireEvent.click(screen.getByRole("button", { name: /^Scorekeeper/ }));
-      for (const name of ["Create role", "Grant", "Remove"]) {
+      for (const name of ["+ New role", "Standings Read", "Scryfall Sync Write"]) {
         expect(isDisabled(screen.getByRole("button", { name }))).toBe(false);
       }
       expect(isDisabled(deleteRole)).toBe(false);
@@ -2192,7 +2206,7 @@ describe("Admin portal routes", () => {
       const fetchMock = await mockPortal(["member"], ["user_management.write", "role_management.read"]);
 
       const members = renderAt("/admin");
-      const remove = await screen.findByRole("button", { name: "Remove scorekeeper from embermage" });
+      const remove = await screen.findByRole("button", { name: "Remove Scorekeeper from ember@example.test" });
       for (const control of [remove, screen.getByRole("button", { name: "Send signup invite" })]) {
         expect(isDisabled(control)).toBe(false);
         expect(control.hasAttribute("aria-describedby")).toBe(false);
@@ -2204,11 +2218,10 @@ describe("Admin portal routes", () => {
       expect(
         isDisabled(await screen.findByRole("button", { description: rolesReason, name: "Delete Scorekeeper" }))
       ).toBe(true);
-      const slug = screen.getByRole("textbox", { description: rolesReason, name: "Role slug" });
-      fireEvent.change(slug, { target: { value: "judge" } });
-      fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), { target: { value: "Judge" } });
-      fireEvent.submit(slug.closest("form") as HTMLFormElement);
-      expect(screen.queryByRole("dialog")).toBeNull();
+      const newRole = screen.getByRole("button", { description: rolesReason, name: "+ New role" });
+      expect(isDisabled(newRole)).toBe(true);
+      fireEvent.click(newRole);
+      expect(screen.queryByRole("textbox", { name: "Role slug" })).toBeNull();
       expect(writes(fetchMock)).toEqual([]);
       rolesPage.unmount();
 
@@ -2227,9 +2240,9 @@ describe("Admin portal routes", () => {
       for (const title of closed) {
         const reason = `You need the ${title} permission.`;
         expect(isDisabled(rail.getByRole("button", { description: reason, name: title }))).toBe(true);
-        // Its own row on a phone, where half the rail would break it over three lines.
+        // In sight under its chip on a phone, where the rail is one row (#713).
         const item = rail.getByText(reason).parentElement as HTMLElement;
-        expect(browserCascadedValue(item, "grid-column", [], PHONE_VIEWPORT)).toBe("1 / -1");
+        expect(browserCascadedValue(item, "flex-direction", [], PHONE_VIEWPORT)).toBe("column");
       }
       expect(rail.getAllByText(/^You need the/)).toHaveLength(closed.length);
       expect(rail.getByRole("link", { name: "Database health" }).hasAttribute("aria-describedby")).toBe(false);
@@ -2258,14 +2271,16 @@ describe("Admin portal routes", () => {
       renderAt("/admin/roles-permissions");
 
       fireEvent.click(await screen.findByRole("button", { name: /^Scorekeeper/ }));
-      for (const name of ["Grant", "Remove"]) {
+      for (const name of ["Standings Read", "Scryfall Sync Write"]) {
         expect(isDisabled(screen.getByRole("button", { description: reason, name }))).toBe(true);
       }
       expect(screen.getAllByText(reason)).toHaveLength(1);
 
       fireEvent.click(screen.getByRole("button", { name: /^Commissioner/ }));
       expect(screen.queryByText(reason)).toBeNull();
-      for (const grant of screen.getAllByRole("button", { name: "Grant" })) {
+      const grants = within(screen.getByRole("table")).getAllByRole("button", { pressed: false });
+      expect(grants.length).toBeGreaterThan(0);
+      for (const grant of grants) {
         expect(isDisabled(grant)).toBe(false);
         expect(grant.hasAttribute("aria-describedby")).toBe(false);
       }
@@ -2277,7 +2292,7 @@ describe("Admin portal routes", () => {
       renderAt("/admin/roles-permissions");
 
       fireEvent.click(await screen.findByRole("button", { name: /^Scorekeeper/ }));
-      for (const name of ["Grant", "Remove"]) {
+      for (const name of ["Standings Read", "Scryfall Sync Write"]) {
         expect(isDisabled(screen.getByRole("button", { description: rolesReason, name }))).toBe(true);
       }
       expect(screen.queryByText("This role is protected and can't be changed.")).toBeNull();
@@ -2288,18 +2303,16 @@ describe("Admin portal routes", () => {
 
       renderAt("/admin");
 
-      const toggle = await screen.findByRole("button", { expanded: false, name: "Show access for embermage" });
-      expect(toggle.textContent).toBe("Show access");
-      // The phone's column is narrower than the label on one line.
-      expect(browserCascadedValue(toggle, "white-space", [], PHONE_VIEWPORT)).toBe("normal");
-      expect(browserCascadedValue(toggle, "height", [], PHONE_VIEWPORT)).toBe("auto");
+      // The second member; the first is a pending invite, named by its email (#712).
+      const toggle = await screen.findByRole("button", { expanded: false, name: "Show access for member2" });
+      expect(toggle.textContent).toBe("Access ▸");
 
       fireEvent.click(toggle);
-      expect(screen.getByRole("button", { expanded: true, name: "Hide access for embermage" })).toBe(toggle);
-      expect(toggle.textContent).toBe("Hide access");
+      expect(screen.getByRole("button", { expanded: true, name: "Hide access for member2" })).toBe(toggle);
+      expect(toggle.textContent).toBe("Access ▾");
 
       fireEvent.click(toggle);
-      expect(screen.getByRole("button", { expanded: false, name: "Show access for embermage" })).toBe(toggle);
+      expect(screen.getByRole("button", { expanded: false, name: "Show access for member2" })).toBe(toggle);
     });
   });
 });

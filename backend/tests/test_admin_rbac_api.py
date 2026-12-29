@@ -679,7 +679,8 @@ def test_list_admin_audit_logs_route_returns_redacted_feed(
         assert kwargs["offset"] == 0
         assert kwargs["outcome"] == "succeeded"
         assert kwargs["query"] == "role"
-        return SimpleNamespace(results=(audit_log,), limit=25, offset=0, has_more=False)
+        view = admin_services.AdminAuditLogView(audit_log=audit_log, actor_username="player")
+        return SimpleNamespace(results=(view,), limit=25, offset=0, has_more=False)
 
     monkeypatch.setattr(admin_services, "list_admin_audit_logs", fake_list_admin_audit_logs)
     app.dependency_overrides[get_db_session] = lambda: fake_db
@@ -695,6 +696,7 @@ def test_list_admin_audit_logs_route_returns_redacted_feed(
             "action": "role.user_role_grant",
             "outcome": "succeeded",
             "actor_user_id": str(actor.user.id),
+            "actor_username": "player",
             "resource_type": "user",
             "resource_id": str(audit_log.resource_id),
             "season_id": None,
@@ -758,7 +760,7 @@ def test_list_admin_audit_logs_matches_percent_and_underscore_as_typed(
     expected_actions: set[str],
 ) -> None:
     db = _sqlite_admin_db(
-        (AuditLog,),
+        (AuditLog, User),
         [
             AuditLog(
                 id=uuid.uuid4(),
@@ -784,7 +786,82 @@ def test_list_admin_audit_logs_matches_percent_and_underscore_as_typed(
         admin_services.list_admin_audit_logs(db, outcome=None, query=query, limit=25, offset=0)
     )
 
-    assert {log.action for log in page.results} == expected_actions
+    assert {view.audit_log.action for view in page.results} == expected_actions
+
+
+def test_list_admin_audit_logs_requires_admin() -> None:
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/admin/audit-logs")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "admin_required"
+
+
+def test_list_admin_audit_logs_names_each_entrys_actor_in_one_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def account(username: str, status: UserStatus = UserStatus.ACTIVE) -> User:
+        user = _search_user(username, f"{username} display")
+        user.email = f"{username}@example.com"
+        user.status = status
+        return user
+
+    active = account("riker")
+    disabled = account("lore", UserStatus.DISABLED)
+    # A username that only looks like an invite's: its account is verified.
+    lookalike = account("invite_only")
+    pending = account("invite_0123456789ab", UserStatus.PENDING_VERIFICATION)
+    pending.email_verified_at = None
+    db = _sqlite_admin_db((AuditLog, User), [active, disabled, lookalike, pending])
+    # Newest first; two entries share an actor, one has none.
+    db.session.add_all(
+        AuditLog(
+            id=uuid.uuid4(),
+            action=f"action.{index}",
+            outcome=AuditOutcome.SUCCEEDED,
+            actor_user_id=actor.id if actor is not None else None,
+            metadata_json={},
+            created_at=datetime(2026, 7, 4, 12, 30 - index, tzinfo=UTC),
+        )
+        for index, actor in enumerate([active, None, disabled, active, lookalike, pending])
+    )
+    db.session.commit()
+    reads = 0
+    execute = db.execute
+
+    async def counted_execute(statement: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        return await execute(statement)
+
+    monkeypatch.setattr(db, "execute", counted_execute)
+
+    def listed(offset: int) -> Any:
+        return asyncio.run(
+            admin_services.list_admin_audit_logs(
+                db, outcome=None, query=None, limit=5, offset=offset
+            )
+        )
+
+    page = listed(0)
+
+    assert [(view.audit_log.action, view.actor_username) for view in page.results] == [
+        ("action.0", "riker"),
+        ("action.1", None),
+        ("action.2", "lore"),
+        ("action.3", "riker"),
+        ("action.4", "invite_only"),
+    ]
+    assert page.has_more
+    assert reads == 1
+
+    # An invite nobody accepted has only a random username, which names no one.
+    [last] = listed(5).results
+    assert (last.audit_log.action, last.actor_username) == ("action.5", None)
+    assert last.audit_log.actor_user_id == pending.id
 
 
 def test_admin_health_route_returns_safe_operational_summary(

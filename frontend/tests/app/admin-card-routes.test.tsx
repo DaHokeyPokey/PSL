@@ -108,7 +108,7 @@ describe("Admin sync routes", () => {
 
     expect(await screen.findByRole("status", { name: "Loading Scryfall sync status" })).toBeTruthy();
     expect(screen.queryByText("No recorded sync runs")).toBeNull();
-    expect(screen.queryByText(/^Mode:/)).toBeNull();
+    expect(document.querySelector(".psl-admin-sync-mode")).toBeNull();
   });
 
   it("says the status is unavailable and blocks a sync when the first load fails", async () => {
@@ -129,8 +129,8 @@ describe("Admin sync routes", () => {
       true
     );
     expect(screen.queryByText("No recorded sync runs")).toBeNull();
-    expect(screen.queryByText(/^Mode:/)).toBeNull();
-    expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
+    expect(document.querySelector(".psl-admin-sync-mode")).toBeNull();
+    expect(screen.queryByText(/already running/)).toBeNull();
   });
 
   it("shows no disabled reason when a sync can be started", async () => {
@@ -143,8 +143,9 @@ describe("Admin sync routes", () => {
     renderAt("/admin/scryfall-sync");
 
     expect(await screen.findByText("Ready")).toBeTruthy();
-    expect(screen.getByText("Mode: Manual (Sync button only)")).toBeTruthy();
-    expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
+    // The mode in its own label, in plain words (#712).
+    expect(document.querySelector(".psl-admin-sync-mode")?.textContent).toBe("Manual: runs only from this button");
+    expect(screen.queryByText(/already running/)).toBeNull();
     expect(screen.queryByText(/You can view sync status/)).toBeNull();
     const button = screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
@@ -162,7 +163,7 @@ describe("Admin sync routes", () => {
 
     expect(await screen.findByText("Sync running")).toBeTruthy();
     const button = screen.getByRole("button", {
-      description: "Manual runs are disabled while a sync is already running.",
+      description: "A sync is already running.",
       name: "Run sync"
     }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -215,7 +216,8 @@ describe("Admin sync routes", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
-    expect(await screen.findByText("8 cards seen")).toBeTruthy();
+    // Cards seen · updated · failed (#712).
+    expect(await screen.findByText("8 · 8 · 0")).toBeTruthy();
     expect(screen.getByText("Ready")).toBeTruthy();
   });
 
@@ -250,7 +252,7 @@ describe("Admin sync routes", () => {
     });
     expect(screen.getByText("We could not load Scryfall sync status.")).toBeTruthy();
     expect(screen.getByText("Sync running")).toBeTruthy();
-    expect(screen.getByText("5 cards seen")).toBeTruthy();
+    expect(screen.getByText("5 · 5 · 0")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Run sync" }) as HTMLButtonElement).disabled).toBe(
       true
     );
@@ -258,7 +260,7 @@ describe("Admin sync routes", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
-    expect(await screen.findByText("8 cards seen")).toBeTruthy();
+    expect(await screen.findByText("8 · 8 · 0")).toBeTruthy();
     expect(screen.getByText("Ready")).toBeTruthy();
     expect(screen.queryByText("We could not load Scryfall sync status.")).toBeNull();
   });
@@ -281,21 +283,21 @@ describe("Admin sync routes", () => {
       expect(screen.getByRole("heading", { name: "Scryfall sync" })).toBeTruthy();
     });
     expect(await screen.findAllByText("Succeeded")).toHaveLength(1);
-    expect(screen.getByText("Started May 25, 2026, 8:00 AM EDT - Finished May 25, 2026, 8:02 AM EDT")).toBeTruthy();
+    expect(screen.getByText("May 25, 2026, 8:00 AM EDT · finished 8:02 AM")).toBeTruthy();
     expect(screen.getByText(title)).toBeTruthy();
     const button = screen.getByRole("button", {
       description: "You can view sync status but not start a sync.",
       name: "Run sync"
     }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    expect(screen.queryByText(/Manual runs are disabled/)).toBeNull();
+    expect(screen.queryByText(/already running/)).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it.each([
-    { heading: "Latest run", latestRun: syncStatusBody().latest_run },
-    { heading: "No recorded sync runs", latestRun: null }
-  ])("puts the $heading heading under the section's (#719)", async ({ heading, latestRun }) => {
+    { text: "Succeeded", latestRun: syncStatusBody().latest_run },
+    { text: "No recorded sync runs", latestRun: null }
+  ])("puts the 'Latest run' heading under the section's, with '$text' (#719)", async ({ text, latestRun }) => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["admin"]))
@@ -304,14 +306,17 @@ describe("Admin sync routes", () => {
 
     renderAt("/admin/scryfall-sync");
 
-    expect(await screen.findByRole("heading", { level: 3, name: heading })).toBeTruthy();
+    // The section's heading, the panel's state, then the run (#712).
+    const heading = await screen.findByRole("heading", { level: 4, name: "Latest run" });
+    expect(heading.parentElement?.textContent).toContain(text);
     expect(screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent)).toEqual(["Scryfall sync"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map((item) => item.textContent)).toEqual(["Ready"]);
     expect(headingProblems()).toEqual([]);
   });
 
   it.each([
-    ["succeeded", "Succeeded", "is-success"],
-    ["failed", "Failed", "is-danger"]
+    ["succeeded", "Succeeded", "is-done"],
+    ["failed", "Failed", "is-bad"]
   ])("shows the status of a %s run once, on its badge (#718)", async (status, label, tone) => {
     const fetchMock = vi
       .fn()
@@ -321,11 +326,11 @@ describe("Admin sync routes", () => {
 
     renderAt("/admin/scryfall-sync");
 
-    const heading = await screen.findByRole("heading", { level: 3, name: "Latest run" });
+    const heading = await screen.findByRole("heading", { level: 4, name: "Latest run" });
     const labels = screen.getAllByText(label);
     expect(labels).toHaveLength(1);
-    expect(labels[0].className).toBe(`psl-admin-status-badge ${tone}`);
-    expect(heading.nextElementSibling).toBe(labels[0]);
+    expect(labels[0].className).toBe(`psl-season-status is-flat ${tone}`);
+    expect(heading.nextElementSibling?.firstElementChild).toBe(labels[0]);
   });
 
   it("does not load Admin sync data for users without Scryfall sync permission", async () => {

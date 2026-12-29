@@ -54,7 +54,7 @@ describe("Admin member section helpers", () => {
     const season = groups.find((group) => group.label === "Season");
 
     expect(profile?.nodes).toEqual([
-      { actions: { read: "profile_decks.read" }, label: "Decks" }
+      { actions: { read: "profile_decks.read" }, label: "Profile Decks" }
     ]);
     expect(season?.nodes).toEqual([
       {

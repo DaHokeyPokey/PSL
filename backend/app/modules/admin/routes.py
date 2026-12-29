@@ -387,7 +387,12 @@ async def list_admin_audit_logs(
     except admin_services.AdminRbacServiceError as exc:
         _raise_rbac_api_error(exc)
     return AdminAuditLogListResponse(
-        items=[AdminAuditLogResponse.from_audit_log(audit_log) for audit_log in page.results],
+        items=[
+            AdminAuditLogResponse.from_audit_log(
+                view.audit_log, actor_username=view.actor_username
+            )
+            for view in page.results
+        ],
         pagination=AdminPaginationResponse(
             limit=page.limit,
             offset=page.offset,

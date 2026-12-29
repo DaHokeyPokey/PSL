@@ -104,8 +104,6 @@ describe("design tokens (#699)", () => {
       ".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span",
       ".psl-upcoming-collapse-cell span",
       ".psl-season-info-item dt",
-      ".psl-admin-role-summary dt",
-      ".psl-admin-health-card > span",
       ".psl-home-week-key h3",
       ".psl-profile-season-stat dt",
       ".psl-profile-league-stat dt",
@@ -383,10 +381,9 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-create-season-stage::before", "400", "var(--psl-label-size)"],
       [".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span", "400", "var(--psl-label-size)"],
       [".psl-season-kicker", "400", "var(--psl-label-size)"],
-      [".psl-admin-role-flags small,\n.psl-admin-status-badge", "400", "0.72rem"],
-      [".psl-admin-role-summary dt", "400", "var(--psl-label-size)"],
-      [".psl-admin-member-pagination", "400", "0.82rem"],
-      [".psl-admin-health-card > span", "400", "var(--psl-label-size)"],
+      // The Admin mockup's .blk h4 and the Edit roles popover's h5 (#712).
+      [".psl-admin-cap", "600", "var(--psl-section-cap-size)"],
+      [".psl-admin-popover h5", "700", "0.8125rem"],
       [".psl-home-band-eyebrow", "400", "0.71875rem"],
       [".psl-home-section-label", "400", "0.8125rem"],
       [".psl-home-week-key h3", "400", "var(--psl-label-size)"],
@@ -404,8 +401,6 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-vault-pane-heading", "400", "0.9375rem"],
       [".psl-vault-page .psl-library-heading-title", "400", "0.9375rem"],
       // Table headers, like the mockups' th: 600.
-      [".psl-admin-rbac-table th", "600", undefined],
-      [".psl-admin-member-table th", "600", "0.78rem"],
       [".psl-profile-history-table th", "600", "var(--psl-label-size)"],
       [".psl-deck-library-table th", "600", "var(--psl-label-size)"],
       // Values and button-like text, like the profile's .kv2 b and .bigav .cam: 600, and 500 under the win rate.
@@ -603,7 +598,8 @@ describe("mockup fonts and buttons (#784)", () => {
       </div></div>
       <div class="psl-create-season-select-field"><div class="select"><select id="season-select"></select></div></div>
       <div class="psl-commissioner-dashboard-match-edit"><select id="match-edit"></select></div>
-      <div class="psl-admin-member-role-control"><div class="select"><select id="role"></select></div></div>
+      <label class="psl-admin-toolbar-field"><input class="input" id="invite-email" /></label>
+      <span class="select psl-admin-module-field"><select id="module"></select></span>
       <div class="psl-sandbox-toolbar"><div class="select"><select id="sandbox"></select></div></div>
       <input class="input psl-profile-sidebar-input" id="username" />
       <div class="select psl-profile-sidebar-select"><select id="title"></select></div>`);
@@ -1283,13 +1279,17 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       "--psl-deck-link": "#9cc3ea",
       "--psl-dot-good": "#7fb08a",
       "--psl-dot-bad": "#d26a4b",
-      "--psl-warning-text": "#f0cf8a"
+      "--psl-warning-text": "#f0cf8a",
+      // The Admin mockup's amber dot, Edit roles popover and the ink on its gold boxes (#712).
+      "--psl-dot-warn": "#d9a441",
+      "--psl-popover-bg": "#1c1511",
+      "--psl-on-gold-text": "#1a120b"
     };
     for (const [token, value] of Object.entries(mockup)) {
       expect(dark.get(token), token).toBe(value);
     }
     const lightOwn = themeVariables(LIGHT_THEME);
-    for (const token of Object.keys(mockup).filter((name) => /-(bg|border|text|link|good|bad)$/.test(name))) {
+    for (const token of Object.keys(mockup).filter((name) => /-(bg|border|text|link|good|warn|bad)$/.test(name))) {
       expect(lightOwn.has(token), token).toBe(true);
     }
     // The light theme's text tokens read on its cream panels.
