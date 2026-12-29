@@ -98,8 +98,8 @@ export function AdminPortalPage() {
   }
 
   return (
-    <section className="section psl-page-section psl-admin-page">
-      <div className="psl-admin-workspace">
+    <section className="section psl-page-section psl-portal-page psl-admin-page">
+      <div className="psl-portal-workspace psl-admin-workspace">
         <nav className="box psl-admin-sidebar" aria-label="Admin portal sections">
           {ADMIN_SECTIONS.map((item) => (
             <AdminSectionNavItem
@@ -149,7 +149,7 @@ function AdminSectionNavItem({
   if (!canView) {
     return (
       <div className="psl-admin-sidebar-locked">
-        <button aria-describedby={lockedReasonId} className="psl-admin-sidebar-item" disabled type="button">
+        <button aria-describedby={lockedReasonId} className="psl-rail-item psl-admin-sidebar-item" disabled type="button">
           <Icon aria-hidden="true" size={16} />
           <span>{label}</span>
         </button>
@@ -161,7 +161,7 @@ function AdminSectionNavItem({
   return (
     <Link
       aria-current={active ? "page" : undefined}
-      className={`psl-admin-sidebar-item${active ? " is-active" : ""}`}
+      className={`psl-rail-item psl-admin-sidebar-item${active ? " is-active" : ""}`}
       to={item.path}
     >
       <Icon aria-hidden="true" size={16} />
@@ -178,9 +178,7 @@ function RailHint({ hints, sectionId }: { hints: AdminRailHints; sectionId: Admi
   const text =
     sectionId === "users" ? hints.members : sectionId === "roles-permissions" ? hints.roles : sectionId === "scryfall-sync" ? hints.syncDay : undefined;
   return text === undefined ? null : (
-    <small aria-hidden="true" className="psl-admin-rail-hint">
-      {text}
-    </small>
+    <small aria-hidden="true">{text}</small>
   );
 }
 

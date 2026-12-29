@@ -272,7 +272,7 @@ describe("Admin portal redesign (#712)", () => {
 
     const rail = await screen.findByRole("navigation", { name: "Admin portal sections" });
     const hint = (name: string) =>
-      within(rail).getByRole("link", { name }).querySelector(".psl-admin-rail-hint")?.textContent ?? null;
+      within(rail).getByRole("link", { name }).querySelector("small")?.textContent ?? null;
     await waitFor(() => expect(hint("Members")).toBe("4"));
     await waitFor(() => expect(hint("Roles & Permissions")).toBe("4"));
     await waitFor(() => expect(hint("Scryfall sync")).toBe("Dec 2"));
@@ -282,6 +282,31 @@ describe("Admin portal redesign (#712)", () => {
     // The section's name is for screen readers; the rail shows it (#696).
     expect(screen.getByRole("heading", { name: "Members" }).className).toContain("is-sr-only");
     expect(screen.queryByText("Section")).toBeNull();
+  });
+
+  it("draws each member's picture as the shared PlayerPicture, hidden beside the name screen readers read (AID-898)", async () => {
+    serveAdmin((url) =>
+      url.includes("/admin/members")
+        ? jsonResponse({
+            items: [...MEMBERS, member("wesley", { display_name: "" })],
+            pagination: { has_more: false, limit: 100, offset: 0 }
+          })
+        : undefined
+    );
+    renderAt("/admin");
+
+    await screen.findByText("wesley");
+    for (const name of ["picard", "wesley", "yar@example.com"]) {
+      const row = rowOf(name);
+      expect(row.querySelector(".psl-season-player-avatar")?.getAttribute("aria-hidden")).toBe("true");
+      expect(within(row).queryByRole("img")).toBeNull();
+    }
+    expect(rowOf("yar@example.com").querySelector(".psl-season-player-avatar")?.textContent).toBe("?");
+    // An empty display name gives the username's initials, as before.
+    const initials = (name: string) =>
+      decodeURIComponent(rowOf(name).querySelector(".psl-season-player-avatar img")?.getAttribute("src") ?? "");
+    expect(initials("wesley")).toMatch(/>\s*WE\s*<\/text>/);
+    expect(initials("picard")).toMatch(/>\s*JE\s*<\/text>/);
   });
 
   it("lists members in fixed columns: names, status, role names, access and last sign-in", async () => {
@@ -753,6 +778,38 @@ describe("Admin portal redesign (#712)", () => {
         return found;
       });
       expect(cascadedValue(dot, ["background", "background-color"])).toBe("var(--psl-dot-warn)");
+    });
+
+    it("draws the page, its workspace, rail items and role figures from the portals' shared pieces (AID-899)", async () => {
+      serveAdmin();
+      renderAt("/admin/roles-permissions");
+
+      const strip = (await screen.findByText("Slug")).closest("dl") as HTMLElement;
+      expect(strip.className).toBe("psl-stat-strip is-nowrap");
+      expect(cascadedValue(strip, "grid-template-columns")).toBe("repeat(3, minmax(0, 1fr))");
+      // Admin's figures stay on one line, as the mockup's .strip b.
+      expect(cascadedValue(strip.querySelector("dd") as HTMLElement, "white-space")).toBe("nowrap");
+      const page = strip.closest(".psl-admin-page") as HTMLElement;
+      expect(page.classList.contains("psl-portal-page")).toBe(true);
+      expect(cascadedValue(page, "line-height")).toBe("normal");
+      const workspace = page.querySelector(".psl-admin-workspace") as HTMLElement;
+      expect(workspace.classList.contains("psl-portal-workspace")).toBe(true);
+      expect(cascadedValue(workspace, "grid-template-columns")).toBe("220px minmax(0, 1fr)");
+      expect(cascadedValue(workspace, "grid-template-columns", [], PHONE_VIEWPORT)).toBe("minmax(0, 1fr)");
+      const rail = screen.getByRole("navigation", { name: "Admin portal sections" });
+      const item = within(rail).getByRole("link", { name: "Members" });
+      expect(item.classList.contains("psl-rail-item")).toBe(true);
+      expect(cascadedValue(item, "padding")).toBe("0.5625rem 0.625rem");
+      expect(cascadedValue(item, "padding", [], PHONE_VIEWPORT)).toBe("0.375rem 0.625rem");
+      const hint = await waitFor(() => {
+        const small = item.querySelector("small");
+        if (!small) {
+          throw new Error("The Members hint has not loaded.");
+        }
+        return small;
+      });
+      expect(cascadedValue(hint, "font-size")).toBe("0.71875rem");
+      expect(cascadedValue(hint, "display", [], PHONE_VIEWPORT)).toBe("none");
     });
 
     it("mutes the log times and unknown accounts, and draws names bold and inline IDs on one line", async () => {

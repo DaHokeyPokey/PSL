@@ -264,8 +264,8 @@ export function CommissionerPortalPage() {
   };
 
   return (
-    <section className="section psl-page-section psl-commissioner-page">
-      <div className="psl-commissioner-workspace">
+    <section className="section psl-page-section psl-portal-page psl-commissioner-page">
+      <div className="psl-portal-workspace">
         <nav aria-label="Commissioner portal sections" className="psl-commissioner-sidebar">
           <SidebarItem icon={LayoutDashboard} isActive={isDashboardActive} label="Dashboard" to="/commissioner" />
           {sidebarSeason ? (
@@ -311,7 +311,7 @@ export function CommissionerPortalPage() {
               shortLabel="Upcoming"
               to="/commissioner/upcoming-seasons"
             />
-            <button aria-pressed="false" className="psl-commissioner-sidebar-item" disabled type="button">
+            <button aria-pressed="false" className="psl-rail-item psl-commissioner-sidebar-item" disabled type="button">
               <Archive aria-hidden="true" size={16} />
               <span>Completed Seasons</span>{" "}
               <span className="psl-commissioner-sidebar-soon">Not built yet</span>
@@ -404,7 +404,7 @@ function SidebarItem({
     <button
       aria-current={isActive ? "page" : undefined}
       aria-pressed={isActive}
-      className={`psl-commissioner-sidebar-item${isSub ? " is-sub" : ""}${isActive ? " is-active" : ""}`}
+      className={`psl-rail-item psl-commissioner-sidebar-item${isSub ? " is-sub" : ""}${isActive ? " is-active" : ""}`}
       onClick={() => navigate(to)}
       type="button"
     >
@@ -2414,7 +2414,7 @@ function DashboardPlayoffPrepSection({
         {isLoadingBracket ? <span className="psl-season-status psl-season-panel-action">Checking bracket…</span> : null}
       </div>
 
-      <dl className="psl-commissioner-strip">
+      <dl className="psl-stat-strip">
         <div>
           <dt>Readiness</dt>
           {/* No all-clear until the published schedule has loaded. */}

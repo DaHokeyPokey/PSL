@@ -506,7 +506,7 @@ function RoleDetail({
       </div>
       {lockedReason ? <DisabledReason id={lockedReasonId} reason={lockedReason} /> : null}
 
-      <dl className="psl-admin-role-summary">
+      <dl className="psl-stat-strip is-nowrap">
         <div>
           <dt>Slug</dt>
           <dd>{role.slug}</dd>

@@ -433,7 +433,7 @@ function NextSeasonStrip({ seasons }: { seasons: SeasonDetail[] }) {
     null
   );
   return (
-    <dl aria-label="Next season" className="psl-commissioner-strip">
+    <dl aria-label="Next season" className="psl-stat-strip">
       <div>
         <dt>Next to start</dt>
         <dd>{next?.name ?? "No season has a start date"}</dd>

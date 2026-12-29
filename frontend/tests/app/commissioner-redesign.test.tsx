@@ -377,6 +377,11 @@ describe("Commissioner portal redesign (#722): the rail", () => {
     expect(style(rail, "border-radius")).toBe("var(--radius-panel)");
     expect(style(drafts, "font-size")).toBe("0.90625rem");
     expect(style(drafts, "font-weight")).toBe("400");
+    // The page, its workspace and the rail's items are the portals' shared pieces, with Admin's (AID-899).
+    expect(drafts.classList.contains("psl-rail-item")).toBe(true);
+    expect(rail.closest(".psl-commissioner-page")?.classList.contains("psl-portal-page")).toBe(true);
+    expect(rail.parentElement?.className).toBe("psl-portal-workspace");
+    expect(style(rail.parentElement!, "grid-template-columns")).toBe("220px minmax(0, 1fr)");
     const active = within(rail).getByRole("button", { name: "Dashboard" });
     expect(style(active, "box-shadow")).toBe("inset 3px 0 0 var(--psl-gold)");
     expect(style(active, "color")).toBe("var(--accent-gold-hover)");
@@ -418,7 +423,7 @@ describe("Commissioner portal redesign (#722): the rail", () => {
     expect(phoneStyle(within(rail).getByRole("button", { name: "Manage season" }), ["padding", "padding-left"])).toBe(
       "0.375rem 0.625rem"
     );
-    expect(phoneStyle(rail.closest(".psl-commissioner-workspace")!, "grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(phoneStyle(rail.closest(".psl-portal-workspace")!, "grid-template-columns")).toBe("minmax(0, 1fr)");
     expect(phoneStyle(chip, "font-size")).toBe("0.78125rem");
     for (const heading of within(rail).getAllByText(/^(Season 4 · Star Trek|Seasons)$/)) {
       expect(phoneStyle(heading, "display")).toBe("none");
@@ -1718,7 +1723,10 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     expect(within(page).getByRole("searchbox", { name: "Find season" }).getAttribute("placeholder")).toBe(
       "Find season: name, date, phase or set"
     );
-    expect(facts(page.querySelector<HTMLElement>(".psl-commissioner-strip")!)).toEqual([
+    // The portals' shared stat strip (AID-899): here a long name may break anywhere.
+    const strip = page.querySelector<HTMLElement>(".psl-stat-strip")!;
+    expect(style(strip.querySelector("dd")!, "overflow-wrap")).toBe("anywhere");
+    expect(facts(strip)).toEqual([
       ["Next to start", "Season 5 · Foundations"],
       ["Starts", "Sat, Mar 6, 2027"],
       ["Seats filled", "5 of 8 · 2 pending invites"]
@@ -2123,7 +2131,7 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     expect(rowNames()).toEqual(["Season 7 · Duskmourn"]);
     const page = await part("Upcoming Seasons");
     expect(within(page).getByText("1 season")).toBeTruthy();
-    expect(facts(page.querySelector<HTMLElement>(".psl-commissioner-strip")!)[0]).toEqual([
+    expect(facts(page.querySelector<HTMLElement>(".psl-stat-strip")!)[0]).toEqual([
       "Next to start",
       "Season 7 · Duskmourn"
     ]);

@@ -13,12 +13,12 @@ import {
 } from "../../api/admin";
 import { countLabel } from "../../app/formatCount";
 import { DisabledReason } from "../../components/DisabledReason";
-import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useDialogFocus } from "../../components/useDialogFocus";
 import { useIsPhone } from "../../components/useIsPhone";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { PlayerPicture } from "../seasons/PlayerPicture";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { formatAdminDay, formatStatusLabel } from "./adminFormat";
 import type { ReportAdminHint } from "./AdminPortalPage";
@@ -339,15 +339,16 @@ export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionPro
           Access <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
         </button>
       ),
-      avatar: member.pendingInvite ? (
-        <span aria-hidden="true" className="psl-season-player-avatar is-empty">
-          ?
-        </span>
-      ) : (
-        // shortcut: the Season page's PlayerPicture look, built here until #722 shares PlayerPicture.
-        <span aria-hidden="true" className="psl-season-player-avatar">
-          <PlayerAvatar name={member.displayName || member.username} src={null} />
-        </span>
+      // The row reads the name already. An empty display name falls back to the username, as the name beside it does.
+      avatar: (
+        <PlayerPicture
+          isHidden
+          player={
+            member.pendingInvite
+              ? null
+              : { avatarUrl: null, displayName: member.displayName || null, username: member.username }
+          }
+        />
       ),
       deleteInvite: (
         <button
