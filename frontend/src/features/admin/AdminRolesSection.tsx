@@ -64,7 +64,9 @@ export function AdminRolesSection({ canWrite, onHint }: { canWrite: boolean; onH
   const [isCreatingRole, setIsCreatingRole] = useState(false);
   // Roles that never loaded aren't "0 roles", even once the load error is gone.
   const [hasLoaded, setHasLoaded] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  // Loading from the first render: the load starts in an effect, and a first frame with the list would offer
+  // New role, whose form the loading text then hides.
+  const [isLoading, setIsLoading] = useState(true);
   const [isMutating, setIsMutating] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction();
   const [error, setError] = useState<string | null>(null);

@@ -121,7 +121,9 @@ export function AdminLogsSection() {
   const [searchQuery, setSearchQuery] = useState("");
   const [outcome, setOutcome] = useState<AdminAuditOutcome | "">("");
   const [openLogIds, setOpenLogIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState<"list" | "more" | null>(null);
+  // The list from the first render: the load starts in an effect, and a first frame without it would say there are
+  // no log entries yet.
+  const [loading, setLoading] = useState<"list" | "more" | null>("list");
   // Shown where the admin asked: a failed Load more at the list's foot, a failed list at the top.
   const [error, setError] = useState<{ from: "list" | "more"; message: string } | null>(null);
   // The filters of the list on screen, and where its next page starts: after every row the server sent, listed or not.

@@ -232,6 +232,29 @@ function rowOf(text: string): HTMLElement {
   return row;
 }
 
+// Every element the page adds that `matches`, even one a later render removes before anything could look at it.
+// Call the returned function to stop and get what was added (the class names of the added nodes that held one).
+function watchAdded(matches: (element: HTMLElement) => boolean): () => string[] {
+  const found: string[] = [];
+  const record = (records: MutationRecord[]) => {
+    for (const node of records.flatMap((item) => Array.from(item.addedNodes))) {
+      if (
+        node instanceof HTMLElement &&
+        [node, ...Array.from(node.querySelectorAll<HTMLElement>("*"))].some((element) => matches(element))
+      ) {
+        found.push(node.className);
+      }
+    }
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    record(observer.takeRecords());
+    observer.disconnect();
+    return found;
+  };
+}
+
 function onPhone() {
   window.matchMedia = vi.fn((query: string) => ({
     addEventListener: () => undefined,
@@ -771,6 +794,35 @@ describe("Admin portal redesign (#712)", () => {
     expect(within(details).getByText(/request 7f3c9a00…/)).toBeTruthy();
     expect(within(intake).getByRole("button", { name: "Hide details" })).toBeTruthy();
     expect(screen.getByText("Showing 5 entries, newest first")).toBeTruthy();
+  });
+
+  it.each([
+    ["a phone", true],
+    ["a desktop", false]
+  ])("never offers New role on %s while the roles and permissions are still loading", async (_name, isPhone) => {
+    if (isPhone) {
+      onPhone();
+    }
+    const stopWatching = watchAdded(
+      (element) =>
+        element.tagName === "BUTTON" &&
+        (element.getAttribute("aria-label") === "New role" || element.textContent === "+ New role")
+    );
+    serveAdmin((url) => (url.includes("/admin/rbac/") ? new Promise<Response>(() => undefined) : undefined));
+    renderAt("/admin/roles-permissions");
+
+    await screen.findByText("Loading roles and permissions…");
+    // A click there would open the form under the loading text, and it would pop open once the load ends.
+    expect(stopWatching()).toEqual([]);
+  });
+
+  it("never says there are no log entries while the first load is still running", async () => {
+    const stopWatching = watchAdded((element) => element.tagName === "P" && element.textContent === "No log entries yet.");
+    serveAdmin((url) => (url.includes("/admin/audit-logs") ? new Promise<Response>(() => undefined) : undefined));
+    renderAt("/admin/audit");
+
+    await screen.findByText("Loading website logs…");
+    expect(stopWatching()).toEqual([]);
   });
 
   describe("on a phone (#713)", () => {
