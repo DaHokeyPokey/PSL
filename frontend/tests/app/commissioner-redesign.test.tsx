@@ -1341,7 +1341,10 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     await waitFor(() => expect(fields.map((field) => field.disabled)).toEqual([false, false, false]));
   });
 
-  it("puts an edit back to its saved value when a late published schedule locks it, and saves the other edits (AID-882)", async () => {
+  it.each<[string, () => Response, string]>([
+    ["no published schedule", () => notFound("schedule_not_found"), "excluded"],
+    ["a published schedule", () => schedule(), "included"]
+  ])("keeps an edit while the published schedule is checked, with Save off, and after %s locks only what it fixes (AID-885)", async (_answer, answer, included) => {
     const published = lateAnswer();
     const { user } = open({ in_catch_up: true }, {
       [SCHEDULE]: published.request,
@@ -1351,18 +1354,24 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     const form = await panel("Settings");
     const include = within(form).getByLabelText("Include me as a member") as HTMLSelectElement;
     const packs = within(form).getByLabelText("Season packs") as HTMLSelectElement;
+    const save = within(form).getByRole("button", { name: "Save settings" }) as HTMLButtonElement;
+    // The field is off while the check is out, so the page can't hold an edit there; a change event stands in for one.
     fireEvent.change(include, { target: { value: "excluded" } });
     await user.selectOptions(packs, "16");
+    expect([include.value, packs.value, save.disabled]).toEqual(["excluded", "16", true]);
     await waitFor(() => expect(published.isAsked()).toBe(true));
-    published.answer(() => schedule());
+    published.answer(answer);
 
-    await waitFor(() => expect(reasonOf(include)).toBe("Can't change once a schedule is published."));
-    expect([include.value, packs.value]).toEqual(["included", "16"]);
-    await user.click(within(form).getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(save.disabled).toBe(false));
+    expect([include.value, packs.value]).toEqual([included, "16"]);
+    await user.click(save);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText("Season settings saved.")).toBeTruthy();
-    const save = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => String(url).endsWith("/season-4/settings"))!;
-    expect(JSON.parse(String(save[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
+    const request = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => String(url).endsWith("/season-4/settings"))!;
+    expect(JSON.parse(String(request[1]?.body))).toMatchObject({
+      include_commissioner_as_member: included === "included",
+      season_pack_count: 16
+    });
   });
 
   it("lists the participants with their pictures, and a Remove column only when one can be removed (#694)", async () => {
@@ -1922,7 +1931,7 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     await waitFor(() => expect(fields.map((field) => field.disabled)).toEqual([false, false, false]));
   });
 
-  it("puts an edit back to its saved value when a late published schedule locks it, and saves the other edits (AID-882)", async () => {
+  it("keeps an edit while Try again checks the schedule, with Save off, then puts back only what a published one locks (AID-885)", async () => {
     const published = lateAnswer();
     const { user } = openList({
       [PUBLISHED]: published.request,
@@ -1934,18 +1943,31 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
     const include = within(settings).getByLabelText("Include me as a member") as HTMLSelectElement;
     const packs = within(settings).getByLabelText("Season packs") as HTMLSelectElement;
-    fireEvent.change(include, { target: { value: "excluded" } });
+    await waitFor(() => expect(published.isAsked()).toBe(true));
+    published.answer(serverError);
+    // A failed check leaves the field on.
+    await waitFor(() => expect(include.disabled).toBe(false));
+    await user.selectOptions(include, "excluded");
     await user.selectOptions(packs, "16");
+    await user.click(within(await part("Pairings")).getByRole("button", { name: "Try again" }));
+
+    // The check is out again: the field is off but keeps its edit, and no Save sends it before the answer.
+    const save = within(settings).getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+    expect([include.disabled, include.value, packs.value, save.disabled]).toEqual([true, "excluded", "16", true]);
+    await user.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
+    const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+    expect((within(dialog).getByRole("button", { name: "Save changes" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(published.isAsked()).toBe(true));
     published.answer(() => weeks("published"));
 
     await waitFor(() => expect(reasonOf(include)).toBe("Can't change once a schedule is published."));
-    expect([include.value, packs.value]).toEqual(["included", "16"]);
-    await user.click(within(settings).getByRole("button", { name: "Save changes" }));
+    expect([include.value, packs.value, save.disabled]).toEqual(["included", "16", false]);
+    await user.click(save);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
-    const save = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => String(url).endsWith("/season-5/settings"))!;
-    expect(JSON.parse(String(save[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
+    const request = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => String(url).endsWith("/season-5/settings"))!;
+    expect(JSON.parse(String(request[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
   });
 
   it("drops a season whose saved start date starts it, and the rail's season follows", async () => {

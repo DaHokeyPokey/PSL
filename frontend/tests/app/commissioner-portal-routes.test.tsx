@@ -4635,6 +4635,85 @@ describe("Commissioner portal routes", () => {
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/settings"), expect.anything());
   });
 
+  const leaveAndComeBack: [string, () => void][] = [
+    [
+      "paging away and back",
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: "Next seasons" }));
+        fireEvent.click(screen.getByRole("button", { name: "Previous seasons" }));
+      }
+    ],
+    [
+      "Find season hiding it and clearing",
+      () => {
+        const find = screen.getByRole("searchbox", { name: "Find season" });
+        fireEvent.change(find, { target: { value: "League 026" } });
+        fireEvent.change(find, { target: { value: "" } });
+      }
+    ]
+  ];
+  it.each(
+    leaveAndComeBack.flatMap(([way, comeBack]) => [
+      [way, "no published schedule", comeBack, () => scheduleNotFoundResponse(), "excluded"] as const,
+      [way, "a published schedule", comeBack, () => scheduleEnvelope(), "included"] as const
+    ])
+  )(
+    "keeps edits through the schedule check after %s, and after %s locks only what it fixes (AID-885)",
+    async (_way, _answer, comeBack, answer, included) => {
+      const league = (index: number) =>
+        seasonDetail({
+          id: `season-${index}`,
+          lifecycle_phase: "scheduled",
+          name: `League ${String(index).padStart(3, "0")}`,
+          season_start_date: new Date(Date.UTC(2027, 0, index)).toISOString().slice(0, 10),
+          status: "scheduled"
+        });
+      const published = deferredResponse();
+      let isBack = false;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/auth/me")) {
+          return verifiedUserResponse(["season_settings.write"]);
+        }
+        if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+          return jsonResponse({
+            items: Array.from({ length: 26 }, (_, index) => league(index + 1)),
+            pagination: { limit: 100, offset: 0, has_more: false }
+          });
+        }
+        if (url.includes("/invites/search")) {
+          return inviteSearchResponse();
+        }
+        if (url.includes("/schedule?view=")) {
+          return isBack && url.endsWith("view=published") ? published.promise : scheduleNotFoundResponse();
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      });
+      globalThis.fetch = openSeasonFetch(fetchMock, true);
+      const include = () => screen.getByLabelText("Include me as a member") as HTMLSelectElement;
+      const packs = () => screen.getByLabelText("Season packs") as HTMLSelectElement;
+      const save = () => screen.getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+
+      renderAt("/commissioner/upcoming-seasons");
+
+      fireEvent.click((await screen.findAllByRole("button", { name: "Expand upcoming season" }))[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit settings" }));
+      await waitFor(() => expect(include().disabled).toBe(false));
+      fireEvent.change(include(), { target: { value: "excluded" } });
+      fireEvent.change(packs(), { target: { value: "16" } });
+      isBack = true;
+      comeBack();
+
+      // The row checks the schedule again: the field is off but keeps its edit, and Save waits for the answer.
+      expect([include().disabled, include().value, packs().value, save().disabled]).toEqual([true, "excluded", "16", true]);
+      await answerLate(published.answer, answer());
+
+      await waitFor(() => expect(save().disabled).toBe(false));
+      expect([include().value, packs().value]).toEqual([included, "16"]);
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/settings"), expect.anything());
+    }
+  );
+
   it("searches members on Enter in the member search box (#725)", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

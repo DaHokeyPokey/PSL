@@ -60,6 +60,8 @@ const WEEK_DAYS: WeekDay[] = ["saturday", "sunday", "monday", "tuesday", "wednes
 const CATCH_UP_START_HELP =
   "This date is in the past. The season opens in catch-up: you can build past weeks, and players can enter past results and Weekly Adds, until you finish catch-up.";
 const SET_GROUP_SUFFIXES = [" Commander", " Tokens", " Promos", " Extras"];
+// Not a lock: the field is off only until the published schedule's answer comes.
+const CHECKING_SCHEDULE = "Checking for a published schedule…";
 
 export function setChoice(set: { code: string; id: string; name: string }): SetChoice {
   return { id: set.id, label: `${set.name} (${set.code.toUpperCase()})` };
@@ -132,7 +134,7 @@ export function settingsLocks(season: SeasonDetail, hasPublishedSchedule: boolea
     if (hasStarted) {
       return reason;
     }
-    return hasPublishedSchedule === undefined ? "Checking for a published schedule…" : null;
+    return hasPublishedSchedule === undefined ? CHECKING_SCHEDULE : null;
   };
   return {
     commissioner: lock("Can't be changed after the season start date has passed."),
@@ -163,18 +165,32 @@ const LOCKED_FIELDS: Record<keyof SettingsLocks, (keyof SeasonSettingsForm)[]> =
   weekStartDay: ["weekStartDay"]
 };
 
-// A field that locks while it holds an edit goes back to its saved value, so the save never sends a change the server
-// refuses; every other edit stays (AID-882). The same form when no locked field was edited.
+// The edited fields under a confirmed lock, or under the pending schedule check alone.
+function editedLockedFields(form: SeasonSettingsForm, saved: SeasonSettingsForm, locks: SettingsLocks, isChecking: boolean) {
+  return Object.entries(LOCKED_FIELDS)
+    .flatMap(([lock, fields]) => {
+      const reason = locks[lock as keyof SettingsLocks];
+      return reason && (reason === CHECKING_SCHEDULE) === isChecking ? fields : [];
+    })
+    .filter((field) => JSON.stringify(form[field]) !== JSON.stringify(saved[field]));
+}
+
+// A field a confirmed lock holds goes back to its saved value, so the save never sends a change the server refuses;
+// every other edit stays (AID-882). The pending schedule check keeps its fields' edits (AID-885). The same form when no
+// locked field was edited.
 export function keepLockedFieldsSaved(
   form: SeasonSettingsForm,
   season: SeasonDetail,
   locks: SettingsLocks
 ): SeasonSettingsForm {
   const saved = settingsFormFromSeason(season);
-  const edited = Object.entries(LOCKED_FIELDS)
-    .flatMap(([lock, fields]) => (locks[lock as keyof SettingsLocks] ? fields : []))
-    .filter((field) => JSON.stringify(form[field]) !== JSON.stringify(saved[field]));
+  const edited = editedLockedFields(form, saved, locks, false);
   return edited.length === 0 ? form : { ...form, ...Object.fromEntries(edited.map((field) => [field, saved[field]])) };
+}
+
+// A field the pending schedule check holds has an edit: Save waits for the answer (AID-885).
+export function waitsForScheduleCheck(form: SeasonSettingsForm, season: SeasonDetail, locks: SettingsLocks): boolean {
+  return editedLockedFields(form, settingsFormFromSeason(season), locks, true).length > 0;
 }
 
 // A wrong date says why next to its field, so a refused save only moves there (#727). The server answers for a locked one.

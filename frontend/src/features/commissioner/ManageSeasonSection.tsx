@@ -46,7 +46,8 @@ import {
   settingsLocks,
   settingsPayload,
   SettingsSection,
-  type SeasonSettingsForm
+  type SeasonSettingsForm,
+  waitsForScheduleCheck
 } from "./SeasonSettingsFields";
 import { WeeklyAddReopeningControls } from "./WeeklyAddReopeningControls";
 
@@ -266,6 +267,7 @@ export function ManageSeasonSection({
   // A field the published schedule's answer locks shows its saved value at once, and the edit follows, so the save never
   // sends it; every other edit stays (AID-882).
   const shownForm = season && settingsForm ? keepLockedFieldsSaved(settingsForm, season, settingsLock) : settingsForm;
+  const isWaitingForCheck = season !== null && shownForm !== null && waitsForScheduleCheck(shownForm, season, settingsLock);
   useEffect(() => {
     if (shownForm !== settingsForm) {
       setSettingsForm(shownForm);
@@ -274,7 +276,7 @@ export function ManageSeasonSection({
 
   function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!season || !shownForm) {
+    if (!season || !shownForm || isWaitingForCheck) {
       return;
     }
 
@@ -477,7 +479,7 @@ export function ManageSeasonSection({
                 <button
                   className={`button${isPhone ? " is-small" : ""} is-primary psl-season-panel-action`}
                   aria-describedby={isArchived ? "season-settings-reason" : undefined}
-                  disabled={isSavingSettings || isArchived}
+                  disabled={isSavingSettings || isArchived || isWaitingForCheck}
                   type="submit"
                 >
                   {isSavingSettings ? "Saving settings" : <ShortOnPhones short="Save">Save settings</ShortOnPhones>}

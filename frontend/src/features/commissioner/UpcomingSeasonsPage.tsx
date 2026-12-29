@@ -46,7 +46,8 @@ import {
   settingsLocks,
   settingsPayload,
   SettingsSection,
-  type SeasonSettingsForm
+  type SeasonSettingsForm,
+  waitsForScheduleCheck
 } from "./SeasonSettingsFields";
 
 const SEASONS_PAGE_SIZE = 25;
@@ -91,6 +92,8 @@ export function UpcomingSeasonsPage({
   // A failed settings save stays in its dialog (#361).
   const [saveSettingsError, setSaveSettingsError] = useState<string | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
+  // The open season's schedule check holds an edit, so no save sends it before the answer (AID-885).
+  const [isSaveWaiting, setIsSaveWaiting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Numbers each season's count reload, so only that season's newest answer lands (#725).
@@ -194,7 +197,7 @@ export function UpcomingSeasonsPage({
   }
 
   async function confirmSaveEdits() {
-    if (!openSeason || !editForm) {
+    if (!openSeason || !editForm || isSaveWaiting) {
       return;
     }
     focusOpenDialog();
@@ -318,6 +321,7 @@ export function UpcomingSeasonsPage({
                       onEdit={setEditForm}
                       onInvitesChanged={reloadSeasonCounts}
                       onSaveEdits={() => setIsSaveDialogOpen(true)}
+                      onSaveWaitingChange={setIsSaveWaiting}
                       onToggle={() => toggleSeason(season)}
                       season={season}
                       setError={setError}
@@ -363,6 +367,7 @@ export function UpcomingSeasonsPage({
         error={saveSettingsError}
         isOpen={isSaveDialogOpen}
         isSaving={isSavingSettings}
+        isWaiting={isSaveWaiting}
         onCancel={closeSaveDialog}
         onConfirm={() => void confirmSaveEdits()}
         onDiscard={discardEdits}
@@ -440,6 +445,7 @@ function UpcomingSeasonRow({
   onEdit,
   onInvitesChanged,
   onSaveEdits,
+  onSaveWaitingChange,
   onToggle,
   season,
   setError,
@@ -454,6 +460,7 @@ function UpcomingSeasonRow({
   onEdit: (form: SeasonSettingsForm) => void;
   onInvitesChanged: (seasonId: string) => void;
   onSaveEdits: () => void;
+  onSaveWaitingChange: (isWaiting: boolean) => void;
   onToggle: () => void;
   season: SeasonDetail;
   setError: (message: string | null) => void;
@@ -574,6 +581,7 @@ function UpcomingSeasonRow({
             onChange={onEdit}
             onDiscard={onDiscardEdits}
             onSave={onSaveEdits}
+            onWaitingChange={onSaveWaitingChange}
             season={season}
           />
           <SeasonInvitePanel className="psl-commissioner-subpanel" heading="h4" invites={invites} season={season} />
@@ -599,6 +607,7 @@ function UpcomingSettings({
   onChange,
   onDiscard,
   onSave,
+  onWaitingChange,
   season
 }: {
   form: SeasonSettingsForm | null;
@@ -609,6 +618,8 @@ function UpcomingSettings({
   onChange: (form: SeasonSettingsForm) => void;
   onDiscard: () => void;
   onSave: () => void;
+  // Told whether Save waits for the schedule check, for the page's save dialog.
+  onWaitingChange: (isWaiting: boolean) => void;
   season: SeasonDetail;
 }) {
   const format = playoffFormatSummary(playoffPlayerCount(season));
@@ -617,16 +628,22 @@ function UpcomingSettings({
   // A field the published schedule's answer locks shows its saved value at once, and the page's edit follows, so the save
   // never sends it; every other edit stays (AID-882).
   const shownForm = form && keepLockedFieldsSaved(form, season, locks);
+  const isWaiting = shownForm !== null && waitsForScheduleCheck(shownForm, season, locks);
   useEffect(() => {
     if (shownForm && shownForm !== form) {
       onChange(shownForm);
     }
   }, [form, onChange, shownForm]);
+  // A row that closes or hides checks nothing, so the dialog waits no more.
+  useEffect(() => {
+    onWaitingChange(isWaiting);
+    return () => onWaitingChange(false);
+  }, [isWaiting, onWaitingChange]);
 
   // Save changes confirms in the save dialog, where a refused save stays (#361, #725).
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isDirty && !focusWrongDate(event.currentTarget)) {
+    if (isDirty && !isWaiting && !focusWrongDate(event.currentTarget)) {
       onSave();
     }
   }
@@ -676,7 +693,7 @@ function UpcomingSettings({
               <button className="button is-small" onClick={onDiscard} type="button">
                 Discard
               </button>
-              <button className="button is-small is-primary" disabled={!isDirty} type="submit">
+              <button className="button is-small is-primary" disabled={!isDirty || isWaiting} type="submit">
                 Save changes
               </button>
             </div>
@@ -873,6 +890,7 @@ function SaveChangesDialog({
   error,
   isOpen,
   isSaving,
+  isWaiting,
   onCancel,
   onConfirm,
   onDiscard,
@@ -881,6 +899,8 @@ function SaveChangesDialog({
   error: string | null;
   isOpen: boolean;
   isSaving: boolean;
+  // The schedule check holds an edit, so Save waits for its answer.
+  isWaiting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
   onDiscard: () => void;
@@ -896,7 +916,7 @@ function SaveChangesDialog({
           <button className="button" disabled={isSaving} onClick={onDiscard} type="button">
             Discard changes
           </button>
-          <button className="button is-primary" disabled={isSaving} onClick={onConfirm} type="button">
+          <button className="button is-primary" disabled={isSaving || isWaiting} onClick={onConfirm} type="button">
             {isSaving ? "Saving" : "Save changes"}
           </button>
         </>
