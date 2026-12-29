@@ -4660,6 +4660,8 @@ describe("Commissioner portal routes", () => {
   )(
     "keeps edits through the schedule check after %s, and after %s locks only what it fixes (AID-885)",
     async (_way, _answer, comeBack, answer, included) => {
+      // The include field locks once the first row's season starts (2027-01-01), so the edit needs a date before it.
+      beforeTheSeason();
       const league = (index: number) =>
         seasonDetail({
           id: `season-${index}`,
