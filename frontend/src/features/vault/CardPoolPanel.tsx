@@ -1,4 +1,3 @@
-import { Save } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import { CardSearchItem } from "../../api/cards";
@@ -28,7 +27,7 @@ export function SelectedSetQuantityControls({
   const [savedFinish, setSavedFinish] = useState(finish);
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const { confirmAction, confirmElements } = useConfirmAction();
+  const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
   // The save sets the stored copies, so an included basic land (never stored, #333) counts 0.
   const heldEntry = pool?.find(
     (entry) => entry.card.id === card.id && entry.finish === finish && !entry.includedBasicLand
@@ -89,7 +88,7 @@ export function SelectedSetQuantityControls({
   }
 
   return (
-    <form className="psl-card-pool-controls" onSubmit={handleSaveQuantity}>
+    <form className="psl-commissioner-pool-controls" onSubmit={handleSaveQuantity}>
       {confirmElements}
       <FinishField
         card={card}
@@ -101,35 +100,20 @@ export function SelectedSetQuantityControls({
         }}
       />
 
-      <div className="field">
-        <label className="label is-size-7" htmlFor={`quantity-${card.id}`}>
-          Quantity<span className="is-sr-only"> for {card.name}</span>
-        </label>
-        <input
-          className="input is-small"
-          id={`quantity-${card.id}`}
-          min={0}
-          onChange={(event) => setTypedQuantity(event.target.value)}
-          step={1}
-          type="number"
-          value={quantity}
-        />
-      </div>
+      <input
+        aria-label={`Quantity for ${card.name}`}
+        className="input is-small"
+        min={0}
+        onChange={(event) => setTypedQuantity(event.target.value)}
+        step={1}
+        type="number"
+        value={quantity}
+      />
 
       {localError ? <p className="help is-danger">{localError}</p> : null}
 
-      <button className="button is-small is-primary" disabled={isSaving} type="submit">
-        <Save aria-hidden="true" size={16} />
-        {/* The card's name is read out, not shown: a result card is too narrow for it (#731). */}
-        <span>
-          {isSaving ? (
-            "Saving quantity"
-          ) : (
-            <>
-              Save<span className="is-sr-only"> {card.name} quantity</span>
-            </>
-          )}
-        </span>
+      <button aria-label={`Save ${card.name} quantity`} className="button is-small" disabled={isSaving} type="submit">
+        {isSaving ? "Saving" : "Save"}
       </button>
     </form>
   );
@@ -159,7 +143,7 @@ export function WeeklyAddAdjustmentControls({
   const [typedDelta, setTypedDelta] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const { confirmAction, confirmElements } = useConfirmAction();
+  const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
   const quantityDelta = Number(typedDelta);
 
   if (finishes.length === 0) {
@@ -205,36 +189,29 @@ export function WeeklyAddAdjustmentControls({
   }
 
   return (
-    <form className="psl-card-pool-controls" onSubmit={handleAdjust}>
+    <form className="psl-commissioner-pool-controls" onSubmit={handleAdjust}>
       {confirmElements}
       <FinishField card={card} finish={finish} finishes={finishes} onChange={setFinish} />
 
-      <div className="field">
-        <label className="label is-size-7" htmlFor={`quantity-change-${card.id}`}>
-          Quantity change<span className="is-sr-only"> for {card.name}</span>
-        </label>
-        <input
-          className="input is-small"
-          id={`quantity-change-${card.id}`}
-          onChange={(event) => setTypedDelta(event.target.value)}
-          step={1}
-          type="number"
-          value={typedDelta}
-        />
-      </div>
+      <input
+        aria-label={`Quantity change for ${card.name}`}
+        className="input is-small"
+        onChange={(event) => setTypedDelta(event.target.value)}
+        placeholder="Change"
+        step={1}
+        type="number"
+        value={typedDelta}
+      />
 
       {localError ? <p className="help is-danger">{localError}</p> : null}
 
-      <button className="button is-small is-primary" disabled={isSaving || quantityDelta === 0} type="submit">
-        <span>
-          {isSaving ? (
-            "Adjusting"
-          ) : (
-            <>
-              Adjust<span className="is-sr-only"> {card.name}</span>
-            </>
-          )}
-        </span>
+      <button
+        aria-label={`Adjust ${card.name}`}
+        className="button is-small"
+        disabled={isSaving || quantityDelta === 0}
+        type="submit"
+      >
+        {isSaving ? "Adjusting" : "Adjust"}
       </button>
     </form>
   );
@@ -252,25 +229,18 @@ function FinishField({
   onChange: (finish: CardFinish) => void;
 }) {
   return (
-    <div className="field">
-      <label className="label is-size-7" htmlFor={`finish-${card.id}`}>
-        Finish<span className="is-sr-only"> for {card.name}</span>
-      </label>
-      <div className="control">
-        <div className="select is-small is-fullwidth">
-          <select
-            id={`finish-${card.id}`}
-            onChange={(event) => onChange(event.target.value as CardFinish)}
-            value={finish}
-          >
-            {finishes.map((finishOption) => (
-              <option key={finishOption} value={finishOption}>
-                {formatFinish(finishOption)}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+    <div className="select is-small is-fullwidth">
+      <select
+        aria-label={`Finish for ${card.name}`}
+        onChange={(event) => onChange(event.target.value as CardFinish)}
+        value={finish}
+      >
+        {finishes.map((finishOption) => (
+          <option key={finishOption} value={finishOption}>
+            {formatFinish(finishOption)}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

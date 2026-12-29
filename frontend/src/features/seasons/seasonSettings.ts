@@ -18,6 +18,12 @@ export function formatLifecyclePhase(value: string): string {
     .join(" ");
 }
 
+// The same phase inside a line, "Regular season".
+export function formatPhase(phase: string): string {
+  const words = phase.replaceAll("_", " ");
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
 // A number field's value, or the fallback when it is blank, not a number or below min.
 export function numberField(value: string, fallback: number, min = 1): number {
   // Number("") is 0, which a pack box's min of 0 would keep (#642).

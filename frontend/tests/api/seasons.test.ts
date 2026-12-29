@@ -5,8 +5,8 @@ import {
   acceptSeasonInviteById,
   adjustDraftPlayoffSeeds,
   archiveNotification,
+  cancelSeason,
   cancelSeasonInvite,
-  cancelUpcomingSeason,
   confirmMatchResult,
   declineSeasonInvite,
   declineSeasonInviteById,
@@ -22,7 +22,6 @@ import {
   listNotifications,
   loadCatchUpStatus,
   loadCreateSeasonDefaults,
-  loadCommissionerSeasonFocus,
   listCommissionerUpcomingSeasons,
   loadMatchResult,
   loadMatchResultState,
@@ -44,7 +43,6 @@ import {
   publishSeasonSchedule,
   publishSeason,
   removeSeasonParticipant,
-  replaceDraftSchedule,
   reopenPlayoffBracket,
   resetMatchResult,
   resolveMatchResult,
@@ -545,26 +543,6 @@ afterEach(() => {
 });
 
 describe("season API", () => {
-  it("loads the Commissioner season focus through the scoped endpoint", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      jsonResponse({
-        focus: "upcoming",
-        season: (seasonEnvelope() as { season: unknown }).season
-      })
-    );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const result = await loadCommissionerSeasonFocus();
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/seasons/commissioner-focus",
-      expect.objectContaining({ credentials: "include" })
-    );
-    expect(result.focus).toBe("upcoming");
-    expect(result.season?.name).toBe("Friday Sealed");
-    expect(result.season?.currentUserRole).toBe("commissioner");
-  });
-
   it("loads Commissioner upcoming seasons and username-only invite candidates", async () => {
     const fetchMock = vi
       .fn()
@@ -1122,11 +1100,11 @@ describe("season API", () => {
     expect(await loadCatchUpStatus("season-1")).toEqual({ missingResults: [], missingWeeklyAdds: [] });
   });
 
-  it("cancels an upcoming season through the scoped lifecycle endpoint", async () => {
+  it("cancels a season through the scoped lifecycle endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-    await cancelUpcomingSeason("season-1");
+    await cancelSeason("season-1");
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/seasons/season-1/cancel",
@@ -1141,7 +1119,6 @@ describe("season API", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("published")))
-      .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope("draft")))
       .mockResolvedValueOnce(
@@ -1213,17 +1190,6 @@ describe("season API", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const published = await loadSeasonSchedule("season-1", "published");
-    await replaceDraftSchedule("season-1", {
-      byes: [],
-      matches: [
-        {
-          playerOneUserId: "user-1",
-          playerTwoUserId: "user-2",
-          roundNumber: 1
-        }
-      ],
-      replaceExisting: true
-    });
     await generateDraftSchedule("season-1", true);
     await shuffleDraftSchedule("season-1", true);
     const validation = await validateDraftSchedule("season-1");
@@ -1273,24 +1239,6 @@ describe("season API", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "/api/v1/seasons/season-1/schedule/draft",
-      expect.objectContaining({
-        body: JSON.stringify({
-          byes: [],
-          matches: [
-            {
-              player_one_user_id: "user-1",
-              player_two_user_id: "user-2",
-              round_number: 1
-            }
-          ],
-          replace_existing: true
-        }),
-        method: "PUT"
-      })
-    );
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      3,
       "/api/v1/seasons/season-1/schedule/draft/generate",
       expect.objectContaining({
         body: JSON.stringify({ replace_existing: true }),
@@ -1298,7 +1246,7 @@ describe("season API", () => {
       })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
-      4,
+      3,
       "/api/v1/seasons/season-1/schedule/draft/shuffle",
       expect.objectContaining({
         body: JSON.stringify({ replace_existing: true }),
@@ -1306,17 +1254,17 @@ describe("season API", () => {
       })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
-      5,
+      4,
       "/api/v1/seasons/season-1/schedule/draft/validation",
       expect.objectContaining({ credentials: "include" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
-      6,
+      5,
       "/api/v1/seasons/season-1/schedule/publish",
       expect.objectContaining({ method: "POST" })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
-      7,
+      6,
       "/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time",
       expect.objectContaining({
         body: JSON.stringify({ agreed_match_date: "2026-06-07", agreed_match_time_at: null }),
@@ -1324,7 +1272,7 @@ describe("season API", () => {
       })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
-      8,
+      7,
       "/api/v1/seasons/season-1/schedule/matches/match-1/main-table",
       expect.objectContaining({
         body: JSON.stringify({ is_main_table: true }),
@@ -1332,7 +1280,7 @@ describe("season API", () => {
       })
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
-      9,
+      8,
       "/api/v1/seasons/season-1/schedule/matches/match-1",
       expect.objectContaining({
         body: JSON.stringify({

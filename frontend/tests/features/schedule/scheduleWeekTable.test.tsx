@@ -1,12 +1,7 @@
-import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { SeasonSchedule } from "../../../src/api/seasons";
-import {
-  ScheduleWeekTable,
-  buildScheduleWeeks,
-  formatScheduleWeekLabel
-} from "../../../src/features/schedule/ScheduleWeekTable";
+import { buildScheduleWeeks, formatScheduleWeekLabel } from "../../../src/features/schedule/ScheduleWeekTable";
 
 describe("formatScheduleWeekLabel", () => {
   it("calls a regular-season round a Week and leaves playoff labels alone (#686)", () => {
@@ -29,13 +24,5 @@ describe("buildScheduleWeeks", () => {
     } as unknown as SeasonSchedule;
 
     expect(buildScheduleWeeks(schedule).map((week) => week.label)).toEqual(["Week 1", "Week 2"]);
-  });
-});
-
-describe("ScheduleWeekTable", () => {
-  it("says when there are no weeks (#686)", () => {
-    render(<ScheduleWeekTable disabled={false} onPageChange={() => {}} pageIndex={0} weeks={[]} />);
-
-    expect(screen.getByText("No weeks scheduled.")).toBeTruthy();
   });
 });

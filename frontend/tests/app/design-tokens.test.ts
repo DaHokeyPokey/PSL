@@ -74,19 +74,20 @@ function themes(): [string, Map<string, string>][] {
 }
 
 describe("design tokens (#699)", () => {
-  it("names the three font stacks from the mockups once and uses them for every font", () => {
+  it("names the font stacks from the mockups once and uses them for every font", () => {
     const root = cssRule(DARK_THEME);
     expect(root).toContain('--psl-font-display: "Cinzel", "Trajan Pro", Georgia, serif;');
     expect(root).toContain('--psl-font-body: "Cormorant Garamond", Georgia, serif;');
     expect(root).toContain('--psl-font-ui: Inter, "Segoe UI", system-ui, sans-serif;');
+    // Rules as they are typed (the Commissioner portal mockup's .ta, #722).
+    expect(root).toContain("--psl-font-mono: ui-monospace, Consolas, monospace;");
     expect(declarations(root, "font-family")).toEqual(["var(--psl-font-ui)"]);
 
     const hardCodedFamilies = cssRules()
       .filter((rule) => rule.selector !== "@font-face")
       .flatMap((rule) => declarations(rule.body, "font-family"))
-      .filter((family) => !/^(var\(--psl-font-(display|body|ui)\)|inherit)$/.test(family));
+      .filter((family) => !/^(var\(--psl-font-(display|body|ui|mono)\)|inherit)$/.test(family));
     expect(hardCodedFamilies).toEqual([]);
-    expect(appStyles).not.toContain("monospace");
   });
 
   it("gives the small stat, filter and date labels one size and letter spacing", () => {
@@ -96,13 +97,6 @@ describe("design tokens (#699)", () => {
     expect(root).toContain("--psl-label-tracking: 0.06em;");
 
     const labels = [
-      ".psl-commissioner-season-week-card span",
-      ".psl-commissioner-ops-item span,\n.psl-commissioner-dashboard-status dt,\n.psl-commissioner-season-metrics dt",
-      ".psl-current-season-stage span",
-      ".psl-current-season-timeline span",
-      ".psl-create-season-stage::before",
-      ".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span",
-      ".psl-upcoming-collapse-cell span",
       ".psl-season-info-item dt",
       ".psl-home-week-key h3",
       ".psl-profile-season-stat dt",
@@ -123,6 +117,7 @@ describe("design tokens (#699)", () => {
     // card labels are the small labels' size (#785).
     for (const [selector, size] of [
       [".psl-season-kicker", "var(--psl-label-size)"],
+      [".psl-commissioner-subhead", "var(--psl-section-cap-size)"],
       [".psl-profile-season-panel .psl-profile-season-kicker", "var(--psl-section-cap-size)"]
     ]) {
       const rule = cssRule(selector);
@@ -190,7 +185,7 @@ describe("design tokens (#699)", () => {
 
   it("keeps the shared focus ring on the edit toggles, also while the pointer is over them", () => {
     const toggleRules = cssRules().filter((rule) =>
-      /\.psl-(profile|profile-sidebar|upcoming-season)-edit-button(?![\w-])/.test(rule.selector)
+      /\.psl-(profile|profile-sidebar)-edit-button(?![\w-])/.test(rule.selector)
     );
     expect(toggleRules.length).toBeGreaterThan(0);
     for (const rule of toggleRules) {
@@ -340,15 +335,25 @@ describe("mockup fonts and buttons (#784)", () => {
     ".psl-profile-sidebar-item", // the profile's side navigation (Profile redesign, #707)
     ".psl-filter-dropdown-trigger", // a select field (the mockups' .field.select)
     ".psl-filter-clear-option", // a dropdown menu's Clear row
-    ".psl-create-season-set-option", // a dropdown menu's set row
-    ".psl-set-filter-expand", // a set group's disclosure arrow
-    ".psl-create-season-check-go" // a checklist row's link
+    ".psl-set-filter-expand" // a set group's disclosure arrow
   ];
 
   function renderButtons(markup: string): (id: string) => Element {
     document.body.innerHTML = markup;
     return (id) => document.getElementById(id)!;
   }
+
+  it("keeps no style for a season page or portal piece that no page draws (#722)", () => {
+    const drawn = new Set(sourceFiles().flatMap((file) => readFileSync(file, "utf-8").match(/psl-[\w-]+/g) ?? []));
+    const styled = new Set(
+      [...appStyles.matchAll(/\.(psl-(?:commissioner|upcoming|create-season|current-season|card-pool|inline-search)[\w-]*)/g)].map(
+        ([, name]) => name
+      )
+    );
+    expect([...styled].filter((name) => !drawn.has(name))).toEqual([]);
+    // Nor a portal class name without a style.
+    expect([...drawn].filter((name) => name.startsWith("psl-commissioner-") && !styled.has(name))).toEqual([]);
+  });
 
   it("loads Cinzel from 400 to 900, both faces, and Cormorant from 300 to 700, as the mockups do", () => {
     const faces = cssRules().filter((rule) => rule.selector === "@font-face");
@@ -376,11 +381,8 @@ describe("mockup fonts and buttons (#784)", () => {
     // [selector, weight, size]: no weight leaves the element's own; no size leaves the rule's size unchecked.
     const fontRules: [string, string | undefined, string | undefined][] = [
       // Labels and kickers, like the mockups' .mcard .k and .hm-k: Cinzel regular.
-      [".psl-current-season-stage span", "400", "var(--psl-label-size)"],
-      [".psl-current-season-timeline span", "400", "var(--psl-label-size)"],
-      [".psl-create-season-stage::before", "400", "var(--psl-label-size)"],
-      [".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span", "400", "var(--psl-label-size)"],
       [".psl-season-kicker", "400", "var(--psl-label-size)"],
+      [".psl-commissioner-subhead", "400", "var(--psl-section-cap-size)"],
       // The Admin mockup's .blk h4 and the Edit roles popover's h5 (#712).
       [".psl-admin-cap", "600", "var(--psl-section-cap-size)"],
       [".psl-admin-popover h5", "700", "0.8125rem"],
@@ -590,14 +592,11 @@ describe("mockup fonts and buttons (#784)", () => {
       <select class="psl-vault-inline-select psl-vault-order-select" id="sort"></select>
       <select class="psl-vault-inline-select psl-vault-page-size-select" id="show"></select>
       <select class="select psl-vault-inline-select psl-active-deck-switch" id="deck"></select>
-      <div class="field psl-create-season-field"><div class="psl-filter-dropdown">
-        <button class="button psl-filter-dropdown-trigger psl-create-season-set-trigger has-selection" id="sets" type="button">
-          <span>Foundations (FDN)</span>
-        </button>
+      <div class="psl-commissioner-field"><div class="psl-filter-dropdown">
+        <button class="psl-set-picker-trigger" id="sets" type="button"><span>Foundations (FDN)</span></button>
         <div class="psl-filter-dropdown-menu"><div class="control psl-set-filter-search"><input class="input" id="set-search" /></div></div>
       </div></div>
-      <div class="psl-create-season-select-field"><div class="select"><select id="season-select"></select></div></div>
-      <div class="psl-commissioner-dashboard-match-edit"><select id="match-edit"></select></div>
+      <div class="psl-commissioner-field"><div class="select"><select id="season-select"></select></div></div>
       <label class="psl-admin-toolbar-field"><input class="input" id="invite-email" /></label>
       <span class="select psl-admin-module-field"><select id="module"></select></span>
       <div class="psl-sandbox-toolbar"><div class="select"><select id="sandbox"></select></div></div>

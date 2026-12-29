@@ -3416,16 +3416,16 @@ describe("AppShell", () => {
     expect(cssRule(".psl-home-band-eyebrow")).toContain("color: var(--accent-gold);");
     expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
     // A checkbox's label in a list is its 36px target; the menus holding them scroll past 18rem.
-    expect(
-      cssRule(".psl-filter-option,\n.psl-deck-library-columns-menu .checkbox,\n.psl-upcoming-candidate-select")
-    ).toContain("min-block-size: var(--control-size);");
+    expect(cssRule(".psl-filter-option,\n.psl-deck-library-columns-menu .checkbox")).toContain(
+      "min-block-size: var(--control-size);"
+    );
     expect(cssRule(".psl-filter-option")).not.toContain("min-height");
     expect(cssRule(".psl-filter-dropdown-menu")).toContain("max-height: 18rem;\n  padding: 0.5rem;\n  overflow: auto;");
     expect(cssRule(".psl-deck-library-columns-menu")).toContain("max-height: 18rem;\n  overflow: auto;");
     // A row checkbox with no label text gets a 36px label around its 24px box; its cell drops its vertical padding.
-    expect(
-      cssRule(".psl-commissioner-main-table-checkbox,\n.psl-row-checkbox")
-    ).toContain("min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);");
+    expect(cssRule(".psl-row-checkbox")).toContain(
+      "min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);"
+    );
     // The icon-only role delete looks off when disabled, without write access (#720); a role chip's remove is a whole
     // chip, the shared button disabled look (#712).
     expect(cssRule(".psl-admin-role-delete:disabled")).toContain("color: var(--text-disabled);\n  cursor: not-allowed;");

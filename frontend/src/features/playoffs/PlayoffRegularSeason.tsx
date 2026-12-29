@@ -6,6 +6,7 @@ import { scoreText, winnerFirstScore } from "../../app/matchScore";
 import { playerName } from "../../app/playerName";
 import { WeekPicker } from "../../components/WeekPicker";
 import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
+import { SeasonInfoList } from "../seasons/SeasonInfoList";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 
 // The frozen regular season: one table with each player's seed, and the results one week at a time (#746).
@@ -20,12 +21,14 @@ export function PlayoffRegularSeason({
 }) {
   const { season } = snapshot;
   const facts = [
-    ["Regular season", formatShortRange(season.seasonStartDate, season.seasonEndDate) ?? "Not set"],
-    ["Weeks start", formatLifecyclePhase(season.weekStartDay)],
-    [
-      "Finalized",
-      season.regularSeasonFinalizedAt ? formatMatchMoment(season.regularSeasonFinalizedAt, "dateTime") : "Not captured"
-    ]
+    { label: "Regular season", value: formatShortRange(season.seasonStartDate, season.seasonEndDate) ?? "Not set" },
+    { label: "Weeks start", value: formatLifecyclePhase(season.weekStartDay) },
+    {
+      label: "Finalized",
+      value: season.regularSeasonFinalizedAt
+        ? formatMatchMoment(season.regularSeasonFinalizedAt, "dateTime")
+        : "Not captured"
+    }
   ];
   return (
     <div className="psl-playoff-regular">
@@ -73,14 +76,7 @@ export function PlayoffRegularSeason({
             ))}
           </tbody>
         </table>
-        <dl className="psl-season-info-grid">
-          {facts.map(([name, value]) => (
-            <div className="psl-season-info-item" key={name}>
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <SeasonInfoList rows={facts} />
       </section>
       <WeekResults snapshot={snapshot} />
     </div>

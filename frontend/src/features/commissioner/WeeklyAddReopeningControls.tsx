@@ -13,6 +13,7 @@ import { LoadError } from "../../components/LoadError";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
+import { SelectField } from "./SeasonSettingsFields";
 
 // Card pool corrections → Reopen a Weekly Add (#871): opens a closed week again for the chosen player, and lists the
 // season's reopened weeks with a Close for each.
@@ -110,93 +111,90 @@ export function WeeklyAddReopeningControls({
 
   return (
     <>
-      {ownerNeedsAdmin ? (
-        <p className="help">Only an admin can reopen or close a commissioner&apos;s Weekly Add.</p>
-      ) : null}
-      {owner && weekNumber !== null ? (
-        <div className="psl-inline-search">
-          <div className="field is-flex-grow-1">
-            <label className="label" htmlFor="weekly-add-reopen-week">
-              Closed week
-            </label>
-            <div className="control">
-              <div className="select is-fullwidth">
-                <select
-                  id="weekly-add-reopen-week"
-                  onChange={(event) => setChosenWeek(Number(event.target.value))}
-                  value={weekNumber}
-                >
-                  {lockedWeeks?.map((week) => (
-                    <option key={week} value={week}>
-                      {weeklyAddWeekLabel(week)}
-                    </option>
-                  ))}
-                </select>
-              </div>
+      {ownerNeedsAdmin || (owner && lockedWeeks) ? (
+        <div className="psl-commissioner-form">
+          {ownerNeedsAdmin ? (
+            <p className="help">Only an admin can reopen or close a commissioner&apos;s Weekly Add.</p>
+          ) : null}
+          {owner && weekNumber !== null ? (
+            <div className="psl-commissioner-search">
+              <SelectField
+                label="Closed week"
+                onChange={(week) => setChosenWeek(Number(week))}
+                options={(lockedWeeks ?? []).map((week) => ({ label: weeklyAddWeekLabel(week), value: String(week) }))}
+                value={String(weekNumber)}
+              />
+              <button
+                className="button is-primary"
+                onClick={() => handleReopen(owner.user.id, playerName(owner.user), weekNumber)}
+                type="button"
+              >
+                Reopen week
+              </button>
             </div>
-          </div>
-          <div className="field psl-inline-search-action">
-            <button
-              className="button is-primary"
-              onClick={() => handleReopen(owner.user.id, playerName(owner.user), weekNumber)}
-              type="button"
-            >
-              Reopen week
-            </button>
-          </div>
+          ) : null}
+          {owner && lockedWeeks?.length === 0 ? <p>{playerName(owner.user)} has no closed week to reopen.</p> : null}
         </div>
       ) : null}
-      {owner && lockedWeeks?.length === 0 ? <p>{playerName(owner.user)} has no closed week to reopen.</p> : null}
 
-      <h4 className="title is-6" id="weekly-add-reopenings-heading" ref={headingRef} tabIndex={-1}>
+      <h4 className="psl-commissioner-subhead" id="weekly-add-reopenings-heading" ref={headingRef} tabIndex={-1}>
         Reopened weeks
       </h4>
       {loaded?.lists === null ? (
         <LoadError
-          message="We could not load the closed and reopened weeks."
+          message="The closed and reopened weeks couldn't be loaded."
           onRetry={() => setReloads((count) => count + 1)}
         />
       ) : null}
-      {reopenings?.length === 0 ? <p>No week is reopened in this season.</p> : null}
+      {reopenings?.length === 0 ? <p className="psl-season-empty">No week is reopened in this season.</p> : null}
       {reopenings && reopenings.length > 0 ? (
-        <div className="table-container">
-          <table aria-labelledby="weekly-add-reopenings-heading" className="table is-fullwidth">
-            <thead>
-              <tr>
-                <th>Player</th>
-                <th>Week</th>
-                <th>Reopened</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {reopenings.map((reopening) => {
-                const name = playerName(reopening.owner);
-                const label = weeklyAddWeekLabel(reopening.weekNumber);
-                return (
-                  <tr key={`${reopening.owner.id}:${reopening.weekNumber}`}>
-                    <td>{name}</td>
-                    <td>{label}</td>
-                    <td>{formatLogTime(reopening.reopenedAt)}</td>
-                    <td>
-                      {needsAdmin(reopening.owner.id) ? (
-                        "Admin only"
-                      ) : (
-                        <button
-                          aria-label={`Close ${label} for ${name}`}
-                          className="button is-small"
-                          onClick={() => handleClose(reopening.owner.id, name, reopening.weekNumber)}
-                          type="button"
-                        >
-                          Close
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="psl-season-table-wrap">
+          <div className="table-container">
+            <table
+              aria-labelledby="weekly-add-reopenings-heading"
+              className="table is-fullwidth psl-season-table is-tight"
+            >
+              <thead>
+                <tr>
+                  <th className="psl-season-player-cell" scope="col">
+                    Player
+                  </th>
+                  <th scope="col">Week</th>
+                  <th scope="col">Reopened</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reopenings.map((reopening) => {
+                  const name = playerName(reopening.owner);
+                  const label = weeklyAddWeekLabel(reopening.weekNumber);
+                  return (
+                    <tr key={`${reopening.owner.id}:${reopening.weekNumber}`}>
+                      <th className="psl-season-player-cell" scope="row">
+                        {name}
+                      </th>
+                      <td>{label}</td>
+                      <td>{formatLogTime(reopening.reopenedAt)}</td>
+                      <td>
+                        {needsAdmin(reopening.owner.id) ? (
+                          "Admin only"
+                        ) : (
+                          <button
+                            aria-label={`Close ${label} for ${name}`}
+                            className="button is-small"
+                            onClick={() => handleClose(reopening.owner.id, name, reopening.weekNumber)}
+                            type="button"
+                          >
+                            Close
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       ) : null}
       {confirmElements}
