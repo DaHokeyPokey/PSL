@@ -12847,6 +12847,18 @@ describe("match page redesign (#733)", () => {
       ]
     ];
 
+    // How this tab hears its own announcements: on BroadcastChannel, or through the storage fallback without it.
+    const TAB_CHANNELS: Array<[string, () => void]> = [
+      ["on BroadcastChannel", () => undefined],
+      [
+        "without BroadcastChannel",
+        () => {
+          vi.stubGlobal("BroadcastChannel", undefined);
+          onTestFinished(() => void vi.unstubAllGlobals());
+        }
+      ]
+    ];
+
     // From now on, requests with this method wait. The returned call lets them answer and, inside act, waits for their
     // answers and for the page to read them.
     function holdRequests(method: string): () => Promise<void> {
@@ -12999,7 +13011,8 @@ describe("match page redesign (#733)", () => {
       expect(within(await findLeaveDialog()).getByText("You have an unsaved agreed time. Leave without saving?")).toBeTruthy();
     });
 
-    it("shows the saved time on the first match when the player came back to it before its save answered", async () => {
+    it.each(TAB_CHANNELS)("shows the saved time on the first match when the player came back to it before its save answered, %s", async (_, setUpChannel) => {
+      setUpChannel();
       let firstMatchAgreedAt = "2026-06-07T20:00:00Z";
       answerMatchPage({
         onRequest: (method, path) =>
@@ -13079,7 +13092,8 @@ describe("match page redesign (#733)", () => {
         expect(screen.queryByText("Result confirmed.")).toBeNull();
       });
 
-      it("shows the confirmed result on the first match when the player came back to it before the confirm answered", async () => {
+      it.each(TAB_CHANNELS)("shows the confirmed result on the first match when the player came back to it before the confirm answered, %s", async (_, setUpChannel) => {
+        setUpChannel();
         answerWithPendingEntry();
         const letConfirmAnswer = holdRequests("POST");
         const user = userEvent.setup();

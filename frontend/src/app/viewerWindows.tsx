@@ -91,8 +91,6 @@ export const OPENER_UNREACHABLE = "Couldn't reach the PSL page that opened this 
 // Tells every other open PSL page and window that something changed, and with alsoThisPage this page too: for a change
 // whose own view went away meanwhile, so a newer one here hears it (#881). Never throws: false means the message could
 // not go out (no BroadcastChannel and storage refused it, full or denied).
-// shortcut: without BroadcastChannel this page never hears it (no storage event fires on its own page); dispatch it
-// here too if such browsers matter.
 export function announce(message: PslAnnouncement, { alsoThisPage = false }: { alsoThisPage?: boolean } = {}): boolean {
   const sent = { ...message, from: alsoThisPage ? null : PAGE_ID };
   try {
@@ -103,8 +101,13 @@ export function announce(message: PslAnnouncement, { alsoThisPage = false }: { a
       return true;
     }
     // Without BroadcastChannel, setting the key fires the storage event in the other pages; removing it stores nothing.
-    localStorage.setItem(CHANNEL_NAME, JSON.stringify(sent));
+    const stored = JSON.stringify(sent);
+    localStorage.setItem(CHANNEL_NAME, stored);
     localStorage.removeItem(CHANNEL_NAME);
+    // The page that set the key never gets that event, so it gets its own copy, once.
+    if (alsoThisPage) {
+      window.dispatchEvent(new StorageEvent("storage", { key: CHANNEL_NAME, newValue: stored }));
+    }
     return true;
   } catch {
     return false;

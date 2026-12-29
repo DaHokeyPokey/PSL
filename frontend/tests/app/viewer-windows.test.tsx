@@ -374,6 +374,22 @@ describe("announcements", () => {
     setItem.mockRestore();
   });
 
+  it("reach the page that sent them once without BroadcastChannel when asked, and still not otherwise (#881)", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const received = vi.fn();
+    render(<Listener onAnnouncement={received} />);
+
+    announce({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" }, { alsoThisPage: true });
+    announce({ type: "vault-changed" });
+    // Anything still on its way lands before this timer runs.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(received.mock.calls).toEqual([
+      [expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" })]
+    ]);
+    expect(localStorage.getItem("psl")).toBeNull();
+  });
+
   it("say whether they went out, and never throw when storage refuses them", () => {
     expect(announce({ type: "vault-changed" })).toBe(true);
 
