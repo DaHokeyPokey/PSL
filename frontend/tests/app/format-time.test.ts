@@ -10,10 +10,12 @@ import {
   formatLocalDate,
   formatOptionalDate,
   formatLogTime,
+  formatMatchMoment,
   formatMatchTime,
   formatNearbyDate,
   formatRelativeTime,
   formatShortDate,
+  formatShortRange,
   leagueTime,
   setViewerTimeZone,
   timeZoneLabel,
@@ -49,6 +51,26 @@ describe("optional dates and date ranges", () => {
     expect(formatDateRange("2026-06-06", "2026-08-29")).toBe("Sat, Jun 6, 2026 to Sat, Aug 29, 2026");
     expect(formatDateRange(null, "2026-08-29")).toBe("Not set to Sat, Aug 29, 2026");
     expect(formatDateRange("2026-09-05", null, "TBD")).toBe("Sat, Sep 5, 2026 to TBD");
+  });
+
+  it("writes a short range with a dash, a start alone as From, and nothing without a start", () => {
+    expect(formatShortRange("2026-06-06", "2026-08-29")).toBe("Jun 6 – Aug 29");
+    expect(formatShortRange("2026-06-06", null)).toBe("From Jun 6");
+    expect(formatShortRange(null, "2026-08-29")).toBeNull();
+  });
+});
+
+// The playoff page writes a moment's day without its weekday (#746).
+describe("formatMatchMoment", () => {
+  it.each([
+    ["date", "Dec 5"],
+    ["dateTime", "Dec 5, 9:00 PM"],
+    ["day", "Sat, Dec 5"],
+    ["dayTime", "Sat, Dec 5, 9:00 PM"],
+    ["time", "9:00 PM"],
+    ["weekdayTime", "Sat, 9:00 PM"]
+  ] as const)("writes a moment's %s as %s", (parts, text) => {
+    expect(plain(formatMatchMoment(WINTER, parts))).toBe(text);
   });
 });
 

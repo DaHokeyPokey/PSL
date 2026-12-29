@@ -103,7 +103,6 @@ describe("design tokens (#699)", () => {
       ".psl-upcoming-queue-stage span,\n.psl-upcoming-queue-metrics span",
       ".psl-upcoming-collapse-cell span",
       ".psl-season-info-item dt",
-      ".psl-playoff-matchup-label",
       ".psl-admin-role-summary dt",
       ".psl-admin-health-card > span",
       ".psl-home-week-key h3",
@@ -603,7 +602,6 @@ describe("mockup fonts and buttons (#784)", () => {
       </div></div>
       <div class="psl-create-season-select-field"><div class="select"><select id="season-select"></select></div></div>
       <div class="psl-commissioner-dashboard-match-edit"><select id="match-edit"></select></div>
-      <div class="psl-playoff-week-select"><div class="select"><select id="week"></select></div></div>
       <div class="psl-admin-member-role-control"><div class="select"><select id="role"></select></div></div>
       <div class="psl-sandbox-toolbar"><div class="select"><select id="sandbox"></select></div></div>
       <input class="input psl-profile-sidebar-input" id="username" />

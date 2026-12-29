@@ -57,13 +57,14 @@ import { appNow } from "../../app/sandboxClock";
 import { announce, openViewerWindow, useAnnouncements } from "../../app/viewerWindows";
 import { playerName } from "../../app/playerName";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
-import { ShortOnPhones } from "../../components/ShortOnPhones";
+import { type Step, Steps } from "../../components/Steps";
 import { CANNOT_UNDO, type ConfirmActionRequest, type useConfirmAction } from "../../components/useConfirmAction";
 import { useIsPhone } from "../../components/useIsPhone";
 import { useTimerAt } from "../../components/useTimerAt";
 import { type OtherPlayer, describeEntryOpening, describeZones, othersTimes, zonesMoment } from "../schedule/agreedTime";
 import { AgreedTimeCard, type AgreedTimeForm, MatchTimePicker } from "../schedule/MatchTimePicker";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { pendingEntry } from "./matchStep";
 import { ResultDeckCurrentName } from "./ResultDeckName";
 import { SubmittedDeckModal } from "./SubmittedDeckModal";
 
@@ -1139,7 +1140,7 @@ function MatchSteps({ view }: { view: MatchView }) {
   const confirmer = confirmerId === currentUserId ? "You" : confirmerId ? playerNameById(match, confirmerId) : "They";
   const settledAt = confirmation?.submittedAt ?? result?.resolvedAt ?? null;
 
-  const steps: Array<{ long: string; note: string; short: string; state: "done" | "now" | "bad" | "" }> = [
+  const steps: Step[] = [
     { long: "Agree a time", note: agreed ?? "Not set yet", short: "Time", state: agreed ? "done" : "now" },
     {
       long: "Play",
@@ -1182,25 +1183,7 @@ function MatchSteps({ view }: { view: MatchView }) {
           }
   ];
 
-  return (
-    <ol aria-label="Steps" className="psl-match-steps">
-      {steps.map((step, index) => (
-        <li
-          aria-current={step.state === "now" ? "step" : undefined}
-          className={step.state ? `is-${step.state}` : undefined}
-          key={step.short}
-        >
-          <i aria-hidden="true">{step.state === "done" ? "✓" : index + 1}</i>
-          <span>
-            <b>
-              <ShortOnPhones short={step.short}>{step.long}</ShortOnPhones>
-            </b>
-            <small>{step.note}</small>
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
+  return <Steps steps={steps} />;
 }
 
 // The next step's panel around a player's time picker.
@@ -2744,13 +2727,6 @@ function submissionScore(match: ScheduleMatch, submission: ResultSubmission): { 
 function formatEntryOutcome(match: ScheduleMatch, entry: ResultSubmission): string {
   const score = submissionScore(match, entry);
   return score ? `${score.winner} won ${score.score}` : "No score";
-}
-
-// The unanswered entry of a pending result, which the other player confirms or disputes (#498).
-function pendingEntry(result: MatchResult | null): ResultSubmission | undefined {
-  return result?.status === "pending"
-    ? result.submissions.find((submission) => submission.kind === "entry")
-    : undefined;
 }
 
 function entryScoreChoice(entry: ResultSubmission): ScoreChoice {

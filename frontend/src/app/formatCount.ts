@@ -8,3 +8,10 @@ export function formatCount(count: number): string {
 export function countLabel(count: number, noun: string, plural = `${noun}s`): string {
   return `${formatCount(count)} ${count === 1 ? noun : plural}`;
 }
+
+const ORDINAL_SUFFIXES: Partial<Record<Intl.LDMLPluralRule, string>> = { few: "rd", one: "st", two: "nd" };
+
+// 1st, 2nd, 3rd, 4th.
+export function ordinal(value: number): string {
+  return `${value}${ORDINAL_SUFFIXES[new Intl.PluralRules("en", { type: "ordinal" }).select(value)] ?? "th"}`;
+}

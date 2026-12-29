@@ -30,8 +30,12 @@ export function formatMatchTime(value: string | Date, dateTimeSeparator?: string
 }
 
 // Where the Match page shows less than a match time, without the zone (#792): its day, "Sat, Dec 5"; its time, "9:00 PM";
-// both, "Sat, Dec 5, 9:00 PM"; or a time this week, "Sat, 9:00 PM".
-export function formatMatchMoment(value: string | Date, parts: "day" | "dayTime" | "time" | "weekdayTime"): string {
+// both, "Sat, Dec 5, 9:00 PM"; or a time this week, "Sat, 9:00 PM". The playoff page leaves the weekday out too (#746):
+// "Dec 5" and "Dec 5, 9:00 PM".
+export function formatMatchMoment(
+  value: string | Date,
+  parts: "date" | "dateTime" | "day" | "dayTime" | "time" | "weekdayTime"
+): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return String(value);
@@ -42,8 +46,12 @@ export function formatMatchMoment(value: string | Date, parts: "day" | "dayTime"
   if (parts === "time") {
     return time;
   }
-  const day = format(parts === "weekdayTime" ? { weekday: "short" } : { day: "numeric", month: "short", weekday: "short" });
-  return parts === "day" ? day : `${day}, ${time}`;
+  const day = format(
+    parts === "weekdayTime"
+      ? { weekday: "short" }
+      : { day: "numeric", month: "short", weekday: parts === "date" || parts === "dateTime" ? undefined : "short" }
+  );
+  return parts === "date" || parts === "day" ? day : `${day}, ${time}`;
 }
 
 // Logs and records: "Dec 5, 2026, 9:00 PM EST".
@@ -202,6 +210,14 @@ export function formatOptionalDate(value: string | null, unset = "Not set"): str
 // "Sat, Jun 6, 2026 to Sat, Aug 29, 2026", on every page that shows a range.
 export function formatDateRange(start: string | null, end: string | null, unset = "Not set"): string {
   return `${formatOptionalDate(start, unset)} to ${formatOptionalDate(end, unset)}`;
+}
+
+// "Jun 6 – Aug 29", or "From Jun 6" with no end; null with no start.
+export function formatShortRange(start: string | null, end: string | null): string | null {
+  if (!start) {
+    return null;
+  }
+  return end ? `${formatShortDate(start)} – ${formatShortDate(end)}` : `From ${formatShortDate(start)}`;
 }
 
 function formatCalendarDate(value: string, format: Intl.DateTimeFormat): string {

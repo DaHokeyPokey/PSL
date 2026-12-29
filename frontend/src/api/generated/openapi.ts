@@ -3311,18 +3311,26 @@ export interface components {
             match_id: string | null;
             /** Match Number */
             match_number: number;
+            /** Player One Game Wins */
+            player_one_game_wins?: number | null;
             /** Player One Seed Number */
             player_one_seed_number: number | null;
             /** Player One User Id */
             player_one_user_id: string | null;
+            /** Player Two Game Wins */
+            player_two_game_wins?: number | null;
             /** Player Two Seed Number */
             player_two_seed_number: number | null;
             /** Player Two User Id */
             player_two_user_id: string | null;
             /** Result Status */
             result_status?: string | null;
+            /** Round End Date */
+            round_end_date?: string | null;
             /** Round Number */
             round_number: number;
+            /** Round Start Date */
+            round_start_date?: string | null;
             /** Winner Place */
             winner_place: number | null;
             /** Winner To Match Id */

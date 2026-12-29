@@ -408,7 +408,11 @@ function playoffBracketEnvelope(status: "draft" | "finalized" | "published" = "p
           winner_to_match_id: "playoff-match-5",
           winner_to_slot: "player_one",
           loser_to_match_id: null,
-          loser_to_slot: null
+          loser_to_slot: null,
+          player_one_game_wins: 2,
+          player_two_game_wins: 1,
+          round_start_date: "2026-09-05",
+          round_end_date: "2026-09-11"
         },
         {
           id: "playoff-match-5",
@@ -1700,6 +1704,19 @@ describe("season API", () => {
       playerOneUsername: "commish",
       resultStatus: "confirmed",
       roundLabel: "Week 1"
+    });
+    // Its first match's games won and the days of its round (#746); null where the server knows none.
+    expect(bracket.matches[0]).toMatchObject({
+      playerOneGameWins: 2,
+      playerTwoGameWins: 1,
+      roundEndDate: "2026-09-11",
+      roundStartDate: "2026-09-05"
+    });
+    expect(bracket.matches[1]).toMatchObject({
+      playerOneGameWins: null,
+      playerTwoGameWins: null,
+      roundEndDate: null,
+      roundStartDate: null
     });
     // The snapshot's stored players, so its match lines can show display names (#496).
     expect(snapshot.participants).toEqual([
