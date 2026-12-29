@@ -390,6 +390,27 @@ describe("announcements", () => {
     expect(localStorage.getItem("psl")).toBeNull();
   });
 
+  it("still reach the page that sent them when asked while storage refuses them, and say the others missed it (#881)", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    });
+    onTestFinished(() => setItem.mockRestore());
+    const received = vi.fn();
+    render(<Listener onAnnouncement={received} />);
+
+    expect(
+      announce({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" }, { alsoThisPage: true })
+    ).toBe(false);
+    expect(announce({ type: "vault-changed" })).toBe(false);
+    // Anything still on its way lands before this timer runs.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(received.mock.calls).toEqual([
+      [expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" })]
+    ]);
+  });
+
   it("say whether they went out, and never throw when storage refuses them", () => {
     expect(announce({ type: "vault-changed" })).toBe(true);
 

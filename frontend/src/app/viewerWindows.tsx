@@ -100,14 +100,15 @@ export function announce(message: PslAnnouncement, { alsoThisPage = false }: { a
       channel.close();
       return true;
     }
-    // Without BroadcastChannel, setting the key fires the storage event in the other pages; removing it stores nothing.
+    // Without BroadcastChannel the page that sets the key never gets its storage event, so it gets its own copy, once,
+    // before storage can refuse the key.
     const stored = JSON.stringify(sent);
-    localStorage.setItem(CHANNEL_NAME, stored);
-    localStorage.removeItem(CHANNEL_NAME);
-    // The page that set the key never gets that event, so it gets its own copy, once.
     if (alsoThisPage) {
       window.dispatchEvent(new StorageEvent("storage", { key: CHANNEL_NAME, newValue: stored }));
     }
+    // Setting the key fires the storage event in the other pages; removing it stores nothing.
+    localStorage.setItem(CHANNEL_NAME, stored);
+    localStorage.removeItem(CHANNEL_NAME);
     return true;
   } catch {
     return false;
