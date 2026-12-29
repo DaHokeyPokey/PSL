@@ -378,6 +378,7 @@ export function UpcomingSeasonsPage({
 
       <SaveChangesDialog
         error={saveSettingsError}
+        isDirty={isDirty}
         isOpen={isSaveDialogOpen}
         isSaving={isSavingSettings}
         isWaiting={isSaveWaiting}
@@ -921,6 +922,7 @@ async function loadOptionalSchedule(
 
 function SaveChangesDialog({
   error,
+  isDirty,
   isOpen,
   isSaving,
   isWaiting,
@@ -930,6 +932,8 @@ function SaveChangesDialog({
   seasonName
 }: {
   error: string | null;
+  // False once a lock leaves nothing to save, so Save stays off under its explanation (AID-889).
+  isDirty: boolean;
   isOpen: boolean;
   isSaving: boolean;
   // The schedule check holds an edit, so Save waits for its answer.
@@ -949,7 +953,12 @@ function SaveChangesDialog({
           <button className="button" disabled={isSaving} onClick={onDiscard} type="button">
             Discard changes
           </button>
-          <button className="button is-primary" disabled={isSaving || isWaiting} onClick={onConfirm} type="button">
+          <button
+            className="button is-primary"
+            disabled={isSaving || isWaiting || !isDirty}
+            onClick={onConfirm}
+            type="button"
+          >
             {isSaving ? "Saving" : "Save changes"}
           </button>
         </>

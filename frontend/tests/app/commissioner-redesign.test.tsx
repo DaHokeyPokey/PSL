@@ -2097,6 +2097,13 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
           expect.objectContaining({ include_commissioner_as_member: included, season_pack_count: 16 })
         )
       );
+      if (packs === null) {
+        // Only the inclusion was edited, so nothing is left to save: Save stays off under the explanation (AID-889).
+        const save = within(dialog).getByRole("button", { name: "Save changes" }) as HTMLButtonElement;
+        expect([save.disabled, within(dialog).getByRole("alert").textContent]).toEqual([true, message]);
+        await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("dialog", { name: "Save Upcoming Season changes" })).toBeNull();
+      }
     }
   );
 
