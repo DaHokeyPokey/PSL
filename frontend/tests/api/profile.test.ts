@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   loadProfile,
+  loadProfileSeason,
+  loadProfileSeasonDecks,
   loadProfileVault,
   removeProfileAvatar,
   saveProfileVault,
@@ -247,6 +249,7 @@ describe("profile API", () => {
         ],
         current_streak_result: "L",
         current_streak: 1,
+        best_win_streak: 3,
         trend: [
           {
             round_label: "Week 1",
@@ -309,6 +312,7 @@ describe("profile API", () => {
       ],
       currentStreakResult: "L",
       currentStreak: 1,
+      bestWinStreak: 3,
       trend: [
         {
           roundLabel: "Week 1",
@@ -337,6 +341,175 @@ describe("profile API", () => {
 
     globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
     expect((await loadProfile()).currentSeason.runningSeasonName).toBeNull();
+  });
+
+  // The Season tab's strips (#707): the packs as numbers for the meter, and the player limit.
+  it("reads the pack counts as numbers beside the preformatted Packs remaining", async () => {
+    const envelope = profileEnvelope() as { profile: { current_season: Record<string, unknown> } };
+    Object.assign(envelope.profile.current_season, {
+      participant_limit: 9,
+      remaining_packs: 7,
+      remaining_cards: 104,
+      season_pack_count: 15
+    });
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+
+    expect((await loadProfile()).currentSeason).toMatchObject({
+      participantLimit: 9,
+      remainingPacks: 7,
+      remainingCards: 104,
+      seasonPackCount: 15
+    });
+
+    globalThis.fetch = vi.fn(async () => jsonResponse(profileEnvelope())) as unknown as typeof fetch;
+    expect((await loadProfile()).currentSeason).toMatchObject({
+      remainingPacks: null,
+      remainingCards: null,
+      seasonPackCount: null
+    });
+  });
+
+  it("loads one of the player's seasons for the Season tab (#707)", async () => {
+    const stats = {
+      matches_played: 10,
+      match_wins: 7,
+      match_losses: 3,
+      game_wins: 14,
+      game_losses: 9,
+      match_win_rate: "70%",
+      game_win_rate: "61%",
+      last_played_at: "2026-10-24T20:00:00Z"
+    };
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        season: {
+          season_id: "season-3",
+          season_name: "Season 3",
+          allowed_set: { id: "set-dsk", code: "dsk", name: "Duskmourn" },
+          allowed_set_display: "Duskmourn (DSK)",
+          final_standing: "2nd of 9",
+          playoff_result: "Runner-up",
+          pool_cards: 224,
+          season_pack_count: 15,
+          season_progress: {
+            matches: [],
+            current_streak_result: "L",
+            current_streak: 1,
+            best_win_streak: 4,
+            trend: [],
+            record: stats,
+            current_deck: null,
+            pool_progress: null
+          },
+          decks_used: [
+            {
+              deck_id: "deck-night",
+              season_id: "season-3",
+              season_name: "Season 3",
+              name: "Night Shift (week 2 build)",
+              played_as: "Selesnya go-wide",
+              representative_card: { name: "Lightning Bolt", image_uris: { art_crop: "https://img/art.jpg" } },
+              stats,
+              matches: [
+                {
+                  match_id: "match-1",
+                  week_number: 1,
+                  is_playoff: false,
+                  opponent_display_name: "Crusher",
+                  won: true,
+                  game_wins: 2,
+                  game_losses: 0,
+                  played_at: "2026-09-12T20:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const season = await loadProfileSeason("season 3");
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/profile/me/seasons/season%203", expect.anything());
+    expect(season).toMatchObject({
+      seasonId: "season-3",
+      seasonName: "Season 3",
+      allowedSetDisplay: "Duskmourn (DSK)",
+      finalStanding: "2nd of 9",
+      playoffResult: "Runner-up",
+      poolCards: 224,
+      seasonPackCount: 15,
+      seasonProgress: { bestWinStreak: 4, currentStreak: 1 }
+    });
+    expect(season.decksUsed).toEqual([
+      {
+        deckId: "deck-night",
+        seasonId: "season-3",
+        seasonName: "Season 3",
+        name: "Night Shift (week 2 build)",
+        playedAs: "Selesnya go-wide",
+        representativeCard: { name: "Lightning Bolt", imageUris: { art_crop: "https://img/art.jpg" } },
+        stats: {
+          matchesPlayed: 10,
+          matchWins: 7,
+          matchLosses: 3,
+          gameWins: 14,
+          gameLosses: 9,
+          matchWinRate: "70%",
+          gameWinRate: "61%",
+          lastPlayedAt: "2026-10-24T20:00:00Z"
+        },
+        matches: [
+          {
+            matchId: "match-1",
+            weekNumber: 1,
+            isPlayoff: false,
+            opponentDisplayName: "Crusher",
+            won: true,
+            gameWins: 2,
+            gameLosses: 0,
+            playedAt: "2026-09-12T20:00:00Z"
+          }
+        ]
+      }
+    ]);
+  });
+
+  it("loads every season deck with matches for the Decks tab, a deleted one without an id (#707)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        decks: [
+          {
+            deck_id: null,
+            season_id: "season-1",
+            season_name: "Season 1",
+            name: "Boros Aggro",
+            played_as: null,
+            representative_card: null,
+            stats: {
+              matches_played: 1,
+              match_wins: 1,
+              match_losses: 0,
+              game_wins: 2,
+              game_losses: 0,
+              match_win_rate: "100%",
+              game_win_rate: "100%",
+              last_played_at: "2026-04-02T20:00:00Z"
+            },
+            matches: []
+          }
+        ]
+      })
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const decks = await loadProfileSeasonDecks();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/profile/me/season-decks", expect.anything());
+    expect(decks).toMatchObject([
+      { deckId: null, seasonName: "Season 1", name: "Boros Aggro", playedAs: null, representativeCard: null }
+    ]);
   });
 
   it("reads no season progress for a season the player does not play", async () => {
@@ -378,6 +551,7 @@ describe("profile API", () => {
           season_id: "season-1",
           season_name: "League Season Alpha",
           set_name: "Foundations",
+          set_code: "fdn",
           finish: "2nd of 13",
           match_wins: 7,
           match_losses: 2,
@@ -451,6 +625,8 @@ describe("profile API", () => {
         seasonId: "season-1",
         seasonName: "League Season Alpha",
         setName: "Foundations",
+        // For the Season tab's picker (#707).
+        setCode: "fdn",
         finish: "2nd of 13",
         matchWins: 7,
         matchLosses: 2,

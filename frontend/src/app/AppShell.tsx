@@ -877,8 +877,8 @@ function buildUserMenuItems({
     !canAccessAdminPortal(user) || currentSection === "admin" ? null : { label: "Admin", path: "/admin" },
     currentSection === "profile"
       ? null
-      : { badge: unreadBadge, label: "Notifications", path: "/profile?view=notifications" },
-    currentSection === "profile" ? null : { label: "Settings", path: "/profile?view=settings" }
+      : { badge: unreadBadge, label: "Notifications", path: "/profile?tab=notifications" },
+    currentSection === "profile" ? null : { label: "Settings", path: "/profile?tab=settings" }
   ];
 
   return items.filter((item): item is UserMenuItem => item !== null);

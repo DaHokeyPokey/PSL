@@ -1,16 +1,14 @@
-import { Pencil, Save } from "lucide-react";
+import { Pencil } from "lucide-react";
 import {
-  type CSSProperties,
   type ChangeEvent,
   type DragEvent,
   type FormEvent,
   type MouseEvent,
-  type ReactNode,
   useEffect,
   useRef,
   useState
 } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { changePassword } from "../../api/auth";
 import { ApiClientError } from "../../api/client";
@@ -27,40 +25,56 @@ import {
   loadProfile,
   removeProfileAvatar,
   type PriceCurrency,
-  type ProfileCurrentSeason,
   type ProfileDetail,
   uploadProfileAvatar,
   updateProfile
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
-import { countLabel } from "../../app/formatCount";
-import { formatLogTime, formatOptionalDate } from "../../app/formatTime";
-import { playerName } from "../../app/playerName";
+import { formatLogTime } from "../../app/formatTime";
+import { appNow } from "../../app/sandboxClock";
 import { openViewerWindow } from "../../app/viewerWindows";
-import { MagicSymbol } from "../../components/MagicSymbol";
+import { hasPermission } from "../../auth/permissions";
+import { NotificationItem } from "../../components/NotificationItem";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { SegmentedControl } from "../../components/SegmentedControl";
+import { tabPanelId, Tabs } from "../../components/Tabs";
+import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useDialogFocus } from "../../components/useDialogFocus";
-import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { useIsPhone } from "../../components/useIsPhone";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { ProfileDecksTab } from "./ProfileDecksTab";
 import {
   DashboardDeckSpotlightPanel,
-  DashboardLeagueInsights,
-  DashboardMetricSectionHeader,
-  DashboardRecentMatchesPanel,
-  DashboardSeasonHistoryPanel,
-  DashboardSeasonProgress,
-  DashboardStreakPanel,
-  DashboardVaultSummaryPanel,
-  DashboardWinRateTrend,
-  LeagueStat,
-  seasonMatchResult
+  DashboardLeaguePanel,
+  DashboardRecentFormPanel,
+  DashboardSummaryRow,
+  DashboardVaultSummaryPanel
 } from "./ProfileDashboardPanels";
+import { ProfileSeasonTab, profileSeasonOptions } from "./ProfileSeasonTab";
+import { loadProfileUnreadBadge } from "./profileUnreadBadge";
 
-const PROFILE_TITLE_PLACEHOLDER = "Title";
 const PRICE_CURRENCY_LABELS: Record<PriceCurrency, string> = { usd: "USD ($)", eur: "EUR (€)" };
-type ProfileView = "dashboard" | "notifications" | "settings";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
+type NotificationStatus = "all" | "unread";
+
+// The page's tabs, in the address as ?tab= (#707, AID-912); Dashboard is the default.
+type ProfileTab = "dashboard" | "decks" | "notifications" | "season" | "settings";
+const PROFILE_TAB_IDS: readonly ProfileTab[] = ["dashboard", "season", "decks", "notifications", "settings"];
+const PROFILE_TAB_LABELS: Record<ProfileTab, string> = {
+  dashboard: "Dashboard",
+  decks: "Decks",
+  notifications: "Notifications",
+  season: "Season",
+  settings: "Settings"
+};
+
+// ?view= is the address's older name for it (#742, #690).
+function profileTabOf(search: URLSearchParams): ProfileTab {
+  const requested = search.get("tab") ?? search.get("view");
+  return PROFILE_TAB_IDS.find((tab) => tab === requested) ?? "dashboard";
+}
 
 // What follows the season's name in each notification's heading (#272).
 const NOTIFICATION_HEADINGS: Record<NotificationType, string> = {
@@ -103,13 +117,13 @@ export function ProfilePage() {
   const session = useAuthSession();
   const { refreshMenuProfile, setSession, syncMenuProfile } = useAuthSessionActions();
   const sessionUserId = session.status === "authenticated" ? session.user.id : null;
+  const isPhone = useIsPhone();
   const [profile, setProfile] = useState<ProfileDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isEditingProfileSummary, setIsEditingProfileSummary] = useState(false);
   const [draftUsername, setDraftUsername] = useState("");
   const [draftTitleId, setDraftTitleId] = useState("");
-  const [draftPriceCurrency, setDraftPriceCurrency] = useState<PriceCurrency>("usd");
   const [isSavingProfileSummary, setIsSavingProfileSummary] = useState(false);
   const [isProfilePictureDialogOpen, setIsProfilePictureDialogOpen] = useState(false);
   const [isProfilePictureDragging, setIsProfilePictureDragging] = useState(false);
@@ -123,9 +137,16 @@ export function ProfilePage() {
     onClose: closeProfilePictureDialog
   });
   const navigate = useNavigate();
-  const [activeView, setActiveView] = useState<ProfileView>("dashboard");
+  // The open tab and the Season tab's season live in the address, so a reload or a link keeps them and Back returns
+  // to the previous tab (#707, AID-912). Home's All notifications and the user menu's Settings link to theirs.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = profileTabOf(searchParams);
+  const seasonParam = searchParams.get("season");
+  const [notificationStatus, setNotificationStatus] = useState<NotificationStatus>("unread");
   const [notifications, setNotifications] = useState<SeasonNotification[]>([]);
   const [selectedNotification, setSelectedNotification] = useState<SeasonNotification | null>(null);
+  // Where the picked message was listed, so a phone keeps it there once the Unread list drops it as read (#709).
+  const [selectedNotificationIndex, setSelectedNotificationIndex] = useState(0);
   const [selectedInviteActionStatus, setSelectedInviteActionStatus] =
     useState<ResolvedInviteActionStatus | null>(null);
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
@@ -136,44 +157,80 @@ export function ProfilePage() {
   // list goes on (#641): Load more waits for reads, and a read waits for the Load more page in flight here.
   const loadMoreNotificationsRef = useRef<Promise<unknown> | null>(null);
   const [pendingNotificationReads, setPendingNotificationReads] = useState(0);
-  // Each open of Notifications starts a new list; a page from an earlier one is dropped (#641).
+  // Each open of Notifications, or of its Unread or All view, starts a new list; a page from an earlier one is
+  // dropped (#641).
   const notificationListRef = useRef(0);
   // A page the server worked out before a read reached it can land after the read; pages drop these (#641).
   const readNotificationIdsRef = useRef(new Set<string>());
-  // Home's All notifications asks for the Notifications view (#742), the user menu's Settings for Settings (#690);
-  // plain /profile starts on the dashboard.
-  const location = useLocation();
-  const opensViewRef = useRef(new URLSearchParams(location.search).get("view"));
+  // The list now open, "notifications:unread"; null on another tab, so coming back opens a new one.
+  const openNotificationListRef = useRef<string | null>(null);
   useEffect(() => {
-    if (opensViewRef.current && session.status === "authenticated") {
-      const view = opensViewRef.current;
-      opensViewRef.current = null;
-      if (view === "notifications") {
-        void openNotifications();
-      } else if (view === "settings") {
-        showSettings();
-      }
+    const listKey =
+      session.status === "authenticated" && activeTab === "notifications" ? `notifications:${notificationStatus}` : null;
+    if (listKey === openNotificationListRef.current) {
+      return;
+    }
+    openNotificationListRef.current = listKey;
+    // Opening a list clears its last error, so one from before the player left the tab doesn't come back.
+    if (listKey) {
+      void openNotifications(notificationStatus);
     }
   });
+  // The Notifications tab's count (#707): one load when the profile opens, then the Unread list's first page and a
+  // reload after each read. A count that answers after the player signed out is dropped (D-222).
+  const [unreadBadge, setUnreadBadgeState] = useState<{ count: string; userId: string | null }>({
+    count: "",
+    userId: null
+  });
+  const unreadCount = unreadBadge.userId === sessionUserId ? unreadBadge.count : "";
+  useEffect(() => {
+    if (!sessionUserId) {
+      return undefined;
+    }
+    let isCurrent = true;
+    void loadProfileUnreadBadge()
+      .then((count) => {
+        if (isCurrent) {
+          setUnreadBadgeState({ count, userId: sessionUserId });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      isCurrent = false;
+    };
+  }, [sessionUserId]);
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [isSubmittingInviteAction, setIsSubmittingInviteAction] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [passwordChangeError, setPasswordChangeError] = useState<string | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
-  // Set while the timezone form holds a zone that isn't saved.
+  // Set while the timezone or price currency form holds a value that isn't saved.
   const [isTimezoneUnsaved, setIsTimezoneUnsaved] = useState(false);
-  // An unsaved profile summary edit, a typed password or an unsaved timezone warns before leaving (#361).
+  const [isCurrencyUnsaved, setIsCurrencyUnsaved] = useState(false);
+  // An unsaved profile summary edit, a typed password or an unsaved setting warns before leaving (#361). The edit
+  // form and the password are kept by the page across tabs; leaving the Settings tab drops its two forms (#707).
   const isProfileSummaryDirty =
     isEditingProfileSummary &&
     profile !== null &&
-    (draftUsername.trim() !== profile.username ||
-      (draftTitleId || null) !== (profile.selectedTitle?.id ?? null) ||
-      draftPriceCurrency !== profile.priceCurrency);
+    (draftUsername.trim() !== profile.username || (draftTitleId || null) !== (profile.selectedTitle?.id ?? null));
   const isPasswordTyped = currentPassword !== "" || newPassword !== "";
+  const isSettingUnsaved = isTimezoneUnsaved || isCurrencyUnsaved;
+  const unsavedSettingLabel = isTimezoneUnsaved ? "your timezone" : "your price currency";
   const leaveWarning = useUnsavedChangesWarning(
-    isProfileSummaryDirty || isPasswordTyped || isTimezoneUnsaved,
-    isProfileSummaryDirty ? "your profile summary" : isPasswordTyped ? "your password change" : "your timezone"
+    isProfileSummaryDirty || isPasswordTyped || isSettingUnsaved,
+    activeTab === "settings" && isSettingUnsaved
+      ? unsavedSettingLabel
+      : isProfileSummaryDirty
+        ? "your profile summary"
+        : isPasswordTyped
+          ? "your password change"
+          : unsavedSettingLabel,
+    undefined,
+    (currentLocation, nextLocation) =>
+      isSettingUnsaved &&
+      profileTabOf(new URLSearchParams(currentLocation.search)) === "settings" &&
+      profileTabOf(new URLSearchParams(nextLocation.search)) !== "settings"
   );
 
   useEffect(() => {
@@ -232,6 +289,10 @@ export function ProfilePage() {
     return sessionUserId !== null && liveUserIdRef.current === sessionUserId;
   }
 
+  function setUnreadBadge(count: string) {
+    setUnreadBadgeState({ count, userId: sessionUserId });
+  }
+
   function syncSessionUser(updatedProfile: ProfileDetail) {
     if (session.status !== "authenticated") {
       return;
@@ -250,6 +311,10 @@ export function ProfilePage() {
     syncMenuProfile(updatedProfile);
   }
 
+  function selectTab(tab: ProfileTab) {
+    setSearchParams({ tab });
+  }
+
   function beginProfileSummaryEdit() {
     if (!profile) {
       return;
@@ -257,47 +322,38 @@ export function ProfilePage() {
 
     setDraftUsername(profile.username);
     setDraftTitleId(profile.selectedTitle?.id ?? "");
-    setDraftPriceCurrency(profile.priceCurrency);
     setIsEditingProfileSummary(true);
     setError(null);
   }
 
-  // Leaving Settings drops the timezone form and its unsaved zone, so that asks first, like leaving the page (#361).
-  // The password fields and the profile summary are kept by the page, so they survive the switch.
-  function leaveSettings(next: () => void) {
-    if (!isTimezoneUnsaved) {
-      next();
-      return;
-    }
-    confirmAction({
-      cancelLabel: "Stay",
-      confirmLabel: "Leave without saving",
-      danger: true,
-      message: leaveWarningMessage("your timezone"),
-      run: () => {
-        next();
-        return null;
-      },
-      title: "Leave without saving?"
-    });
+  function cancelProfileSummaryEdit() {
+    setIsEditingProfileSummary(false);
+    setError(null);
   }
 
-  async function openNotifications() {
+  async function openNotifications(status: NotificationStatus) {
     const list = ++notificationListRef.current;
-    const isCurrentList = () => list === notificationListRef.current;
-    setActiveView("notifications");
+    // A page that answers after the player signed out is dropped too (D-222).
+    const isCurrentList = () => list === notificationListRef.current && isSaveStillCurrent();
     setNotificationError(null);
     setIsLoadingNotifications(true);
     loadMoreNotificationsRef.current = null;
     setIsLoadingMoreNotifications(false);
     try {
-      const response = await listNotifications({ status: "unread" });
+      const response = await listNotifications({ status });
       if (!isCurrentList()) {
         return;
       }
-      setNotifications(response.items.filter((item) => !readNotificationIdsRef.current.has(item.id)));
+      // The All view keeps read messages, without the dot (#697).
+      setNotifications(
+        status === "unread"
+          ? response.items.filter((item) => !readNotificationIdsRef.current.has(item.id))
+          : response.items
+      );
       setHasMoreNotifications(response.pagination.hasMore);
-      setSelectedNotification((current) => current);
+      if (status === "unread") {
+        setUnreadBadge(unreadBadgeCount(response.items, response.pagination.hasMore));
+      }
     } catch (caught) {
       if (isCurrentList()) {
         setNotificationError(safeProfileError(caught, "We could not load your notifications."));
@@ -315,12 +371,13 @@ export function ProfilePage() {
     }
     const list = notificationListRef.current;
     const isCurrentList = () => list === notificationListRef.current;
+    const status = notificationStatus;
     setNotificationError(null);
     setIsLoadingMoreNotifications(true);
     try {
       // A read notification leaves the server's unread list as well as this one, so the next page starts
-      // after the ones still listed, not after the last page's offset (#641).
-      const request = listNotifications({ status: "unread", offset: notifications.length });
+      // after the ones still listed, not after the last page's offset (#641). All keeps them, and so does this list.
+      const request = listNotifications({ status, offset: notifications.length });
       loadMoreNotificationsRef.current = request;
       const response = await request;
       if (!isCurrentList()) {
@@ -330,7 +387,9 @@ export function ProfilePage() {
         ...current,
         // Skip what is already listed (one that arrived since shifts the list down a place) and what was read here.
         ...response.items.filter(
-          (item) => !readNotificationIdsRef.current.has(item.id) && !current.some((listed) => listed.id === item.id)
+          (item) =>
+            (status === "all" || !readNotificationIdsRef.current.has(item.id)) &&
+            !current.some((listed) => listed.id === item.id)
         )
       ]);
       setHasMoreNotifications(response.pagination.hasMore);
@@ -346,17 +405,11 @@ export function ProfilePage() {
     }
   }
 
-  function showDashboard() {
-    setActiveView("dashboard");
-    setNotificationError(null);
-  }
-
-  function showSettings() {
-    setActiveView("settings");
-    setPasswordChangeError(null);
-  }
-
   async function selectNotification(notification: SeasonNotification) {
+    const index = notifications.findIndex((item) => item.id === notification.id);
+    if (index >= 0) {
+      setSelectedNotificationIndex(index);
+    }
     setSelectedNotification(notification);
     setSelectedInviteActionStatus(null);
     setNotificationError(null);
@@ -375,7 +428,7 @@ export function ProfilePage() {
     }
   }
 
-  // Marks a notification read and drops it from the unread list; false when that fails.
+  // Marks a notification read: it leaves the Unread list and loses its dot in All. False when that fails.
   async function markRead(notification: SeasonNotification): Promise<boolean> {
     setPendingNotificationReads((count) => count + 1);
     try {
@@ -384,12 +437,23 @@ export function ProfilePage() {
       await loadMoreNotificationsRef.current?.catch(() => undefined);
       const readNotification = await markNotificationRead(notification.id);
       readNotificationIdsRef.current.add(notification.id);
-      setNotifications((current) => current.filter((item) => item.id !== notification.id));
-      setSelectedNotification({
-        ...notification,
-        readAt: readNotification.readAt,
-        status: readNotification.status
-      });
+      const read = { ...notification, readAt: readNotification.readAt, status: readNotification.status };
+      setNotifications((current) =>
+        notificationStatus === "unread"
+          ? current.filter((item) => item.id !== notification.id)
+          : current.map((item) => (item.id === notification.id ? read : item))
+      );
+      setSelectedNotification(read);
+      // The tab's count follows, unless the player signed out meanwhile (D-222).
+      if (isSaveStillCurrent()) {
+        void loadProfileUnreadBadge()
+          .then((count) => {
+            if (isSaveStillCurrent()) {
+              setUnreadBadge(count);
+            }
+          })
+          .catch(() => undefined);
+      }
       return true;
     } catch (caught) {
       setNotificationError(safeProfileError(caught, "We could not mark this notification read."));
@@ -483,15 +547,6 @@ export function ProfilePage() {
     }
   }
 
-  function handleProfileSummaryEditClick() {
-    if (isEditingProfileSummary) {
-      saveProfileSummary();
-      return;
-    }
-
-    beginProfileSummaryEdit();
-  }
-
   function submitProfileSummary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     saveProfileSummary();
@@ -508,7 +563,7 @@ export function ProfilePage() {
       return;
     }
 
-    const payload: { priceCurrency?: PriceCurrency; selectedTitleId?: string | null; username?: string } = {};
+    const payload: { selectedTitleId?: string | null; username?: string } = {};
     if (normalizedUsername !== profile.username) {
       payload.username = normalizedUsername;
     }
@@ -517,10 +572,6 @@ export function ProfilePage() {
     const nextSelectedTitleId = draftTitleId || null;
     if (nextSelectedTitleId !== currentSelectedTitleId) {
       payload.selectedTitleId = nextSelectedTitleId;
-    }
-
-    if (draftPriceCurrency !== profile.priceCurrency) {
-      payload.priceCurrency = draftPriceCurrency;
     }
 
     if (Object.keys(payload).length === 0) {
@@ -532,9 +583,7 @@ export function ProfilePage() {
     const titleName = profile.availableTitles.find((title) => title.id === nextSelectedTitleId)?.name;
     confirmAction({
       confirmLabel: "Save profile summary",
-      message: `Save your profile summary? Username ${normalizedUsername}, ${titleName ? `title ${titleName}` : "no title"}${
-        payload.priceCurrency ? `, prices in ${PRICE_CURRENCY_LABELS[payload.priceCurrency]}` : ""
-      }.`,
+      message: `Save your profile summary? Username ${normalizedUsername}, ${titleName ? `title ${titleName}` : "no title"}.`,
       run: async () => {
         setIsSavingProfileSummary(true);
         try {
@@ -545,7 +594,6 @@ export function ProfilePage() {
           setProfile(updatedProfile);
           setDraftUsername(updatedProfile.username);
           setDraftTitleId(updatedProfile.selectedTitle?.id ?? "");
-          setDraftPriceCurrency(updatedProfile.priceCurrency);
           setIsEditingProfileSummary(false);
           syncSessionUser(updatedProfile);
           return undefined;
@@ -654,6 +702,15 @@ export function ProfilePage() {
     return undefined;
   }
 
+  // A saved setting keeps the page's profile and the session in step, unless the player signed out meanwhile.
+  function applySavedSetting(updatedProfile: ProfileDetail) {
+    if (!isSaveStillCurrent()) {
+      return;
+    }
+    setProfile(updatedProfile);
+    syncSessionUser(updatedProfile);
+  }
+
   if (profile === null && !error) {
     return <section aria-busy={isLoading} aria-label="Profile" />;
   }
@@ -661,37 +718,38 @@ export function ProfilePage() {
   if (profile === null) {
     return (
       <section aria-label="Profile" className="section psl-page-section psl-profile-page">
-        <div className="psl-profile-workspace">
-          <section className="psl-profile-section-page">
-            <h2>Profile unavailable</h2>
-            <p role="alert">{error ?? "We could not load your profile."}</p>
-          </section>
+        <div className="box psl-season-panel psl-profile-state">
+          <h2 className="psl-season-panel-title">Profile unavailable</h2>
+          <p role="alert">{error ?? "We could not load your profile."}</p>
         </div>
       </section>
     );
   }
 
-  const profileTitle = profile.selectedTitle?.name ?? "";
+  const currentSeason = profile.currentSeason;
+  const seasonChip =
+    currentSeason.state === "current" && currentSeason.seasonProgress && currentSeason.seasonName
+      ? { className: "psl-season-stage", text: [currentSeason.seasonName, currentSeason.currentStanding].filter(Boolean).join(" · ") }
+      : currentSeason.state === "upcoming" && currentSeason.seasonName
+        ? { className: "psl-season-stage is-upcoming", text: `${currentSeason.seasonName} · Upcoming` }
+        : null;
+  const seasonOptions = profileSeasonOptions(currentSeason, profile.seasonHistory);
+  const spotlightSetName = profile.deckSpotlight
+    ? (profile.seasonHistory.find((row) => row.seasonId === profile.deckSpotlight?.seasonId)?.setName ??
+      (currentSeason.seasonId === profile.deckSpotlight.seasonId ? currentSeason.allowedSet?.name : null) ??
+      null)
+    : null;
+  const isPictureBusy = isUploadingProfilePicture || isRemovingProfilePicture;
 
   return (
     <section aria-label="Profile" className="section psl-page-section psl-profile-page">
-      <div className="psl-profile-workspace">
-        <aside className="psl-profile-sidebar-panel">
-          <button
-            aria-expanded={isEditingProfileSummary}
-            aria-label={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
-            className="psl-profile-edit-button psl-profile-sidebar-edit-button"
-            disabled={isSavingProfileSummary || isUploadingProfilePicture || isRemovingProfilePicture}
-            onClick={handleProfileSummaryEditClick}
-            title={isEditingProfileSummary ? "Save profile summary" : "Edit profile summary"}
-            type="button"
-          >
-            {isEditingProfileSummary ? <Save aria-hidden="true" size={20} /> : <Pencil aria-hidden="true" size={20} />}
-          </button>
-          {isEditingProfileSummary ? (
+      {/* Off the Dashboard the band keeps only the avatar, the name and Edit profile (mockup frames 2, 3). */}
+      <div className={activeTab === "dashboard" ? "box psl-profile-band" : "box psl-profile-band is-compact"}>
+        {isEditingProfileSummary ? (
+          <div className="psl-profile-hero is-editing">
             <button
               aria-label="Edit Profile Picture"
-              className="psl-profile-picture psl-profile-picture-edit-trigger"
+              className="psl-profile-avatar-button"
               onClick={(event) => {
                 // Safari doesn't focus a clicked button, and the dialog returns focus to what had it on open.
                 event.currentTarget.focus();
@@ -699,193 +757,200 @@ export function ProfilePage() {
               }}
               type="button"
             >
-              <ProfilePictureContent avatarUrl={profile.avatarUrl} username={profile.username} />
-              <span className="psl-profile-picture-edit-overlay">Edit Profile Picture</span>
+              <PlayerAvatar className="psl-profile-avatar" name={profile.username} src={profile.avatarUrl} />
+              <span aria-hidden="true" className="psl-profile-avatar-overlay">
+                Change picture
+              </span>
             </button>
-          ) : (
-            <div
-              aria-label={`${profile.username} profile picture`}
-              className="psl-profile-picture"
-              role="img"
-            >
-              <ProfilePictureContent avatarUrl={profile.avatarUrl} username={profile.username} />
-            </div>
-          )}
-          {isEditingProfileSummary ? (
-            <form className="psl-profile-summary-editor" onSubmit={submitProfileSummary}>
-              <label className="psl-profile-field-label" htmlFor="profile-username">
-                Username
-              </label>
-              <input
-                className="input psl-profile-sidebar-input"
-                disabled={isSavingProfileSummary}
-                id="profile-username"
-                onChange={(event) => setDraftUsername(event.target.value)}
-                required
-                type="text"
-                value={draftUsername}
-              />
-              <label className="psl-profile-field-label" htmlFor="profile-title">
-                Title
-              </label>
-              <div className="select psl-profile-sidebar-select">
-                <select
+            <form className="psl-profile-edit-form" onSubmit={submitProfileSummary}>
+              <label className="psl-profile-edit-field">
+                <span>Username</span>
+                <input
+                  className="input"
                   disabled={isSavingProfileSummary}
-                  id="profile-title"
-                  onChange={(event) => setDraftTitleId(event.target.value)}
-                  value={draftTitleId}
-                >
-                  <option value="">{PROFILE_TITLE_PLACEHOLDER}</option>
-                  {profile.availableTitles.map((title) => (
-                    <option key={title.id} value={title.id}>
-                      {title.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <label className="psl-profile-field-label" htmlFor="profile-price-currency">
-                Price currency
+                  onChange={(event) => setDraftUsername(event.target.value)}
+                  required
+                  type="text"
+                  value={draftUsername}
+                />
               </label>
-              <div className="select psl-profile-sidebar-select">
-                <select
+              <label className="psl-profile-edit-field">
+                <span>Title</span>
+                <span className="select">
+                  <select
+                    disabled={isSavingProfileSummary}
+                    onChange={(event) => setDraftTitleId(event.target.value)}
+                    value={draftTitleId}
+                  >
+                    <option value="">No title</option>
+                    {profile.availableTitles.map((title) => (
+                      <option key={title.id} value={title.id}>
+                        {title.name}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </label>
+              <div className="psl-profile-editbar">
+                <button
+                  className="button is-ghost"
                   disabled={isSavingProfileSummary}
-                  id="profile-price-currency"
-                  onChange={(event) => setDraftPriceCurrency(event.target.value === "eur" ? "eur" : "usd")}
-                  value={draftPriceCurrency}
+                  onClick={cancelProfileSummaryEdit}
+                  type="button"
                 >
-                  <option value="usd">{PRICE_CURRENCY_LABELS.usd}</option>
-                  <option value="eur">{PRICE_CURRENCY_LABELS.eur}</option>
-                </select>
+                  Cancel
+                </button>
+                <button className="button is-primary" disabled={isSavingProfileSummary || isPictureBusy} type="submit">
+                  Save
+                </button>
               </div>
             </form>
-          ) : (
-            <>
-              <h2>{profile.username}</h2>
-              <p
-                className={
-                  profile.selectedTitle
-                    ? "psl-profile-title"
-                    : "psl-profile-title psl-profile-title-empty"
-                }
-              >
-                {profileTitle}
-              </p>
-              <nav aria-label="Profile actions" className="psl-profile-sidebar">
-                <button
-                  aria-pressed={activeView === "notifications"}
-                  className={
-                    activeView === "notifications"
-                      ? "psl-profile-sidebar-item is-active"
-                      : "psl-profile-sidebar-item"
-                  }
-                  onClick={() => leaveSettings(() => void openNotifications())}
-                  type="button"
-                >
-                  Notifications
-                </button>
-                <button
-                  aria-pressed={activeView === "settings"}
-                  className={
-                    activeView === "settings"
-                      ? "psl-profile-sidebar-item is-active"
-                      : "psl-profile-sidebar-item"
-                  }
-                  onClick={showSettings}
-                  type="button"
-                >
-                  Settings
-                </button>
-              </nav>
-            </>
-          )}
-        </aside>
-        <div className="psl-profile-dashboard-stack">
-          {error ? <p role="alert">{error}</p> : null}
-          {activeView === "notifications" ? (
-            <ProfileNotificationsPanel
-              error={notificationError}
-              hasMore={hasMoreNotifications}
-              isLoading={isLoadingNotifications}
-              isLoadingMore={isLoadingMoreNotifications}
-              isReadPending={pendingNotificationReads > 0}
-              isSubmittingInviteAction={isSubmittingInviteAction}
-              notifications={notifications}
-              onBack={showDashboard}
-              onInviteAction={handleInviteAction}
-              onLoadMore={() => void loadMoreNotifications()}
-              onSelectNotification={(notification) => void selectNotification(notification)}
-              selectedNotification={selectedNotification}
-              selectedInviteActionStatus={selectedInviteActionStatus}
-              viewerId={session.user.id}
+          </div>
+        ) : (
+          <div className="psl-profile-hero">
+            <PlayerAvatar
+              alt={`${profile.username} profile picture`}
+              className="psl-profile-avatar"
+              name={profile.username}
+              src={profile.avatarUrl}
             />
-          ) : activeView === "settings" ? (
-            <AccountSettingsPanel
+            <div className="psl-profile-name">
+              <h2>{profile.username}</h2>
+              {activeTab === "dashboard" && (profile.selectedTitle || seasonChip) ? (
+                <div className="psl-profile-chips">
+                  {profile.selectedTitle ? <span className="psl-profile-chip">{profile.selectedTitle.name}</span> : null}
+                  {seasonChip && !isPhone ? <span className={seasonChip.className}>{seasonChip.text}</span> : null}
+                </div>
+              ) : null}
+            </div>
+            <button
+              aria-label={isPhone ? "Edit profile" : undefined}
+              className={isPhone ? "button psl-button-icon" : "button"}
+              disabled={isPictureBusy}
+              onClick={beginProfileSummaryEdit}
+              title={isPhone ? "Edit profile" : undefined}
+              type="button"
+            >
+              <Pencil aria-hidden="true" size={15} />
+              {isPhone ? null : "Edit profile"}
+            </button>
+          </div>
+        )}
+        {/* The tabs scroll inside a box that holds still, so the phone fade stays on the right edge. */}
+        <div className="psl-profile-tabs-wrap psl-scroll-fade">
+          <Tabs
+            className="psl-profile-tabs"
+            idPrefix="profile"
+            label="Profile"
+            onSelect={selectTab}
+            selected={activeTab}
+            tabs={PROFILE_TAB_IDS.map((id) => ({
+              id,
+              label:
+                id === "notifications" ? (
+                  <>
+                    {PROFILE_TAB_LABELS[id]}
+                    {unreadCount ? " " : null}
+                    <UnreadBadge count={unreadCount} />
+                  </>
+                ) : (
+                  PROFILE_TAB_LABELS[id]
+                )
+            }))}
+          />
+        </div>
+      </div>
+      {error ? (
+        <p className="psl-profile-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {/* Named by the tab's word alone, without the unread count. */}
+      <div
+        aria-label={PROFILE_TAB_LABELS[activeTab]}
+        className="psl-profile-tab-panel"
+        id={tabPanelId("profile")}
+        role="tabpanel"
+      >
+        {activeTab === "season" ? (
+          <ProfileSeasonTab
+            currentSeason={currentSeason}
+            history={profile.seasonHistory}
+            isPhone={isPhone}
+            onSelectSeason={(season) => setSearchParams({ tab: "season", season })}
+            seasonParam={seasonParam}
+          />
+        ) : activeTab === "decks" ? (
+          <ProfileDecksTab
+            canReadSeasonDecks={hasPermission(session.user.permissions, "season_decks.read")}
+            currentDeckId={currentSeason.seasonProgress?.currentDeck?.deckId ?? null}
+            onSeasonFilter={(season) => setSearchParams(season ? { tab: "decks", season } : { tab: "decks" })}
+            seasonFilter={seasonParam}
+            seasons={seasonOptions.map((option) => ({ id: option.id, name: option.title }))}
+          />
+        ) : activeTab === "notifications" ? (
+          <ProfileNotificationsPanel
+            error={notificationError}
+            hasMore={hasMoreNotifications}
+            isLoading={isLoadingNotifications}
+            isLoadingMore={isLoadingMoreNotifications}
+            isPhone={isPhone}
+            isReadPending={pendingNotificationReads > 0}
+            isSubmittingInviteAction={isSubmittingInviteAction}
+            notifications={notifications}
+            onInviteAction={handleInviteAction}
+            onLoadMore={() => void loadMoreNotifications()}
+            onSelectNotification={(notification) => void selectNotification(notification)}
+            onStatusChange={setNotificationStatus}
+            selectedIndex={selectedNotificationIndex}
+            selectedInviteActionStatus={selectedInviteActionStatus}
+            selectedNotification={selectedNotification}
+            status={notificationStatus}
+            unreadCount={unreadCount}
+            viewerId={session.user.id}
+          />
+        ) : activeTab === "settings" ? (
+          <div className="box psl-season-panel psl-profile-settings">
+            <PasswordSettingsForm
               currentPassword={currentPassword}
               error={passwordChangeError}
               isSubmitting={isChangingPassword}
               newPassword={newPassword}
-              onBack={() => leaveSettings(showDashboard)}
               onCurrentPasswordChange={setCurrentPassword}
               onNewPasswordChange={setNewPassword}
               onSubmit={handlePasswordChange}
-            >
-              <TimezoneSettingsForm
-                onUnsavedChange={setIsTimezoneUnsaved}
-                onSaved={(updatedProfile) => {
-                  if (!isSaveStillCurrent()) {
-                    return;
-                  }
-                  setProfile(updatedProfile);
-                  syncSessionUser(updatedProfile);
-                }}
-                timezone={profile.timezone}
-              />
-            </AccountSettingsPanel>
-          ) : (
-            <>
-              <section className="psl-profile-section-page" aria-labelledby="profile-section-heading">
-                <DashboardSeasonPanel summary={profile.currentSeason} />
-                {profile.currentSeason.seasonProgress && profile.currentSeason.seasonId ? (
-                  <DashboardSeasonProgress
-                    progress={profile.currentSeason.seasonProgress}
-                    seasonId={profile.currentSeason.seasonId}
-                  />
-                ) : null}
-              </section>
-              <section className="psl-profile-section-page" aria-labelledby="dashboard-league-stats-heading">
-                <DashboardLeagueStatsPanel
+            />
+            <TimezoneSettingsForm
+              onSaved={applySavedSetting}
+              onUnsavedChange={setIsTimezoneUnsaved}
+              timezone={profile.timezone}
+            />
+            <PriceCurrencySettingsForm
+              onSaved={applySavedSetting}
+              onUnsavedChange={setIsCurrencyUnsaved}
+              priceCurrency={profile.priceCurrency}
+            />
+          </div>
+        ) : (
+          <>
+            <DashboardSummaryRow summary={currentSeason} />
+            <div className="psl-season-main psl-profile-main">
+              <div className="psl-profile-column">
+                <DashboardLeaguePanel
                   insights={profile.leagueInsights}
                   leagueStats={profile.leagueStats}
                   playoffStats={profile.playoffStats}
                   spotlight={profile.deckSpotlight}
                 />
-              </section>
-              <section className="psl-profile-section-page" aria-labelledby="dashboard-streak-heading">
-                <DashboardStreakPanel streak={profile.streak} />
-                <DashboardRecentMatchesPanel matches={profile.recentMatches} />
-              </section>
-              <section
-                className="psl-profile-section-page"
-                aria-labelledby="dashboard-deck-spotlight-heading"
-              >
-                <DashboardDeckSpotlightPanel spotlight={profile.deckSpotlight} />
-              </section>
-              <section
-                className="psl-profile-section-page"
-                aria-labelledby="dashboard-win-rate-trend-heading"
-              >
-                <DashboardWinRateTrend history={profile.seasonHistory} />
-                <DashboardSeasonHistoryPanel history={profile.seasonHistory} />
-              </section>
-              <section
-                className="psl-profile-section-page"
-                aria-labelledby="dashboard-vault-summary-heading"
-              >
-                <DashboardVaultSummaryPanel summary={profile.vaultSummary} />
-              </section>
-            </>
-          )}
-        </div>
+              </div>
+              <div className="psl-profile-column">
+                <DashboardRecentFormPanel matches={profile.recentMatches} streak={profile.streak} />
+                <DashboardDeckSpotlightPanel setName={spotlightSetName} spotlight={profile.deckSpotlight} />
+              </div>
+            </div>
+            <DashboardVaultSummaryPanel summary={profile.vaultSummary} />
+          </>
+        )}
       </div>
       {isProfilePictureDialogOpen ? (
         <div
@@ -947,7 +1012,7 @@ export function ProfilePage() {
             <div>
               <button
                 className="button theme-toggle"
-                disabled={!profilePictureFile || isUploadingProfilePicture || isRemovingProfilePicture}
+                disabled={!profilePictureFile || isPictureBusy}
                 onClick={handleUploadProfilePicture}
                 type="button"
               >
@@ -958,7 +1023,7 @@ export function ProfilePage() {
               <div>
                 <button
                   className="button logout-button"
-                  disabled={isUploadingProfilePicture || isRemovingProfilePicture}
+                  disabled={isPictureBusy}
                   onClick={handleRemoveProfilePicture}
                   type="button"
                 >
@@ -975,101 +1040,68 @@ export function ProfilePage() {
   );
 }
 
-function ProfilePictureContent({
-  avatarUrl,
-  username
-}: {
-  avatarUrl: string | null;
-  username: string;
-}) {
-  if (avatarUrl) {
-    return (
-      <PlayerAvatar
-        alt={`${username} profile picture`}
-        name={username}
-        src={avatarUrl}
-        style={{ borderRadius: "999px", height: "100%", objectFit: "cover", width: "100%" }}
-      />
-    );
-  }
-
-  return <MagicSymbol className="psl-profile-picture-symbol mana-white" symbolClass="ms-w" />;
-}
-
-function AccountSettingsPanel({
-  children,
+function PasswordSettingsForm({
   currentPassword,
   error,
   isSubmitting,
   newPassword,
-  onBack,
   onCurrentPasswordChange,
   onNewPasswordChange,
   onSubmit
 }: {
-  children: ReactNode;
   currentPassword: string;
   error: string | null;
   isSubmitting: boolean;
   newPassword: string;
-  onBack: () => void;
   onCurrentPasswordChange: (value: string) => void;
   onNewPasswordChange: (value: string) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
-    <section aria-labelledby="account-settings-heading" className="psl-profile-section-page">
-      <div className="psl-profile-notifications-header">
-        <div className="psl-profile-notifications-title">
-          <h2 id="account-settings-heading">Settings</h2>
+    <form className="psl-profile-form" onSubmit={onSubmit}>
+      <h3 className="psl-season-panel-title">Password</h3>
+      <div className="field">
+        <label className="label" htmlFor="profile-current-password">
+          Current password
+        </label>
+        <div className="control">
+          <input
+            autoComplete="current-password"
+            className="input"
+            id="profile-current-password"
+            onChange={(event) => onCurrentPasswordChange(event.target.value)}
+            type="password"
+            value={currentPassword}
+          />
         </div>
-        <button className="button psl-vault-action-button" onClick={onBack} type="button">
-          Dashboard
-        </button>
       </div>
-      <form className="box psl-auth-form" onSubmit={onSubmit}>
-        <div className="field">
-          <label className="label" htmlFor="profile-current-password">
-            Current password
-          </label>
-          <div className="control">
-            <input
-              autoComplete="current-password"
-              className="input"
-              id="profile-current-password"
-              onChange={(event) => onCurrentPasswordChange(event.target.value)}
-              type="password"
-              value={currentPassword}
-            />
-          </div>
+      <div className="field">
+        <label className="label" htmlFor="profile-new-password">
+          New password
+        </label>
+        <div className="control">
+          <input
+            autoComplete="new-password"
+            className="input"
+            id="profile-new-password"
+            maxLength={128}
+            minLength={8}
+            onChange={(event) => onNewPasswordChange(event.target.value)}
+            type="password"
+            value={newPassword}
+          />
         </div>
-        <div className="field">
-          <label className="label" htmlFor="profile-new-password">
-            New password
-          </label>
-          <div className="control">
-            <input
-              autoComplete="new-password"
-              className="input"
-              id="profile-new-password"
-              maxLength={128}
-              minLength={8}
-              onChange={(event) => onNewPasswordChange(event.target.value)}
-              type="password"
-              value={newPassword}
-            />
-          </div>
-          <p className="help">
-            Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.
-          </p>
-        </div>
-        {error ? <p className="help is-danger">{error}</p> : null}
+        <p className="help">
+          Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.
+        </p>
+      </div>
+      {error ? <p className="help is-danger">{error}</p> : null}
+      <div>
         <button className="button is-primary" disabled={isSubmitting} type="submit">
           {isSubmitting ? "Changing password" : "Change password"}
         </button>
-      </form>
-      {children}
-    </section>
+      </div>
+    </form>
   );
 }
 
@@ -1131,8 +1163,9 @@ function TimezoneSettingsForm({
   }
 
   return (
-    <form className="box psl-auth-form" onSubmit={handleSubmit}>
+    <form className="psl-profile-form" onSubmit={handleSubmit}>
       {confirmElements}
+      <h3 className="psl-season-panel-title">Time zone</h3>
       <div className="field">
         <label className="label" htmlFor="profile-timezone">
           Timezone
@@ -1163,338 +1196,292 @@ function TimezoneSettingsForm({
         </p>
         {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       </div>
-      <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
-        {isSaving ? "Saving timezone" : "Save timezone"}
-      </button>
+      <div>
+        <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
+          {isSaving ? "Saving timezone" : "Save timezone"}
+        </button>
+      </div>
     </form>
   );
 }
+
+// Price currency, moved here from the profile edit form (#707): its own Save and confirm, like the time zone.
+function PriceCurrencySettingsForm({
+  onSaved,
+  onUnsavedChange,
+  priceCurrency
+}: {
+  onSaved: (updatedProfile: ProfileDetail) => void;
+  onUnsavedChange: (isUnsaved: boolean) => void;
+  priceCurrency: PriceCurrency;
+}) {
+  const [draftCurrency, setDraftCurrency] = useState(priceCurrency);
+  // The select follows the saved currency whenever the profile loads or saves a different one.
+  const [followedCurrency, setFollowedCurrency] = useState(priceCurrency);
+  if (followedCurrency !== priceCurrency) {
+    setFollowedCurrency(priceCurrency);
+    setDraftCurrency(priceCurrency);
+  }
+  const [isSaving, setIsSaving] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction();
+  const isUnsaved = draftCurrency !== priceCurrency;
+  useEffect(() => {
+    onUnsavedChange(isUnsaved);
+    // A closed form holds nothing unsaved.
+    return () => onUnsavedChange(false);
+  }, [isUnsaved, onUnsavedChange]);
+
+  // Saving confirms first; an error stays in the confirm step (#361).
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    confirmAction({
+      confirmLabel: "Save currency",
+      message: `Save your price currency as ${PRICE_CURRENCY_LABELS[draftCurrency]}?`,
+      run: async () => {
+        setIsSaving(true);
+        try {
+          const updatedProfile = await updateProfile({ priceCurrency: draftCurrency });
+          setDraftCurrency(updatedProfile.priceCurrency);
+          onSaved(updatedProfile);
+        } catch (caught) {
+          throw new Error(safeProfileError(caught, "We could not save your price currency."));
+        } finally {
+          setIsSaving(false);
+        }
+      },
+      success: "Price currency saved.",
+      title: "Save currency"
+    });
+  }
+
+  return (
+    <form className="psl-profile-form" onSubmit={handleSubmit}>
+      {confirmElements}
+      <h3 className="psl-season-panel-title">Prices</h3>
+      <div className="field">
+        <label className="label" htmlFor="profile-price-currency">
+          Price currency
+        </label>
+        <div className="control">
+          <div className="select">
+            <select
+              aria-describedby="profile-price-currency-help"
+              disabled={isSaving}
+              id="profile-price-currency"
+              onChange={(event) => setDraftCurrency(event.target.value === "eur" ? "eur" : "usd")}
+              value={draftCurrency}
+            >
+              <option value="usd">{PRICE_CURRENCY_LABELS.usd}</option>
+              <option value="eur">{PRICE_CURRENCY_LABELS.eur}</option>
+            </select>
+          </div>
+        </div>
+        <p className="help" id="profile-price-currency-help">
+          Used for card and Vault values.
+        </p>
+        {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
+      </div>
+      <div>
+        <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
+          {isSaving ? "Saving currency" : "Save currency"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const NOTIFICATION_STATUS_OPTIONS = (unreadCount: string): readonly { label: string; value: NotificationStatus }[] => [
+  { label: unreadCount ? `Unread · ${unreadCount}` : "Unread", value: "unread" },
+  { label: "All", value: "all" }
+];
 
 function ProfileNotificationsPanel({
   error,
   hasMore,
   isLoading,
   isLoadingMore,
+  isPhone,
   isReadPending,
   isSubmittingInviteAction,
   notifications,
-  onBack,
   onInviteAction,
   onLoadMore,
   onSelectNotification,
-  selectedNotification,
+  onStatusChange,
+  selectedIndex,
   selectedInviteActionStatus,
+  selectedNotification,
+  status,
+  unreadCount,
   viewerId
 }: {
   error: string | null;
   hasMore: boolean;
   isLoading: boolean;
   isLoadingMore: boolean;
+  // On a phone the picked message opens under its row (#709).
+  isPhone: boolean;
   isReadPending: boolean;
   isSubmittingInviteAction: boolean;
   notifications: SeasonNotification[];
-  onBack: () => void;
   onInviteAction: (action: InviteAction) => void;
   onLoadMore: () => void;
   onSelectNotification: (notification: SeasonNotification) => void;
-  selectedNotification: SeasonNotification | null;
+  onStatusChange: (status: NotificationStatus) => void;
+  selectedIndex: number;
   selectedInviteActionStatus: ResolvedInviteActionStatus | null;
+  selectedNotification: SeasonNotification | null;
+  status: NotificationStatus;
+  unreadCount: string;
   // The signed-in player, whose own actions read "You …".
   viewerId: string;
 }) {
+  const now = appNow();
+  const detail = selectedNotification ? (
+    <NotificationDetail
+      inviteActionStatus={selectedInviteActionStatus}
+      isSubmittingInviteAction={isSubmittingInviteAction}
+      notification={selectedNotification}
+      onInviteAction={onInviteAction}
+    />
+  ) : null;
+  // A phone opens the message under its row, so the row stays there after the Unread list drops it as read. It is
+  // only drawn: the list, and Load more's offset, go without it (#641).
+  const rows =
+    isPhone && selectedNotification && !notifications.some((item) => item.id === selectedNotification.id)
+      ? [...notifications.slice(0, selectedIndex), selectedNotification, ...notifications.slice(selectedIndex)]
+      : notifications;
+  const emptyText =
+    status === "all"
+      ? "No messages."
+      : !isLoading && hasMore
+        ? "No unread messages here. Load more to see older ones."
+        : "No unread messages.";
   return (
-    <section
-      aria-labelledby="profile-notifications-heading"
-      className="psl-profile-section-page psl-profile-notifications"
-    >
-      <div className="psl-profile-notifications-header">
-        <div className="psl-profile-notifications-title">
-          <h2 id="profile-notifications-heading">Notifications</h2>
-        </div>
-        <button className="button psl-vault-action-button" onClick={onBack} type="button">
-          Dashboard
-        </button>
+    <div className="box psl-season-panel psl-profile-notifications">
+      <div className="psl-season-panel-head">
+        <SegmentedControl
+          label="Messages shown"
+          onChange={onStatusChange}
+          options={NOTIFICATION_STATUS_OPTIONS(unreadCount)}
+          value={status}
+        />
+        <small className="psl-season-panel-note">Selecting a message marks it read</small>
       </div>
       {error ? <p className="psl-profile-notifications-error" role="alert">{error}</p> : null}
       <div className="psl-profile-notifications-layout">
-        <div className="psl-profile-notification-list" aria-label="Unread messages">
-          {!isLoading && notifications.length > 0 ? (
-            notifications.map((notification) => (
-              <button
-                className="psl-profile-notification-item"
-                disabled={isLoadingMore}
-                key={notification.id}
-                onClick={() => onSelectNotification(notification)}
-                type="button"
-              >
-                {/* The dot is for the eye; a screen reader hears "Unread" first (#697). */}
-                {notification.status === "unread" ? (
-                  <span className="psl-profile-notification-unread">
-                    <span className="is-sr-only">Unread</span>
-                  </span>
-                ) : null}
-                {/* Who did what, the server's own sentence in full (it names the match from the reader's side, at
-                    its end), then the season and when (#697). */}
-                <span className="psl-profile-notification-copy">
-                  <h3>{notificationPhrase(notification, viewerId)}</h3>
-                  {notification.body ? <p className="psl-profile-notification-preview">{notification.body}</p> : null}
-                  <p>
-                    {notification.seasonName}
-                    {notification.seasonName && notification.createdAt ? " · " : null}
-                    {notification.createdAt ? (
-                      <time dateTime={notification.createdAt}>{formatLogTime(notification.createdAt)}</time>
-                    ) : null}
-                  </p>
-                </span>
-              </button>
-            ))
+        <div className="psl-profile-notification-column">
+          {!isLoading && rows.length > 0 ? (
+            <ul aria-label="Messages" className="psl-profile-notification-list">
+              {rows.map((notification) => {
+                const isSelected = notification.id === selectedNotification?.id;
+                return (
+                  <li key={notification.id}>
+                    <button
+                      aria-current={isSelected ? "true" : undefined}
+                      className={isSelected ? "psl-profile-notification-item is-selected" : "psl-profile-notification-item"}
+                      disabled={isLoadingMore}
+                      onClick={() => onSelectNotification(notification)}
+                      type="button"
+                    >
+                      {/* Who did what, the server's own sentence in full (it names the match from the reader's side),
+                          then the season and when (#697). */}
+                      <NotificationItem
+                        createdAt={notification.createdAt}
+                        isUnread={notification.status === "unread"}
+                        lines={[notification.body, notification.seasonName]}
+                        now={now}
+                        title={notificationPhrase(notification, viewerId)}
+                      />
+                    </button>
+                    {isPhone && isSelected ? detail : null}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
-            <p className="psl-profile-notifications-empty">
-              {!isLoading && hasMore ? "No unread messages here. Load more to see older ones." : "No unread messages."}
-            </p>
+            <p className="psl-profile-notifications-empty">{emptyText}</p>
           )}
           {!isLoading && hasMore ? (
-            <button
-              className="button psl-vault-action-button"
-              disabled={isLoadingMore || isReadPending}
-              onClick={onLoadMore}
-              type="button"
-            >
-              Load more
-            </button>
+            <div className="psl-profile-load-more">
+              <button
+                className="button"
+                disabled={isLoadingMore || isReadPending}
+                onClick={onLoadMore}
+                type="button"
+              >
+                Load more
+              </button>
+            </div>
           ) : null}
         </div>
-        <article className="psl-profile-notification-detail" aria-live="polite">
-          {selectedNotification ? (
-            <>
-              <div className="psl-profile-notification-copy">
-                <p className="psl-profile-notification-from">
-                  {`From ${notificationSender(selectedNotification)}`}
-                </p>
-                <h3>{notificationSubject(selectedNotification)}</h3>
-                {selectedNotification.type === "season_invite" ? (
-                  <p>
-                    {selectedNotification.inviteClosed
-                      ? "This invite is no longer available."
-                      : "You have been invited to accept or decline this season invite."}
-                  </p>
-                ) : selectedNotification.body ? (
-                  <p>{selectedNotification.body}</p>
-                ) : null}
-              </div>
-              <NotificationActionLink notification={selectedNotification} />
-              {isAnswerableInvite(selectedNotification) ? (
-                selectedInviteActionStatus ? null : (
-                  <div className="psl-profile-notification-actions">
-                    <button
-                      className="button psl-vault-action-button"
-                      disabled={isSubmittingInviteAction}
-                      onClick={() => onInviteAction("accept")}
-                      type="button"
-                    >
-                      Accept invite
-                    </button>
-                    <button
-                      className="button psl-vault-action-button is-danger is-outlined"
-                      disabled={isSubmittingInviteAction}
-                      onClick={() => onInviteAction("decline")}
-                      type="button"
-                    >
-                      Decline invite
-                    </button>
-                  </div>
-                )
-              ) : null}
-            </>
-          ) : (
-            <p className="psl-profile-notifications-empty">Select a message.</p>
-          )}
-        </article>
+        {isPhone ? null : (
+          <div aria-live="polite" className="psl-profile-notification-pane">
+            {detail ?? <p className="psl-profile-notifications-empty">Select a message.</p>}
+          </div>
+        )}
       </div>
-    </section>
+    </div>
   );
 }
 
-function thisWeekText({ hasBye, opponent, seasonProgress }: ProfileCurrentSeason): string {
-  if (!opponent) {
-    return hasBye ? "Bye this week" : "Not available";
-  }
-  const versus = `vs ${playerName(opponent)}`;
-  const match = seasonProgress?.matches.find((candidate) => candidate.matchId === opponent.matchId);
-  return match ? `${versus} · ${seasonMatchResult(match)}` : versus;
-}
-
-export function DashboardSeasonPanel({ summary }: { summary: ProfileCurrentSeason }) {
-  if (summary.state === "none" || summary.state === "not_participating") {
-    return (
-      <article className="psl-profile-season-panel psl-profile-season-panel-empty">
-        <p className="psl-profile-season-kicker">Season status</p>
-        <h2 id="profile-section-heading">
-          {summary.state === "none" ? "No active season" : "Not participating"}
-        </h2>
-        <p>{summary.message ?? "No current season details are available."}</p>
-      </article>
-    );
-  }
-
-  if (summary.state === "upcoming") {
-    return (
-      <article className="psl-profile-season-panel psl-profile-upcoming-season-panel">
-        <div className="psl-profile-current-season-summary">
-          <h2 id="profile-section-heading">Upcoming Season</h2>
-        </div>
-        <div className="psl-profile-current-season-details">
-          <div className="psl-profile-current-season-heading">
-            <h3>{summary.seasonName ?? "Upcoming season"}</h3>
-            <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
-          </div>
-          <dl className="psl-profile-league-stat-list psl-profile-upcoming-season-stat-list">
-            <LeagueStat label="Start Date" value={formatOptionalDate(summary.startDate, "Not available")} />
-            <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
-            <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
-          </dl>
-        </div>
-      </article>
-    );
-  }
-
-  const winRate = summary.currentWinRate ?? "0%";
-  const progress = summary.seasonProgress;
-
-  return (
-    <article className="psl-profile-dashboard-metric-layout psl-profile-current-season-panel">
-      <div className="psl-profile-current-season-summary">
-        <h2 id="profile-section-heading">Current Season</h2>
-        <div
-          aria-label={`Current season win rate ${winRate} with record ${summary.currentRecord ?? "0-0"}`}
-          className="psl-profile-win-rate-ring"
-          role="img"
-          style={winRateRingStyle(winRate)}
-        >
-          <div className="psl-profile-win-rate-center">
-            <strong>{winRate}</strong>
-            <span>Win Rate</span>
-          </div>
-        </div>
-      </div>
-      <div className="psl-profile-current-season-details">
-        <div className="psl-profile-current-season-heading">
-          <h3>{summary.seasonName ?? "Active season"}</h3>
-          <span>{summary.allowedSetDisplay ?? "Set not available"}</span>
-        </div>
-        <dl className="psl-profile-league-stat-list psl-profile-current-season-stat-list">
-          <LeagueStat label="Record" value={summary.currentRecord ?? "0-0"} />
-          {progress ? (
-            <LeagueStat
-              label="Game Record"
-              value={`${progress.record.gameWins}-${progress.record.gameLosses}`}
-            />
-          ) : null}
-          <LeagueStat label="Standing" value={summary.currentStanding ?? "Not available"} />
-          <LeagueStat label="This week" value={thisWeekText(summary)} />
-          <LeagueStat label="Deck Size" value={formatInteger(summary.deckSize)} />
-          <LeagueStat label="Player Limit" value={formatInteger(summary.participantLimit)} />
-          <LeagueStat label="Packs Remaining" value={summary.packsRemaining ?? "Not available"} />
-        </dl>
-      </div>
-    </article>
-  );
-}
-
-function DashboardLeagueStatsPanel({
-  insights,
-  leagueStats,
-  playoffStats,
-  spotlight
+function NotificationDetail({
+  inviteActionStatus,
+  isSubmittingInviteAction,
+  notification,
+  onInviteAction
 }: {
-  insights: ProfileDetail["leagueInsights"];
-  leagueStats: ProfileDetail["leagueStats"];
-  playoffStats: ProfileDetail["playoffStats"];
-  spotlight: ProfileDetail["deckSpotlight"];
+  inviteActionStatus: ResolvedInviteActionStatus | null;
+  isSubmittingInviteAction: boolean;
+  notification: SeasonNotification;
+  onInviteAction: (action: InviteAction) => void;
 }) {
   return (
-    <>
-      <div className="psl-profile-panel-section psl-profile-league-stats-section">
-        <DashboardMetricSectionHeader
-          id="dashboard-league-stats-heading"
-          title="League Stats"
-        />
-        <div className="psl-profile-dashboard-metric-layout psl-profile-league-stats">
-          <div
-            aria-label={`Career win rate ${leagueStats.careerWinRate} with ${countLabel(leagueStats.careerWins, "win")} and ${countLabel(leagueStats.careerLosses, "loss", "losses")}`}
-            className="psl-profile-win-rate-ring"
-            role="img"
-            style={winRateRingStyle(leagueStats.careerWinRate)}
-          >
-            <div className="psl-profile-win-rate-center">
-              <strong>{leagueStats.careerWinRate}</strong>
-              <span>Win Rate</span>
-            </div>
+    <article aria-label="Message" className="psl-profile-notification-detail">
+      <small className="psl-profile-notification-from">
+        <span>{`From ${notificationSender(notification)}`}</span>
+        {notification.createdAt ? (
+          <>
+            {" · "}
+            <time dateTime={notification.createdAt}>{formatLogTime(notification.createdAt)}</time>
+          </>
+        ) : null}
+      </small>
+      <h3>{notificationSubject(notification)}</h3>
+      {notification.type === "season_invite" ? (
+        <p>
+          {notification.inviteClosed
+            ? "This invite is no longer available."
+            : "You have been invited to accept or decline this season invite."}
+        </p>
+      ) : notification.body ? (
+        <p>{notification.body}</p>
+      ) : null}
+      <NotificationActionLink notification={notification} />
+      {isAnswerableInvite(notification) ? (
+        inviteActionStatus ? null : (
+          <div className="psl-profile-notification-actions">
+            <button
+              className="button"
+              disabled={isSubmittingInviteAction}
+              onClick={() => onInviteAction("accept")}
+              type="button"
+            >
+              Accept invite
+            </button>
+            <button
+              className="button is-danger is-outlined"
+              disabled={isSubmittingInviteAction}
+              onClick={() => onInviteAction("decline")}
+              type="button"
+            >
+              Decline invite
+            </button>
           </div>
-          <dl className="psl-profile-league-stat-list">
-            <LeagueStat
-              label="Career Record"
-              value={`${leagueStats.careerWins}W - ${leagueStats.careerLosses}L`}
-            />
-            <LeagueStat
-              label="Most Wins In A Season"
-              value={formatInteger(leagueStats.mostWinsInASeason)}
-            />
-            <LeagueStat
-              label="Best Regular Season Finish"
-              value={leagueStats.bestRegularSeasonFinish ?? "Not available"}
-            />
-            <LeagueStat
-              label="Longest Win Streak"
-              value={formatInteger(leagueStats.longestWinStreak)}
-            />
-          </dl>
-        </div>
-      </div>
-      <div className="psl-profile-panel-section psl-profile-playoff-section">
-        <DashboardMetricSectionHeader
-          id="dashboard-playoff-stats-heading"
-          title="Playoff Stats"
-        />
-        <div className="psl-profile-dashboard-metric-layout psl-profile-playoff-panel">
-          <div
-            aria-label={`Playoff win rate ${playoffStats.winRate} with record ${playoffStats.wins}-${playoffStats.losses}`}
-            className="psl-profile-win-rate-ring"
-            role="img"
-            style={winRateRingStyle(playoffStats.winRate)}
-          >
-            <div className="psl-profile-win-rate-center">
-              <strong>{playoffStats.winRate}</strong>
-              <span>Win Rate</span>
-            </div>
-          </div>
-          <dl className="psl-profile-league-stat-list">
-            <LeagueStat
-              label="Playoff Appearances"
-              value={formatInteger(playoffStats.appearances)}
-            />
-            <LeagueStat
-              label="Playoff Record"
-              value={`${playoffStats.wins}W - ${playoffStats.losses}L`}
-            />
-            <LeagueStat label="Playoff Win Rate" value={playoffStats.winRate} />
-            <LeagueStat label="Championships" value={formatInteger(playoffStats.championships)} />
-          </dl>
-        </div>
-      </div>
-      <div className="psl-profile-panel-section psl-profile-league-insights-section">
-        <DashboardMetricSectionHeader
-          id="dashboard-league-insights-heading"
-          title="League Insights"
-        />
-        <DashboardLeagueInsights insights={insights} spotlight={spotlight} />
-      </div>
-    </>
+        )
+      ) : null}
+    </article>
   );
-}
-
-function winRateRingStyle(winRate: string): CSSProperties {
-  return { "--psl-win-rate": winRate } as CSSProperties;
 }
 
 // An invite the player can still accept or decline (#272): it stays unread until answered (#630).
@@ -1617,7 +1604,7 @@ function NotificationActionLink({ notification }: { notification: SeasonNotifica
   }
   return action ? (
     <div className="psl-profile-notification-actions">
-      <Link className="button psl-vault-action-button" onClick={action.onClick} to={action.to}>
+      <Link className="button" onClick={action.onClick} to={action.to}>
         {action.label}
       </Link>
     </div>
@@ -1639,10 +1626,6 @@ function resolveInviteActionStatus(status: SeasonInviteStatus): ResolvedInviteAc
     return status;
   }
   return null;
-}
-
-function formatInteger(value: number | null): string {
-  return value === null ? "Not available" : String(value);
 }
 
 function safeProfileError(error: unknown, fallback: string): string {

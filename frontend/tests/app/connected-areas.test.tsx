@@ -643,9 +643,11 @@ describe("Current week: the same week on every page", () => {
     expect(await within(schedule).findByText("Week 2")).toBeTruthy();
   });
 
+  // The Dashboard's season summary row names this week's opponent (#707).
   it("profile This week", async () => {
     renderAt("/profile");
-    expect((await screen.findByText("This week")).nextElementSibling?.textContent).toBe("vs Draft Fan");
+    const summary = await screen.findByRole("region", { name: "Friday Sealed" });
+    expect(await within(summary).findByText("This week vs Draft Fan")).toBeTruthy();
   });
 
   // Home's season band and Your match read the week from the schedule (#742).

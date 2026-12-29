@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { useBlocker } from "react-router-dom";
+import { type Location, useBlocker } from "react-router-dom";
 
 import { ConfirmationDialog } from "./ConfirmationDialog";
 
@@ -23,13 +23,21 @@ export function leaveWarningMessage(label: string): string {
 
 // Warns before unsaved changes are dropped (#361): a dialog for in-app navigation to another page,
 // the browser's own prompt for refresh, close and typed URLs. Call it once per page; render what it returns.
-// message replaces the dialog's own wording, for a page that names what is unsaved its own way.
-export function useUnsavedChangesWarning(isDirty: boolean, label: string, message?: string): ReactNode {
+// message replaces the dialog's own wording, for a page that names what is unsaved its own way. dropsWithinPage says
+// which moves within the page drop the changes too, such as leaving Profile's Settings tab (#707).
+export function useUnsavedChangesWarning(
+  isDirty: boolean,
+  label: string,
+  message?: string,
+  dropsWithinPage?: (currentLocation: Location, nextLocation: Location) => boolean
+): ReactNode {
   const headingId = useId();
   const isLeavingRef = useRef(false);
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      isDirty && !isLeavingRef.current && currentLocation.pathname !== nextLocation.pathname
+      isDirty &&
+      !isLeavingRef.current &&
+      (currentLocation.pathname !== nextLocation.pathname || (dropsWithinPage?.(currentLocation, nextLocation) ?? false))
   );
 
   useEffect(() => {

@@ -433,6 +433,7 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 "season_id": str(spring.id),
                 "season_name": spring.name,
                 "set_name": "Profile Set",
+                "set_code": card_set.code,
                 "finish": "1st of 3",
                 # The forfeit's match counts, its games do not.
                 "match_wins": 3,
@@ -447,6 +448,7 @@ def test_profile_dashboard_counts_resolved_results_across_seasons_in_postgres(
                 "season_id": str(summer.id),
                 "season_name": summer.name,
                 "set_name": None,
+                "set_code": None,
                 "finish": "2nd of 2",
                 "match_wins": 0,
                 "match_losses": 2,

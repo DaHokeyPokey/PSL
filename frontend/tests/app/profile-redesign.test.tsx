@@ -1,0 +1,809 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { type NavigateFunction, useLocation, useNavigate } from "react-router-dom";
+
+import { loadProfileUnreadBadge } from "../../src/features/profile/profileUnreadBadge";
+import { AppRoutes } from "../../src/routes/AppRoutes";
+import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
+import { MemoryDataRouter } from "../dataRouter";
+
+// The Profile page redesign (#707, mockup v2): the header band and tabs, the Dashboard summary, the Season and Decks
+// tabs, Notifications' Unread / All, and Settings' own Price currency.
+
+// tests/setup.ts mocks the Notifications tab's count load; these tests set what it answers.
+const originalFetch = globalThis.fetch;
+const originalMatchMedia = window.matchMedia;
+
+afterEach(() => {
+  cleanup();
+  globalThis.fetch = originalFetch;
+  window.matchMedia = originalMatchMedia;
+});
+
+beforeEach(() => {
+  vi.mocked(loadProfileUnreadBadge).mockReset().mockResolvedValue("");
+});
+
+function jsonResponse(body: unknown, init?: ResponseInit): Response {
+  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" }, ...init });
+}
+
+const STATS = (wins: number, losses: number, gameWins: number, gameLosses: number, lastPlayedAt: string | null = null) => ({
+  matches_played: wins + losses,
+  match_wins: wins,
+  match_losses: losses,
+  game_wins: gameWins,
+  game_losses: gameLosses,
+  match_win_rate: wins + losses === 0 ? null : `${Math.round((wins / (wins + losses)) * 100)}%`,
+  game_win_rate: gameWins + gameLosses === 0 ? null : `${Math.round((gameWins / (gameWins + gameLosses)) * 100)}%`,
+  last_played_at: lastPlayedAt
+});
+
+const seasonMatch = (week: number, opponent: string | null, result: "W" | "L" | null, games: [number, number] | null, deck: string | null) => ({
+  match_id: `match-${week}`,
+  round_label: `Round ${week}`,
+  is_playoff: false,
+  is_bye: opponent === null,
+  opponent_display_name: opponent,
+  result,
+  is_forfeit: false,
+  game_wins: games?.[0] ?? null,
+  game_losses: games?.[1] ?? null,
+  deck_name: deck,
+  current_deck_name: deck
+});
+
+const CURRENT_SEASON = {
+  state: "current",
+  season_id: "season-4",
+  season_name: "Season 4",
+  allowed_set: { id: "set-trk", code: "trk", name: "Star Trek" },
+  allowed_set_display: "Star Trek (TRK)",
+  start_date: "2026-12-05",
+  deck_size: 40,
+  participant_limit: 9,
+  current_record: "1-0",
+  current_standing: "4th of 9",
+  current_win_rate: "100%",
+  packs_remaining: "7 packs (104 cards) left of 15",
+  remaining_packs: 7,
+  remaining_cards: 104,
+  season_pack_count: 15,
+  opponent: { user_id: "user-9", username: "wesley", display_name: "Wesley", match_id: "match-2" },
+  has_bye: false,
+  message: null,
+  season_progress: {
+    matches: [
+      seasonMatch(1, "Guinan", "W", [2, 0], "Bridge Crew"),
+      seasonMatch(2, "Wesley", null, null, null),
+      seasonMatch(3, null, null, null, null)
+    ],
+    current_streak_result: "W",
+    current_streak: 1,
+    best_win_streak: 1,
+    trend: [{ round_label: "Round 1", is_playoff: false, match_wins: 1, match_losses: 0, match_win_rate: "100%", game_wins: 2, game_losses: 0, is_forfeit: false }],
+    record: STATS(1, 0, 2, 0),
+    current_deck: { deck_id: "deck-bridge", name: "Bridge Crew", stats: STATS(1, 0, 2, 0) },
+    pool_progress: { owned_card_names: 84, total_card_names: 677 }
+  },
+  running_season_name: null
+};
+
+const historyRow = (n: number, setName: string, setCode: string, finish: string, wins: number, losses: number, playoffs: string | null) => ({
+  season_id: `season-${n}`,
+  season_name: `Season ${n}`,
+  set_name: setName,
+  set_code: setCode,
+  finish,
+  match_wins: wins,
+  match_losses: losses,
+  game_wins: wins * 2,
+  game_losses: losses * 2,
+  match_win_rate: `${Math.round((wins / (wins + losses)) * 100)}%`,
+  game_win_rate: "50%",
+  playoff_result: playoffs
+});
+
+// Oldest first, as the server sends it.
+const HISTORY = [
+  historyRow(1, "Foundations", "fdn", "6th of 9", 4, 5, null),
+  historyRow(2, "Bloomburrow", "blb", "4th of 9", 5, 4, "Quarterfinals"),
+  historyRow(3, "Duskmourn", "dsk", "2nd of 9", 6, 3, "Runner-up")
+];
+
+function profileBody(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "user-1",
+    username: "worf",
+    display_name: "Worf",
+    avatar_url: null,
+    timezone: null,
+    price_currency: "usd",
+    selected_title: { id: "title-1", name: "Klingon Champion" },
+    available_titles: [
+      { id: "title-1", name: "Klingon Champion" },
+      { id: "title-2", name: "Draft Master" }
+    ],
+    current_season: CURRENT_SEASON,
+    league_stats: {
+      career_wins: 15,
+      career_losses: 12,
+      career_win_rate: "56%",
+      most_wins_in_a_season: 6,
+      best_regular_season_finish: "2nd",
+      longest_win_streak: 5
+    },
+    playoff_stats: { appearances: 2, wins: 3, losses: 2, win_rate: "60%", championships: 0, best_playoff_finish: "Runner-up" },
+    vault_summary: {
+      cards_available: 1064,
+      unique_printings: 802,
+      cards_available_display: "1,064 (802)",
+      decks_created: 7,
+      total_vault_value_display: "$412.50"
+    },
+    streak: { recent_results: ["L", "W"], current_streak_result: "W", current_streak: 1, best_win_streak: 5, worst_losing_streak: 3 },
+    recent_matches: [
+      {
+        match_id: "match-1",
+        season_id: "season-4",
+        season_name: "Season 4",
+        round_label: "Round 1",
+        is_playoff: false,
+        opponent_display_name: "Guinan",
+        won: true,
+        is_forfeit: false,
+        game_wins: 2,
+        game_losses: 0,
+        deck_name: "Bridge Crew",
+        current_deck_name: "Bridge Crew"
+      }
+    ],
+    season_history: HISTORY,
+    league_insights: { most_played_color: "R", most_played_color_matches: 11, toughest_opponent: null, sweep_rate: null, sweeps: 0, sweep_matches: 0 },
+    deck_spotlight: null,
+    ...overrides
+  };
+}
+
+const deckMatch = (id: string, week: number, opponent: string, won: boolean, games: [number, number], playedAt: string) => ({
+  match_id: id,
+  week_number: week,
+  is_playoff: false,
+  opponent_display_name: opponent,
+  won,
+  game_wins: games[0],
+  game_losses: games[1],
+  played_at: playedAt
+});
+
+const deckRecord = (
+  id: string | null,
+  seasonN: number,
+  name: string,
+  wins: number,
+  losses: number,
+  lastPlayedAt: string,
+  matches: unknown[],
+  playedAs: string | null = null
+) => ({
+  deck_id: id,
+  season_id: `season-${seasonN}`,
+  season_name: `Season ${seasonN}`,
+  name,
+  played_as: playedAs,
+  representative_card: null,
+  stats: STATS(wins, losses, wins * 2, losses, lastPlayedAt),
+  matches
+});
+
+const DECKS = [
+  deckRecord("deck-bridge", 4, "Bridge Crew", 1, 0, "2026-12-06T20:00:00Z", [
+    deckMatch("match-1", 1, "Guinan", true, [2, 0], "2026-12-06T20:00:00Z")
+  ]),
+  deckRecord("deck-night", 3, "Night Shift", 7, 3, "2026-10-24T20:00:00Z", [
+    deckMatch("match-31", 1, "Crusher", true, [2, 0], "2026-09-12T20:00:00Z")
+  ]),
+  deckRecord("deck-build", 3, "Night Shift (week 2 build)", 1, 1, "2026-09-19T20:00:00Z", [], "Selesnya go-wide"),
+  deckRecord(null, 1, "Boros Aggro", 4, 5, "2026-04-02T20:00:00Z", [])
+];
+
+function seasonDetail(n: number) {
+  return {
+    season: {
+      season_id: `season-${n}`,
+      season_name: `Season ${n}`,
+      allowed_set: { id: "set-dsk", code: "dsk", name: "Duskmourn" },
+      allowed_set_display: "Duskmourn (DSK)",
+      final_standing: "2nd of 9",
+      playoff_result: "Runner-up",
+      pool_cards: 224,
+      season_pack_count: 15,
+      season_progress: {
+        matches: [
+          { ...seasonMatch(1, "Crusher", "W", [2, 0], "Night Shift"), match_id: "match-31" },
+          { ...seasonMatch(2, "Data", "L", [1, 2], "Night Shift"), match_id: "match-32", round_label: "Final", is_playoff: true }
+        ],
+        current_streak_result: "L",
+        current_streak: 1,
+        best_win_streak: 4,
+        trend: [],
+        record: STATS(6, 3, 14, 9),
+        current_deck: null,
+        pool_progress: null
+      },
+      decks_used: [DECKS[1]]
+    }
+  };
+}
+
+interface ServerOptions {
+  permissions?: string[];
+  profile?: Record<string, unknown>;
+  decks?: unknown[];
+  notifications?: unknown[];
+}
+
+function profileServer({ permissions = ["season_decks.read"], profile = profileBody(), decks = DECKS, notifications = [] }: ServerOptions = {}) {
+  const heldReplies: Array<() => void> = [];
+  const server = {
+    profile,
+    holdLists: false,
+    holdReads: false,
+    release: () => heldReplies.shift()?.(),
+    fetch: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return jsonResponse({
+          user: {
+            id: "user-1",
+            email: "worf@example.test",
+            username: "worf",
+            display_name: "Worf",
+            email_verified: true,
+            disabled: false,
+            roles: ["member"],
+            permissions,
+            titles: [],
+            timezone: null
+          }
+        });
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return jsonResponse({ profile: server.profile });
+      }
+      if (url === "/api/v1/profile/me" && method === "PATCH") {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        server.profile = { ...server.profile, ...body };
+        return jsonResponse({ profile: server.profile });
+      }
+      const season = /^\/api\/v1\/profile\/me\/seasons\/season-(\d+)$/.exec(url);
+      if (season && method === "GET") {
+        return ["1", "2", "3", "4"].includes(season[1])
+          ? jsonResponse(seasonDetail(Number(season[1])))
+          : jsonResponse({ error: { code: "profile_season_not_found", message: "Season not found." } }, { status: 404 });
+      }
+      if (url === "/api/v1/profile/me/season-decks" && method === "GET") {
+        return permissions.includes("season_decks.read")
+          ? jsonResponse({ decks })
+          : jsonResponse({ error: { code: "permission_required", message: "Permission required." } }, { status: 403 });
+      }
+      const list = /^\/api\/v1\/seasons\/notifications\?status=(unread|all)&limit=25&offset=(\d+)$/.exec(url);
+      if (list && method === "GET") {
+        const items = (notifications as Array<{ status: string }>).filter((item) => list[1] === "all" || item.status === "unread");
+        const reply = jsonResponse({ items, pagination: { limit: 25, offset: 0, has_more: false } });
+        return server.holdLists ? new Promise<Response>((resolve) => heldReplies.push(() => resolve(reply))) : reply;
+      }
+      const read = /^\/api\/v1\/seasons\/notifications\/(notification-\d+)\/read$/.exec(url);
+      if (read && method === "POST") {
+        const item = (notifications as Array<{ id: string }>).find((candidate) => candidate.id === read[1]);
+        const reply = jsonResponse({ notification: { ...item, status: "read", read_at: "2026-12-15T17:00:00Z" } });
+        return server.holdReads ? new Promise<Response>((resolve) => heldReplies.push(() => resolve(reply))) : reply;
+      }
+      if (url === "/api/v1/auth/logout" && method === "POST") {
+        return new Response(undefined, { status: 204 });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    })
+  };
+  return server;
+}
+
+const notice = (n: number, status: "unread" | "read") => ({
+  id: `notification-${n}`,
+  season_id: "season-4",
+  actor_user_id: "user-2",
+  type: "match_result",
+  status,
+  title: "Match result confirmed",
+  body: `Data confirmed the Week ${n} result.`,
+  resource_type: "season_match",
+  resource_id: `match-${n}`,
+  invite_actionable: null,
+  season_name: "Season 4",
+  actor_name: "Data",
+  metadata: {},
+  read_at: status === "read" ? "2026-12-14T12:00:00Z" : null,
+  archived_at: null,
+  created_at: "2026-12-14T12:00:00Z"
+});
+
+let currentPath = "";
+let probeNavigate: NavigateFunction = () => undefined;
+function PathProbe() {
+  const location = useLocation();
+  currentPath = `${location.pathname}${location.search}`;
+  probeNavigate = useNavigate();
+  return null;
+}
+
+function renderProfile(path = "/profile") {
+  return render(
+    <MemoryDataRouter initialEntries={[path]}>
+      <AppRoutes />
+      <PathProbe />
+    </MemoryDataRouter>
+  );
+}
+
+async function openedProfile(path = "/profile") {
+  renderProfile(path);
+  await screen.findByRole("heading", { name: "worf" });
+  return screen.getByRole("tablist", { name: "Profile" });
+}
+
+function tabNames(list: HTMLElement): string[] {
+  return within(list)
+    .getAllByRole("tab")
+    .map((tab) => tab.textContent ?? "");
+}
+
+describe("Profile header band and tabs (#707)", () => {
+  it("shows the avatar's initials, name, title and season chips, Edit profile and the five tabs", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    const tabs = await openedProfile();
+
+    // No picture: the initials stand in (#683).
+    expect(screen.getByRole("img", { name: "worf profile picture" }).getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+    expect(screen.getByText("Klingon Champion").className).toBe("psl-profile-chip");
+    expect(screen.getByText("Season 4 · 4th of 9").className).toBe("psl-season-stage");
+    expect(screen.getByRole("button", { name: "Edit profile" }).className).toBe("button");
+    expect(tabNames(tabs)).toEqual(["Dashboard", "Season", "Decks", "Notifications", "Settings"]);
+    expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tabpanel", { name: "Dashboard" })).toBeTruthy();
+  });
+
+  it("shrinks the band to the avatar, name and Edit profile off the Dashboard (frames 2 and 3)", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+
+    expect(document.querySelector(".psl-profile-band")?.className).toBe("box psl-profile-band is-compact");
+    expect(screen.queryByText("Klingon Champion")).toBeNull();
+    expect(screen.queryByText("Season 4 · 4th of 9")).toBeNull();
+    expect(screen.getByRole("button", { name: "Edit profile" })).toBeTruthy();
+    // The tabs scroll inside a box that holds still, so the phone fade stays on the right edge.
+    expect(screen.getByRole("tablist", { name: "Profile" }).parentElement?.className).toBe("psl-profile-tabs-wrap psl-scroll-fade");
+  });
+
+  it("counts the unread messages on the Notifications tab from one load when the profile opens", async () => {
+    vi.mocked(loadProfileUnreadBadge).mockResolvedValue("3");
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile();
+
+    expect(await screen.findByRole("tab", { name: "Notifications 3 unread notifications" })).toBeTruthy();
+    expect(loadProfileUnreadBadge).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the tab in the address, so Back returns to the previous tab and ?view= still opens one", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(currentPath).toBe("/profile?tab=settings");
+    expect(screen.getByRole("tabpanel", { name: "Settings" })).toBeTruthy();
+
+    await act(async () => {
+      await probeNavigate(-1);
+    });
+    expect(currentPath).toBe("/profile");
+    expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
+    cleanup();
+
+    await openedProfile("/profile?view=settings");
+    expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
+    cleanup();
+
+    await openedProfile("/profile?tab=nonsense");
+    expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
+  });
+
+  it("edits the username and title in the band, and Cancel drops the edit", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    const username = screen.getByLabelText("Username");
+    await user.clear(username);
+    await user.type(username, "worf2");
+    expect(screen.getByRole("option", { name: "No title" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByLabelText("Username")).toBeNull();
+    expect(screen.getByRole("heading", { name: "worf" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("worf");
+    await user.clear(screen.getByLabelText("Username"));
+    await user.type(screen.getByLabelText("Username"), "worf2");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await findStepDialog("Save profile summary");
+    expect(within(dialog).getByText("Save your profile summary? Username worf2, title Klingon Champion.")).toBeTruthy();
+  });
+});
+
+describe("Profile Dashboard (#707)", () => {
+  it("sums up the current season in one row that opens the Season tab", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    const row = screen.getByRole("region", { name: "Season 4 · Star Trek" });
+    expect(row.textContent).toBe("Season 4 · Star Trek·4th of 9·1-0·This week vs Wesley: No result yetSeason details ›");
+
+    await user.click(within(row).getByRole("link", { name: "Season details" }));
+    expect(currentPath).toBe("/profile?tab=season");
+    expect(screen.getByRole("tab", { name: "Season", selected: true })).toBeTruthy();
+  });
+
+  it.each([
+    [
+      { state: "upcoming", season_id: "season-5", season_name: "Season 5", allowed_set: { id: "set-fdn", code: "fdn", name: "Foundations" }, start_date: "2027-02-27" },
+      "Season 5 · Foundations·Starts Sat, Feb 27"
+    ],
+    [{ state: "none", season_id: null, season_name: null }, "Not in a season right now"]
+  ])("keeps the summary row without a current season", async (season, text) => {
+    globalThis.fetch = profileServer({ profile: profileBody({ current_season: season }) }).fetch as unknown as typeof fetch;
+
+    await openedProfile();
+
+    const row = document.querySelector(".psl-profile-summary-row")!;
+    expect(row.textContent).toBe(`${text}Season details ›`);
+  });
+
+  it("shows League, with Best playoff finish, beside Recent form, then the Deck spotlight and the Vault", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile();
+
+    const league = screen.getByRole("region", { name: "League" });
+    expect(within(league).getByText("Finished seasons, playoffs included")).toBeTruthy();
+    expect(within(league).getByText("Best playoff finish").nextElementSibling?.textContent).toBe("Runner-up");
+    expect(screen.getByRole("region", { name: "Recent form" })).toBeTruthy();
+    const vault = screen.getByRole("region", { name: "Vault" });
+    expect(within(vault).getByText("Total value").nextElementSibling?.textContent).toBe("$412.50");
+    expect(within(vault).getByRole("link", { name: "Open Vault" }).getAttribute("href")).toBe("/vault");
+    // Win rate by season and the history are on the Season tab now.
+    expect(screen.queryByRole("region", { name: "Win rate by season" })).toBeNull();
+  });
+});
+
+describe("Profile Season tab (#707)", () => {
+  it("picks the current season first, then past seasons newest first, and keeps the pick in the address", async () => {
+    const server = profileServer();
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=season");
+    const picker = screen.getByRole("combobox", { name: "Season" });
+    expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Season 4 · Star Trek (TRK) · current",
+      "Season 3 · Duskmourn (DSK)",
+      "Season 2 · Bloomburrow (BLB)",
+      "Season 1 · Foundations (FDN)"
+    ]);
+    const current = screen.getByRole("region", { name: "Current season" });
+    expect(within(current).getByText("Packs remaining").nextElementSibling?.textContent).toBe("7 of 15 · 104 cards");
+    expect(within(current).getByText("Deck size · player limit").nextElementSibling?.textContent).toBe("40 · 9 players");
+    expect(within(current).getByText("This week").nextElementSibling?.textContent).toBe("vs Wesley · No result yet");
+
+    await user.selectOptions(picker, "season-3");
+    expect(currentPath).toBe("/profile?tab=season&season=season-3");
+    const finished = await screen.findByRole("region", { name: "Finished season" });
+    // A player in the current season sees only the picked one, never an empty "Current season" panel.
+    expect(screen.queryByRole("region", { name: "Current season" })).toBeNull();
+    expect(within(finished).getByText("Final standing").nextElementSibling?.textContent).toBe("2nd of 9");
+    expect(within(finished).getByText("Longest win streak").nextElementSibling?.textContent).toBe("4");
+    expect(within(finished).getByText("Playoffs").nextElementSibling?.textContent).toBe("Runner-up");
+    expect(within(finished).getByText("Pool size").nextElementSibling?.textContent).toBe("224 cards · 15 packs");
+    expect(server.fetch).toHaveBeenCalledWith("/api/v1/profile/me/seasons/season-3", expect.anything());
+
+    // Past seasons leaves out the current one and marks the one shown.
+    const past = screen.getByRole("region", { name: "Past seasons" });
+    const rows = within(past).getAllByRole("row").slice(1);
+    expect(rows.map((row) => row.querySelector("td")?.textContent)).toEqual(["Season 3", "Season 2", "Season 1"]);
+    expect(within(rows[0]).getByText("Showing")).toBeTruthy();
+    await user.click(within(rows[1]).getByRole("button", { name: "View Season 2" }));
+    expect(currentPath).toBe("/profile?tab=season&season=season-2");
+  });
+
+  it("opens the Decks tab on that season from See in Decks", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=season&season=season-3");
+    await user.click(await screen.findByRole("link", { name: "See in Decks" }));
+
+    expect(currentPath).toBe("/profile?tab=decks&season=season-3");
+    expect((await screen.findByRole("combobox", { name: "Season" }) as HTMLSelectElement).value).toBe("season-3");
+  });
+
+  it("shows the default season for a season the player wasn't in, without an error", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season&season=season-99");
+
+    expect((screen.getByRole("combobox", { name: "Season" }) as HTMLSelectElement).value).toBe("season-4");
+    expect(screen.getByRole("region", { name: "Current season" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("hides the picker without seasons and says so", async () => {
+    globalThis.fetch = profileServer({
+      profile: profileBody({ current_season: { state: "none", season_id: null, season_name: null }, season_history: [] })
+    }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+
+    expect(screen.queryByRole("combobox", { name: "Season" })).toBeNull();
+    expect(screen.getByText("No active season")).toBeTruthy();
+    expect(screen.getByText("No current season details are available.")).toBeTruthy();
+    expect(screen.getByText("No past seasons yet.")).toBeTruthy();
+  });
+});
+
+describe("Profile Decks tab (#707)", () => {
+  it("lists every season deck with matches, the current one marked and open, and sorts and filters them", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=decks");
+    expect(await screen.findByText("4 season decks with matches")).toBeTruthy();
+    const table = screen.getByRole("table", { name: "Season decks" });
+    const names = () =>
+      within(table)
+        .getAllByRole("row")
+        .filter((row) => row.querySelector(".psl-profile-deck-name"))
+        .map((row) => row.querySelector(".psl-profile-deck-name")?.textContent);
+    expect(names()).toEqual(["Bridge Crew", "Night Shift", "Night Shift (week 2 build)", "Boros Aggro"]);
+    const current = within(table).getByRole("button", { name: "Matches with Bridge Crew" });
+    expect(current.getAttribute("aria-expanded")).toBe("true");
+    expect(current.closest("tr")?.className).toBe("is-viewer");
+    expect(within(table).getByRole("link", { name: "Match details: Week 1 vs Guinan" }).getAttribute("href")).toBe(
+      "/seasons/season-4/matches/match-1"
+    );
+    expect(within(table).getByText('renamed from "Selesnya go-wide"')).toBeTruthy();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort" }), "matches");
+    expect(names()).toEqual(["Night Shift", "Boros Aggro", "Night Shift (week 2 build)", "Bridge Crew"]);
+    await user.click(screen.getByRole("button", { name: "Sort direction: descending" }));
+    expect(names()).toEqual(["Bridge Crew", "Night Shift (week 2 build)", "Boros Aggro", "Night Shift"]);
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Season" }), "season-3");
+    expect(names()).toEqual(["Night Shift (week 2 build)", "Night Shift"]);
+    expect(currentPath).toBe("/profile?tab=decks&season=season-3");
+  });
+
+  it("says when no season deck has a counted match", async () => {
+    globalThis.fetch = profileServer({ decks: [] }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=decks");
+
+    expect(await screen.findByText("No season deck has a counted match yet.")).toBeTruthy();
+  });
+
+  it("says the tab isn't available without the season deck read, and asks for no decks", async () => {
+    const server = profileServer({ permissions: [] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=decks");
+
+    expect(screen.getByText("Season decks aren't available to your account.")).toBeTruthy();
+    expect(server.fetch.mock.calls.map(([input]) => String(input))).not.toContain("/api/v1/profile/me/season-decks");
+  });
+});
+
+describe("Profile Notifications tab (#707)", () => {
+  it("lists messages as a list, and All shows read ones without the dot (#697)", async () => {
+    const server = profileServer({ notifications: [notice(1, "unread"), notice(2, "read")] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const panel = screen.getByRole("tabpanel", { name: "Notifications" });
+    const list = await within(panel).findByRole("list", { name: "Messages" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+
+    await user.click(within(panel).getByRole("button", { name: "All" }));
+    const messages = () => within(within(panel).getByRole("list", { name: "Messages" })).getAllByRole("button");
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    expect(server.fetch).toHaveBeenCalledWith("/api/v1/seasons/notifications?status=all&limit=25&offset=0", expect.anything());
+    const [unread, read] = messages();
+    expect(unread.querySelector(".psl-notification-dot.is-read")).toBeNull();
+    expect(read.querySelector(".psl-notification-dot.is-read")).toBeTruthy();
+  });
+
+  it("opens the picked message under its row on a phone (#709)", async () => {
+    window.matchMedia = vi.fn(() => ({
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined
+    })) as unknown as typeof window.matchMedia;
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread"), notice(2, "unread")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const panel = screen.getByRole("tabpanel", { name: "Notifications" });
+    const [first] = await within(panel).findAllByRole("listitem");
+    await user.click(within(first).getByRole("button"));
+
+    expect(within(first).getByRole("link", { name: "Open match" })).toBeTruthy();
+    expect(panel.querySelectorAll(".psl-profile-notification-detail")).toHaveLength(1);
+  });
+
+  it("loads no unread count after logout when a held read answers (D-222)", async () => {
+    const server = profileServer({ notifications: [notice(1, "unread")] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const [item] = await screen.findAllByRole("listitem");
+    server.holdReads = true;
+    await user.click(within(item).getByRole("button"));
+    vi.mocked(loadProfileUnreadBadge).mockClear();
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
+    await screen.findByRole("button", { name: "Log in" });
+
+    await act(async () => {
+      server.release();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+    expect(loadProfileUnreadBadge).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the count once a message is read while the player is signed in", async () => {
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const [item] = await screen.findAllByRole("listitem");
+    vi.mocked(loadProfileUnreadBadge).mockClear();
+    await user.click(within(item).getByRole("button"));
+
+    await waitFor(() => expect(loadProfileUnreadBadge).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("Profile Settings tab (#707)", () => {
+  it("saves the price currency in its own section with a confirm", async () => {
+    const server = profileServer();
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=settings");
+    expect(screen.getByRole("heading", { name: "Prices" })).toBeTruthy();
+    expect(screen.getByText("Used for card and Vault values.")).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save currency" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await user.selectOptions(screen.getByLabelText("Price currency"), "eur");
+    await user.click(save);
+    await confirmStep(user, "Save currency");
+
+    await waitFor(() =>
+      expect(server.fetch).toHaveBeenCalledWith(
+        "/api/v1/profile/me",
+        expect.objectContaining({ body: JSON.stringify({ price_currency: "eur" }), method: "PATCH" })
+      )
+    );
+    expect(await screen.findByText("Price currency saved.")).toBeTruthy();
+  });
+
+  it("asks before another tab drops an unsaved currency", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=settings");
+    await user.selectOptions(screen.getByLabelText("Price currency"), "eur");
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+
+    const dialog = await findLeaveDialog();
+    expect(within(dialog).getByText("You have unsaved changes to your price currency. Leave without saving?")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect(currentPath).toBe("/profile?tab=settings");
+    expect((screen.getByLabelText("Price currency") as HTMLSelectElement).value).toBe("eur");
+  });
+});
+
+// app.css at the mockup's sizes (#707, frames 1, 2, 4 and 6), worked out by the shared cascade helper.
+describe("Profile layout (app.css, #707)", () => {
+  const css = (element: Element | null, property: string, viewport = DESKTOP_VIEWPORT) =>
+    cascadedValue(element!, property, [], viewport);
+
+  it("draws the band, its tabs and the Dashboard as the mockup's frame 1, stacked on a phone (frame 6)", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    const tabs = await openedProfile();
+
+    const hero = document.querySelector(".psl-profile-hero");
+    expect(css(document.querySelector(".psl-profile-band"), "padding")).toBe("0");
+    expect(css(hero, "display")).toBe("flex");
+    expect(css(hero, "gap")).toBe("1.125rem");
+    expect(css(hero, "padding")).toBe("1rem 1.25rem");
+    const avatar = document.querySelector("img.psl-profile-avatar");
+    expect(css(avatar, "width")).toBe("4.75rem");
+    expect(css(avatar, "width", PHONE_VIEWPORT)).toBe("3.25rem");
+    expect(css(screen.getByRole("heading", { name: "worf" }), "font-size")).toBe("1.625rem");
+    expect(css(screen.getByText("Klingon Champion"), "border-radius")).toBe("13px");
+    expect(css(screen.getByText("Season 4 · 4th of 9"), "color")).toBe("var(--psl-chip-green-text)");
+
+    const open = within(tabs).getByRole("tab", { name: "Dashboard" });
+    expect(css(open, "padding")).toBe("0.75rem 0.875rem 0.625rem");
+    expect(css(open, "border-bottom-color")).toBe("var(--accent-gold)");
+    expect(css(open, "color")).toBe("var(--accent-gold-hover)");
+    expect(css(within(tabs).getByRole("tab", { name: "Season" }), "color")).toBe("var(--psl-text-muted)");
+    expect(css(tabs, "overflow-x", PHONE_VIEWPORT)).toBe("auto");
+    expect(css(tabs.parentElement, "position", PHONE_VIEWPORT)).toBe("relative");
+
+    const summary = document.querySelector(".psl-profile-summary-row");
+    expect(css(summary, "display")).toBe("flex");
+    expect(css(summary, "padding")).toBe("0.75rem 1rem");
+    expect(css(document.querySelector(".psl-profile-main"), "grid-template-columns", PHONE_VIEWPORT)).toBe(
+      "minmax(0, 1fr)"
+    );
+    const ring = document.querySelector(".psl-profile-ring");
+    expect(css(ring, "width")).toBe("4.875rem");
+    expect(css(document.querySelector(".psl-profile-streak-chip"), "width")).toBe("1.5rem");
+    expect(css(document.querySelector(".psl-profile-kv"), "grid-template-columns")).toBe("repeat(2, minmax(0, 1fr))");
+  });
+
+  it("shrinks the band off the Dashboard and leaves only the tabs on a phone (frames 2 and 6)", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+
+    expect(css(document.querySelector("img.psl-profile-avatar"), "width")).toBe("3.25rem");
+    expect(css(document.querySelector(".psl-profile-hero"), "display", PHONE_VIEWPORT)).toBe("none");
+    const current = screen.getByRole("region", { name: "Current season" });
+    const strips = current.querySelectorAll(".psl-profile-strip");
+    expect(css(strips[0], "grid-template-columns")).toBe("repeat(5, minmax(0, 1fr))");
+    expect(css(strips[0], "grid-template-columns", PHONE_VIEWPORT)).toBe("repeat(3, minmax(0, 1fr))");
+    expect(css(strips[1], "grid-template-columns")).toBe("repeat(4, minmax(0, 1fr))");
+    expect(css(strips[1], "grid-template-columns", PHONE_VIEWPORT)).toBe("repeat(2, minmax(0, 1fr))");
+    expect(css(within(current).getByText("Standing").nextElementSibling, "font-size")).toBe("1.25rem");
+    expect(css(within(current).getByText("This week").nextElementSibling, "font-size")).toBe("0.9375rem");
+    const past = screen.getByRole("region", { name: "Past seasons" });
+    expect(css(within(past).getByRole("columnheader", { name: "Set" }), "display", PHONE_VIEWPORT)).toBe("none");
+  });
+
+  it("puts the list beside the message on a desktop and stacks them on a phone (frame 4, #709)", async () => {
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread")] }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=notifications");
+    await screen.findByRole("list", { name: "Messages" });
+
+    const layout = document.querySelector(".psl-profile-notifications-layout");
+    expect(css(layout, "grid-template-columns")).toBe("minmax(0, 1fr) minmax(0, 1fr)");
+    expect(css(layout, "grid-template-columns", PHONE_VIEWPORT)).toBe("minmax(0, 1fr)");
+    const row = document.querySelector(".psl-profile-notification-item");
+    expect(css(row, "grid-template-columns")).toBe("0.75rem minmax(0, 1fr) auto");
+    expect(css(row?.querySelector(".psl-notification-dot") ?? null, "background")).toBe("var(--accent-gold)");
+  });
+});

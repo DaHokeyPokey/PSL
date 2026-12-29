@@ -99,9 +99,6 @@ describe("design tokens (#699)", () => {
     const labels = [
       ".psl-season-info-item dt",
       ".psl-home-week-key h3",
-      ".psl-profile-season-stat dt",
-      ".psl-profile-league-stat dt",
-      ".psl-profile-history-table th",
       ".psl-vault-search-panel .label",
       ".psl-vault-inline-select-label"
       // The Vault and deck library tables' headers are the mockup's plain th, untracked (#788).
@@ -113,12 +110,12 @@ describe("design tokens (#699)", () => {
       expect(rule, selector).not.toMatch(colorLiteral);
     }
 
-    // The profile's cap is scoped to its panel, so the page's own paragraph rule doesn't win over it. The season page's
-    // card labels are the small labels' size (#785).
+    // The season page's card labels are the small labels' size (#785); the profile's Insights cap is its mockup's .blk h4
+    // (#707).
     for (const [selector, size] of [
       [".psl-season-kicker", "var(--psl-label-size)"],
       [".psl-commissioner-subhead", "var(--psl-section-cap-size)"],
-      [".psl-profile-season-panel .psl-profile-season-kicker", "var(--psl-section-cap-size)"]
+      [".psl-profile-block-title", "var(--psl-section-cap-size)"]
     ]) {
       const rule = cssRule(selector);
       expect(declarations(rule, "font-size"), selector).toEqual([size]);
@@ -164,11 +161,8 @@ describe("design tokens (#699)", () => {
   });
 
   it("draws the profile's win rate, Record and Decks Created values from the theme, so they read in both themes", () => {
-    for (const selector of [
-      ".psl-profile-win-rate-center strong",
-      ".psl-profile-win-rate-center span",
-      ".psl-profile-league-stat dd"
-    ]) {
+    // The rings' numbers and the stat strips' values, since #707.
+    for (const selector of [".psl-profile-ring", ".psl-profile-ring small", ".psl-profile-strip dd"]) {
       const rule = cssRule(selector);
       expect(rule, selector).not.toMatch(colorLiteral);
       // The page and panel fills; the light theme's card fill is a see-through cream between the two.
@@ -355,6 +349,21 @@ describe("mockup fonts and buttons (#784)", () => {
     expect([...drawn].filter((name) => name.startsWith("psl-commissioner-") && !styled.has(name))).toEqual([]);
   });
 
+  // The sidebar, the old season panels and tiles went with the redesign (#707), and so did the rows the shared
+  // NotificationItem and the moved deck matches panel replaced.
+  it("keeps no Profile style that no page draws, and styles every Profile class a page draws (#707)", () => {
+    const drawn = new Set(sourceFiles().flatMap((file) => readFileSync(file, "utf-8").match(/psl-[\w-]+/g) ?? []));
+    const styled = new Set(
+      [...appStyles.matchAll(/\.(psl-(?:profile-|deck-matches|home-notification-|notification-)[\w-]*)/g)].map(
+        ([, name]) => name
+      )
+    );
+    expect([...styled].filter((name) => !drawn.has(name))).toEqual([]);
+    expect([...drawn].filter((name) => /^psl-(profile-|deck-matches|notification-)/.test(name) && !styled.has(name))).toEqual(
+      []
+    );
+  });
+
   it("loads Cinzel from 400 to 900, both faces, and Cormorant from 300 to 700, as the mockups do", () => {
     const faces = cssRules().filter((rule) => rule.selector === "@font-face");
     const weights = (family: string) =>
@@ -383,34 +392,30 @@ describe("mockup fonts and buttons (#784)", () => {
       // Labels and kickers, like the mockups' .mcard .k and .hm-k: Cinzel regular.
       [".psl-season-kicker", "400", "var(--psl-label-size)"],
       [".psl-commissioner-subhead", "400", "var(--psl-section-cap-size)"],
-      // The Admin mockup's .blk h4 and the Edit roles popover's h5 (#712).
+      // The Admin and Profile mockups' .blk h4 and the Edit roles popover's h5 (#712, #707).
       [".psl-admin-cap", "600", "var(--psl-section-cap-size)"],
+      [".psl-profile-block-title", "600", "var(--psl-section-cap-size)"],
       [".psl-admin-popover h5", "700", "0.8125rem"],
       [".psl-home-band-eyebrow", "400", "0.71875rem"],
       [".psl-home-section-label", "400", "0.8125rem"],
       [".psl-home-week-key h3", "400", "var(--psl-label-size)"],
-      [".psl-profile-season-panel .psl-profile-season-kicker", "400", "var(--psl-section-cap-size)"],
-      [".psl-profile-season-stat dt", "400", "var(--psl-label-size)"],
-      [".psl-profile-league-stat dt", "400", "var(--psl-label-size)"],
       [".psl-vault-inline-select-label", "400", "var(--psl-label-size)"],
       [".psl-vault-mana-choice", "400", undefined],
       [".psl-folder-tab", "400", undefined],
-      // Copy, like the sign-in card's .ac-sub and the profile's .empty: Cormorant regular.
+      // Copy, like the sign-in card's .ac-sub and the profile's .strip small: Cormorant at the element's weight.
       [".psl-auth-card .psl-auth-sub", "400", "1.0625rem"],
-      [".psl-profile-league-insights-empty", "400", "1.08rem"],
+      [".psl-profile-strip dt", undefined, "var(--psl-label-size)"],
       // Panel titles, like the mockups' .ph3: Cinzel regular at 15px.
       [".psl-season-panel-title", "400", "0.9375rem"],
       [".psl-vault-pane-heading", "400", "0.9375rem"],
       [".psl-vault-page .psl-library-heading-title", "400", "0.9375rem"],
       // Table headers, like the mockups' th: 600.
-      [".psl-profile-history-table th", "600", "var(--psl-label-size)"],
       [".psl-deck-library-table th", "600", "var(--psl-label-size)"],
-      // Values and button-like text, like the profile's .kv2 b and .bigav .cam: 600, and 500 under the win rate.
-      [".psl-profile-sidebar-item", "600", "0.82rem"],
-      [".psl-profile-picture-edit-overlay", "600", "0.85rem"],
-      [".psl-profile-season-stat dd", "600", "1.22rem"],
-      [".psl-profile-league-stat dd", "600", "1.3rem"],
-      [".psl-profile-win-rate-center span", "500", "1rem"],
+      // Values and button-like text, like the profile's .strip b, .kv2 b and .bigav .cam: 600, and 500 under the win rate.
+      [".psl-profile-avatar-overlay", "600", "0.71875rem"],
+      [".psl-profile-strip dd", "600", "1.25rem"],
+      [".psl-profile-kv dd", "600", "0.9375rem"],
+      [".psl-profile-ring small", "500", "0.65625rem"],
       // Page, band and card titles, names, scores and counts: 700.
       [".psl-season-emblem,\n.psl-home-band-emblem", "700", "0.9375rem"],
       [".psl-season-band-name", "700", "1.5rem"],
@@ -420,12 +425,8 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-navbar-page-title", "700", "clamp(0.9375rem, 2vw, 1.375rem)"],
       [".psl-home-hero-name", "700", "1.625rem"],
       [".psl-home-tile-title", "700", "1rem"],
-      [".psl-profile-stat-grid span", "700", undefined],
-      [".psl-profile-sidebar-panel h2", "700", "1.35rem"],
-      [".psl-profile-section-page h2", "700", "1.08rem"],
-      [".psl-profile-season-panel h3", "700", "clamp(1.65rem, 3vw, 2.25rem)"],
-      [".psl-profile-current-season-heading h3", "700", "1.55rem"],
-      [".psl-profile-win-rate-center strong", "700", "1.75rem"],
+      [".psl-profile-name h2", "700", "1.625rem"],
+      [".psl-profile-ring > span", "700", "1rem"],
       [".psl-profile-streak-chip", "700", undefined],
       [".psl-vault-search-card-image-empty", "700", "0.71875rem"],
       [".psl-card-inspector .psl-card-inspector-name", "700", "1.35rem"],
@@ -1155,7 +1156,7 @@ describe("app header, phone menu and shared pieces (#790)", () => {
       <span class="psl-season-stage is-finished" id="stage-done">Completed</span>
       <span class="psl-home-band-chip" id="active">Active</span>
       <a class="psl-match-back" href="/seasons/season-1" id="back">Season</a>
-      <a class="psl-season-match-link" href="/seasons/season-1/matches/match-1" id="details">Match details</a>
+      <a class="psl-card-go-link" href="/seasons/season-1/matches/match-1" id="details">Match details</a>
       <button class="psl-match-link" id="match-link" type="button">How results work</button>
       <span class="psl-season-leader" id="leader">Leader</span>
       <table class="psl-season-table"><tr><td class="psl-season-rank-cell is-leader" id="rank">1</td>

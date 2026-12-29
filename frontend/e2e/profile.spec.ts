@@ -10,11 +10,11 @@ test("loads profile and persists a safe editable title update", async ({ page })
   try {
     await page.goto("/profile");
     await expect(page.getByRole("heading", { name: users.member.username })).toBeVisible();
-    await expectGridLayout(page, ".psl-profile-workspace");
+    await expectGridLayout(page, ".psl-profile-main");
 
-    await page.getByRole("button", { name: "Edit profile summary" }).click();
+    await page.getByRole("button", { name: "Edit profile" }).click();
     await page.getByLabel("Title").selectOption({ label: editableTitle });
-    await page.getByRole("button", { name: "Save profile summary" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     // Saving the summary confirms first (#361).
     await page.getByRole("dialog", { name: "Save profile summary" }).getByRole("button", { name: "Save profile summary" }).click();
     await expect(page.getByText("Profile summary saved.")).toBeVisible();
@@ -24,10 +24,10 @@ test("loads profile and persists a safe editable title update", async ({ page })
     await expect(page.getByText(editableTitle)).toBeVisible();
   } finally {
     await page.goto("/profile");
-    await expect(page.getByRole("button", { name: "Edit profile summary" })).toBeVisible();
-    await page.getByRole("button", { name: "Edit profile summary" }).click();
-    await page.getByLabel("Title").selectOption({ label: "Title" });
-    await page.getByRole("button", { name: "Save profile summary" }).click();
+    await expect(page.getByRole("button", { name: "Edit profile" })).toBeVisible();
+    await page.getByRole("button", { name: "Edit profile" }).click();
+    await page.getByLabel("Title").selectOption({ label: "No title" });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     // Only a changed summary asks to confirm.
     const confirmSave = page.getByRole("dialog", { name: "Save profile summary" });
     if (await confirmSave.isVisible()) {

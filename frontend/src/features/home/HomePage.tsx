@@ -22,10 +22,8 @@ import { currentOrUpcomingSeason, useAuthSession } from "../../app/AuthSessionCo
 import {
   addDays,
   agreedMatchStart,
-  formatLogTime,
   formatMatchDate,
-  formatNearbyDate,
-  formatRelativeTime
+  formatNearbyDate
 } from "../../app/formatTime";
 import { scoreText } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
@@ -33,6 +31,7 @@ import { appNow, todayDateString } from "../../app/sandboxClock";
 import { canAccessAdminPortal, canAccessCommissionerPortal } from "../../auth/permissions";
 import { LoadError } from "../../components/LoadError";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
+import { NotificationItem } from "../../components/NotificationItem";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
@@ -512,19 +511,14 @@ function YourWeek({
             <ul className="psl-home-notification-list">
               {notifications.slice(0, 3).map((notification) => (
                 <li key={notification.id}>
-                  <span className="psl-home-notification-title">{notification.title}</span>
                   {/* Short, as the mockup's "2h" and "Sat"; the full date and time in its title (AID-714). */}
-                  {notification.createdAt ? (
-                    <time dateTime={notification.createdAt} title={formatLogTime(notification.createdAt)}>
-                      {formatRelativeTime(notification.createdAt, appNow())}
-                    </time>
-                  ) : null}
+                  <NotificationItem createdAt={notification.createdAt} now={appNow()} title={notification.title} />
                 </li>
               ))}
             </ul>
           )}
-          {/* Profile opens its Notifications view for this link; plain /profile starts on the dashboard. */}
-          <Link className="psl-home-week-go" to="/profile?view=notifications">
+          {/* Profile opens its Notifications tab for this link; plain /profile starts on the dashboard (#707). */}
+          <Link className="psl-home-week-go" to="/profile?tab=notifications">
             All notifications<span aria-hidden="true"> ›</span>
           </Link>
         </WeekCard>

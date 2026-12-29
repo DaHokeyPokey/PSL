@@ -1,5 +1,10 @@
 import { apiFetch } from "./client";
-import { normalizeSeasonDeckStats, type SeasonDeckStats } from "./decks";
+import {
+  normalizeSeasonDeckMatch,
+  normalizeSeasonDeckStats,
+  type SeasonDeckMatch,
+  type SeasonDeckStats
+} from "./decks";
 import type { CardFinish } from "./vault";
 
 const INVALID_PROFILE_RESPONSE = "Invalid profile response.";
@@ -38,6 +43,10 @@ export interface ProfileCurrentSeason {
   currentStanding: string | null;
   currentWinRate: string | null;
   packsRemaining: string | null;
+  // packsRemaining as numbers, for the Season tab's meter (#707).
+  remainingPacks: number | null;
+  remainingCards: number | null;
+  seasonPackCount: number | null;
   opponent: ProfileOpponentSummary | null;
   hasBye: boolean;
   message: string | null;
@@ -84,6 +93,7 @@ export interface ProfileSeasonProgress {
   matches: ProfileSeasonMatch[];
   currentStreakResult: ProfileMatchOutcome | null;
   currentStreak: number;
+  bestWinStreak: number;
   // One point per played week, oldest first.
   trend: ProfileSeasonTrendPoint[];
   record: SeasonDeckStats;
@@ -152,6 +162,7 @@ export interface ProfileSeasonHistoryRow {
   seasonId: string;
   seasonName: string;
   setName: string | null;
+  setCode: string | null;
   finish: string | null;
   matchWins: number;
   matchLosses: number;
@@ -173,6 +184,34 @@ export interface ProfileLeagueInsights {
 }
 
 // The most-played season deck, which is also the most-played deck insight.
+export interface ProfileDeckRecord {
+  // Null once the deck is deleted; its matches stay under the name they kept.
+  deckId: string | null;
+  seasonId: string;
+  seasonName: string | null;
+  name: string | null;
+  // The name its last result kept, when the deck has been renamed since.
+  playedAs: string | null;
+  representativeCard: { name: string; imageUris: Record<string, unknown> } | null;
+  stats: SeasonDeckStats;
+  matches: SeasonDeckMatch[];
+}
+
+export interface ProfileSeasonDetail {
+  seasonId: string;
+  seasonName: string;
+  allowedSet: ProfileSetSummary | null;
+  allowedSetDisplay: string | null;
+  // Once the regular season is finalized.
+  finalStanding: string | null;
+  playoffResult: string | null;
+  poolCards: number;
+  seasonPackCount: number;
+  seasonProgress: ProfileSeasonProgress;
+  // Most played first.
+  decksUsed: ProfileDeckRecord[];
+}
+
 export interface ProfileDeckSpotlight {
   // Null once the deck is deleted; it can still be the most played (#511).
   deckId: string | null;
@@ -282,6 +321,21 @@ export interface UpdateProfilePayload {
 export async function loadProfile(): Promise<ProfileDetail> {
   const response = await apiFetch<unknown>("/profile/me");
   return normalizeProfileEnvelope(response);
+}
+
+// The profile's Season tab: one season the player is an active member of (#707).
+export async function loadProfileSeason(seasonId: string): Promise<ProfileSeasonDetail> {
+  const response = await apiFetch<unknown>(`/profile/me/seasons/${encodeURIComponent(seasonId)}`);
+  return normalizeProfileSeasonDetail(response);
+}
+
+// The profile's Decks tab: every season deck with a counted match, last played first (#707).
+export async function loadProfileSeasonDecks(): Promise<ProfileDeckRecord[]> {
+  const response = requireRecord(
+    await apiFetch<unknown>("/profile/me/season-decks"),
+    INVALID_PROFILE_RESPONSE
+  );
+  return readArray(response, "decks").map(normalizeDeckRecord);
 }
 
 // The app shell's own loads, when a signed-in period starts and after joining or leaving a season: the
@@ -436,6 +490,7 @@ function normalizeSeasonHistoryRow(value: unknown): ProfileSeasonHistoryRow {
     seasonId: readString(row, "season_id", INVALID_PROFILE_RESPONSE),
     seasonName: readString(row, "season_name", INVALID_PROFILE_RESPONSE),
     setName: readNullableString(row, "set_name"),
+    setCode: readNullableString(row, "set_code"),
     finish: readNullableString(row, "finish"),
     matchWins: readNumber(row, "match_wins", INVALID_PROFILE_RESPONSE),
     matchLosses: readNumber(row, "match_losses", INVALID_PROFILE_RESPONSE),
@@ -466,6 +521,43 @@ function normalizeLeagueInsights(insights: Record<string, unknown>): ProfileLeag
   };
 }
 
+function normalizeDeckCard(card: unknown): ProfileDeckSpotlight["representativeCard"] {
+  return isRecord(card)
+    ? { name: readString(card, "name", INVALID_PROFILE_RESPONSE), imageUris: readRecord(card, "image_uris") }
+    : null;
+}
+
+function normalizeDeckRecord(value: unknown): ProfileDeckRecord {
+  const deck = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  return {
+    deckId: readNullableString(deck, "deck_id"),
+    seasonId: readString(deck, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readNullableString(deck, "season_name"),
+    name: readNullableString(deck, "name"),
+    playedAs: readNullableString(deck, "played_as"),
+    representativeCard: normalizeDeckCard(deck.representative_card),
+    stats: normalizeSeasonDeckStats(readRecord(deck, "stats")),
+    matches: readArray(deck, "matches").map(normalizeSeasonDeckMatch)
+  };
+}
+
+function normalizeProfileSeasonDetail(value: unknown): ProfileSeasonDetail {
+  const envelope = requireRecord(value, INVALID_PROFILE_RESPONSE);
+  const season = readRecord(envelope, "season");
+  return {
+    seasonId: readString(season, "season_id", INVALID_PROFILE_RESPONSE),
+    seasonName: readString(season, "season_name", INVALID_PROFILE_RESPONSE),
+    allowedSet: normalizeNullableSet(season.allowed_set),
+    allowedSetDisplay: readNullableString(season, "allowed_set_display"),
+    finalStanding: readNullableString(season, "final_standing"),
+    playoffResult: readNullableString(season, "playoff_result"),
+    poolCards: readNumber(season, "pool_cards", INVALID_PROFILE_RESPONSE),
+    seasonPackCount: readNumber(season, "season_pack_count", INVALID_PROFILE_RESPONSE),
+    seasonProgress: normalizeSeasonProgress(readRecord(season, "season_progress")),
+    decksUsed: readArray(season, "decks_used").map(normalizeDeckRecord)
+  };
+}
+
 function normalizeDeckSpotlight(spotlight: Record<string, unknown>): ProfileDeckSpotlight {
   const card = spotlight.representative_card;
   return {
@@ -473,12 +565,7 @@ function normalizeDeckSpotlight(spotlight: Record<string, unknown>): ProfileDeck
     seasonId: readString(spotlight, "season_id", INVALID_PROFILE_RESPONSE),
     seasonName: readNullableString(spotlight, "season_name"),
     name: readNullableString(spotlight, "name"),
-    representativeCard: isRecord(card)
-      ? {
-          name: readString(card, "name", INVALID_PROFILE_RESPONSE),
-          imageUris: readRecord(card, "image_uris")
-        }
-      : null,
+    representativeCard: normalizeDeckCard(card),
     colorIdentity: readArray(spotlight, "color_identity").filter(
       (color): color is string => typeof color === "string"
     ),
@@ -596,6 +683,9 @@ function normalizeCurrentSeason(value: unknown): ProfileCurrentSeason {
     currentStanding: readNullableString(season, "current_standing"),
     currentWinRate: readNullableString(season, "current_win_rate"),
     packsRemaining: readNullableString(season, "packs_remaining"),
+    remainingPacks: readNullableNumber(season, "remaining_packs"),
+    remainingCards: readNullableNumber(season, "remaining_cards"),
+    seasonPackCount: readNullableNumber(season, "season_pack_count"),
     opponent: isRecord(season.opponent) ? normalizeOpponent(season.opponent) : null,
     hasBye: season.has_bye === true,
     message: readNullableString(season, "message"),
@@ -613,6 +703,7 @@ function normalizeSeasonProgress(progress: Record<string, unknown>): ProfileSeas
     matches: readArray(progress, "matches").map(normalizeSeasonMatch),
     currentStreakResult: readNullableMatchOutcome(progress.current_streak_result),
     currentStreak: readNullableNumber(progress, "current_streak") ?? 0,
+    bestWinStreak: readNullableNumber(progress, "best_win_streak") ?? 0,
     trend: readArray(progress, "trend").map(normalizeSeasonTrendPoint),
     record: normalizeSeasonDeckStats(readRecord(progress, "record")),
     currentDeck: isRecord(deck)
