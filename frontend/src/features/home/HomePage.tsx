@@ -30,12 +30,7 @@ import {
 import { scoreText } from "../../app/matchScore";
 import { slotPlayerName } from "../../app/playerName";
 import { appNow, todayDateString } from "../../app/sandboxClock";
-import {
-  ADMIN_PORTAL_PERMISSIONS,
-  COMMISSIONER_PORTAL_PERMISSIONS,
-  canAccessAdminPortal,
-  hasAnyPermission
-} from "../../auth/permissions";
+import { canAccessAdminPortal, canAccessCommissionerPortal } from "../../auth/permissions";
 import { LoadError } from "../../components/LoadError";
 import { MagicSymbol, type MagicSymbolClass, type MagicSymbolToneClass } from "../../components/MagicSymbol";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
@@ -192,10 +187,7 @@ export function HomePage() {
   const yourMatch = seasonPlay && stage ? findYourMatch(seasonPlay, stage, userId, week) : null;
   const unread = notifications !== null && notifications !== "error" ? notifications : null;
   const unreadBadge = unread === null ? "" : unreadBadgeCount(unread.items, unread.hasMore);
-  const canUseCommissionerPortal = hasAnyPermission(
-    session.user.permissions,
-    COMMISSIONER_PORTAL_PERMISSIONS
-  ) || hasAnyPermission(session.user.permissions, ADMIN_PORTAL_PERMISSIONS);
+  const canUseCommissionerPortal = canAccessCommissionerPortal(session.user);
   const canUseAdminPortal = canAccessAdminPortal(session.user);
   const tiles: HomeTile[] = [
     {
@@ -328,7 +320,7 @@ function SeasonBand({
   week: HomeWeek | null;
 }) {
   const titleId = useId();
-  // The top bar's helper, so the band, the Season link and the menu's Season entry open the same season (#470).
+  // The top bar's helper, so the band and the Season link open the same season (#470).
   const link = currentOrUpcomingSeason(season);
   const linkState = { seasonName: season.seasonName };
 

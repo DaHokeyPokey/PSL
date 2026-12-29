@@ -57,7 +57,8 @@ describe("anti-blink loading UX", () => {
     expect(appShell).toContain("routeSeasonName");
     expect(appShell).toContain("seasonVaultTitle");
     expect(appShell).toContain("seasonName: currentSeason.seasonName");
-    expect(appShell).toContain("handleUserMenuNavigation(item.path, item.state)");
+    // The top bar's Season link passes the name on; the user menu has no Season entry (#690).
+    expect(appShell).toContain("state={seasonState}");
     // Home's season band and Standing card pass the season's name on (#742).
     expect(homePage).toContain("const linkState = { seasonName: season.seasonName };");
     expect(homePage).toContain("state={linkState}");

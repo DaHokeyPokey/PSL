@@ -5,11 +5,14 @@ import { loadCurrentUser, logoutUser } from "../api/auth";
 import { setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
+import { listNotifications } from "../api/seasons";
+import { canAccessAdminPortal, canAccessCommissionerPortal } from "../auth/permissions";
 import {
   type MagicSymbolClass,
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";
-import type { AuthSessionState } from "../types/auth";
+import { UnreadBadge, unreadBadgeCount } from "../components/UnreadBadge";
+import type { AuthSessionState, CurrentUser } from "../types/auth";
 import { AuthSessionContext, currentOrUpcomingSeason, type MenuProfile } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
@@ -56,6 +59,10 @@ export function AppShell() {
   const [menuProfile, setMenuProfile] = useState<MenuProfile | null>(null);
   // Set when this signed-in period's latest menu profile load failed; it ends the Season link's held slot (#687).
   const [menuProfileFailed, setMenuProfileFailed] = useState(false);
+  // The menu's unread count, "" until this open's load answers or when it fails (#690).
+  const [menuUnreadBadge, setMenuUnreadBadge] = useState("");
+  // Bumped by each menu open, so only the latest open's count shows.
+  const menuUnreadLoadRef = useRef(0);
   const [navbarTitleOverride, setNavbarTitleOverride] = useState<{
     pathname: string;
     title: string;
@@ -151,7 +158,7 @@ export function AppShell() {
     setMenuProfile({ avatarUrl: profile.avatarUrl, currentSeason: profile.currentSeason });
   }, []);
 
-  // A season joined or left since changes the Season link and the menu's Season entry.
+  // A season joined or left since changes the Season link.
   const refreshMenuProfile = useCallback(() => {
     void loadMenuProfile(loadSignInProfile);
   }, [loadMenuProfile]);
@@ -402,9 +409,27 @@ export function AppShell() {
     // One menu at a time: a keyboard press opens this one without the tap outside that shuts the phone menu (#790).
     setNavOpenLocation(null);
 
-    // Every open loads the profile again, so a season joined or a picture changed since shows.
+    // Every open loads the profile again, so a season joined or a picture changed since shows, and the unread count.
     if (isOpening && session.status === "authenticated") {
-      await loadMenuProfile(loadProfile);
+      void loadMenuProfile(loadProfile);
+      // On Profile the menu leaves Notifications out, so there is no count to load.
+      if (currentMenuSection(location.pathname) !== "profile") {
+        await loadMenuUnreadBadge();
+      }
+    }
+  }
+
+  // The same unread list Home's count reads (#690); no page asks for it until the menu opens.
+  async function loadMenuUnreadBadge() {
+    const loadId = ++menuUnreadLoadRef.current;
+    setMenuUnreadBadge("");
+    try {
+      const { items, pagination } = await listNotifications({ status: "unread" });
+      if (menuUnreadLoadRef.current === loadId) {
+        setMenuUnreadBadge(unreadBadgeCount(items, pagination.hasMore));
+      }
+    } catch {
+      // Notifications shows without a count.
     }
   }
 
@@ -412,9 +437,9 @@ export function AppShell() {
     setIsUserMenuOpen(false);
   }
 
-  function handleUserMenuNavigation(path: string, state?: { seasonName: string | null }) {
+  function handleUserMenuNavigation(path: string) {
     setIsUserMenuOpen(false);
-    navigate(path, { state });
+    navigate(path);
   }
 
   const avatarLabel =
@@ -432,8 +457,8 @@ export function AppShell() {
     session.status === "authenticated"
       ? buildUserMenuItems({
           currentPath: location.pathname,
-          seasonPath,
-          seasonState
+          unreadBadge: menuUnreadBadge,
+          user: session.user
         })
       : [];
 
@@ -590,13 +615,16 @@ export function AppShell() {
                       <div className="psl-profile-menu-list" onMouseLeave={handleUserMenuMouseLeave} role="menu">
                         {menuItems.map((item) => (
                           <button
+                            // The count is named in words, not read as a bare number.
+                            aria-label={item.badge ? `${item.label}, ${item.badge} unread` : undefined}
                             className="psl-profile-menu-item"
                             key={item.label}
-                            onClick={() => handleUserMenuNavigation(item.path, item.state)}
+                            onClick={() => handleUserMenuNavigation(item.path)}
                             role="menuitem"
                             type="button"
                           >
                             {item.label}
+                            <UnreadBadge count={item.badge ?? ""} />
                           </button>
                         ))}
                         <div className="psl-profile-menu-divider" />
@@ -782,21 +810,17 @@ function isAdminPath(pathname: string): boolean {
   return matchPath({ path: "/admin", end: false }, pathname) !== null;
 }
 
-function currentMenuSection(pathname: string): "home" | "profile" | "season" | "vault" | null {
-  if (matchPath("/home", pathname)) {
-    return "home";
-  }
-
+function currentMenuSection(pathname: string): "admin" | "commissioner" | "profile" | null {
   if (matchPath("/profile", pathname)) {
     return "profile";
   }
 
-  if (isSeasonVaultPath(pathname) || isVaultPath(pathname)) {
-    return "vault";
+  if (isCommissionerPath(pathname)) {
+    return "commissioner";
   }
 
-  if (isSeasonRoutePath(pathname)) {
-    return "season";
+  if (isAdminPath(pathname)) {
+    return "admin";
   }
 
   return null;
@@ -830,27 +854,31 @@ function currentSeasonState(currentSeason: ProfileCurrentSeason): { seasonName: 
 
 function buildUserMenuItems({
   currentPath,
-  seasonPath,
-  seasonState
+  unreadBadge,
+  user
 }: {
   currentPath: string;
-  seasonPath: string | null;
-  seasonState?: { seasonName: string | null };
+  unreadBadge: string;
+  user: CurrentUser;
 }) {
   const currentSection = currentMenuSection(currentPath);
   type UserMenuItem = {
+    badge?: string;
     label: string;
     path: string;
-    state?: { seasonName: string | null };
   };
 
+  // Home, Profile, Season and Vault / Deck Builder are the top bar's links, so they are not here (#690). Commissioner and
+  // Admin show to whom Home shows their tiles. On Profile, its own buttons open Notifications and Settings.
   const items: Array<UserMenuItem | null> = [
-    currentSection === "home" ? null : { label: "Home", path: "/home" },
-    currentSection === "profile" ? null : { label: "Profile", path: "/profile" },
-    // Without a current or upcoming season the Season entry is left out, as the top bar's Season link is.
-    // Season Pool and Season Decks are the season page's buttons, not menu entries (#517).
-    !seasonPath || currentSection === "season" ? null : { label: "Season", path: seasonPath, state: seasonState },
-    currentSection === "vault" ? null : { label: "Vault / Deck Builder", path: "/vault" }
+    !canAccessCommissionerPortal(user) || currentSection === "commissioner"
+      ? null
+      : { label: "Commissioner", path: "/commissioner" },
+    !canAccessAdminPortal(user) || currentSection === "admin" ? null : { label: "Admin", path: "/admin" },
+    currentSection === "profile"
+      ? null
+      : { badge: unreadBadge, label: "Notifications", path: "/profile?view=notifications" },
+    currentSection === "profile" ? null : { label: "Settings", path: "/profile?view=settings" }
   ];
 
   return items.filter((item): item is UserMenuItem => item !== null);

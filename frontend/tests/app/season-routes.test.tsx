@@ -3176,7 +3176,7 @@ describe("season routes", () => {
   // Opens the user menu and waits for its season entries, which follow the menu's own profile load here.
   async function openSeasonMenu(user: ReturnType<typeof userEvent.setup>): Promise<string[]> {
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    await screen.findByRole("menuitem", { name: "Season" });
+    await screen.findByRole("menuitem", { name: "Logout" });
     const labels = screen.getAllByRole("menuitem").map((item) => item.textContent ?? "");
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     return labels;
@@ -3188,12 +3188,13 @@ describe("season routes", () => {
 
     renderAt("/seasons/season-1/season-vault-deck-builder");
     await screen.findByRole("button", { name: "Open left Season pool" });
-    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Logout"]);
+    // None of the top bar's links either (#690).
+    expect(await openSeasonMenu(user)).toEqual(["Notifications", "Settings", "Logout"]);
 
     // A module open in a pane changes nothing in the menu.
     await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
     await screen.findByRole("region", { name: "Season pool" });
-    expect(await openSeasonMenu(user)).toEqual(["Home", "Profile", "Season", "Logout"]);
+    expect(await openSeasonMenu(user)).toEqual(["Notifications", "Settings", "Logout"]);
   });
 
   // The pane tabs replace the pane's home button (#674), so a player can no longer close a module by hand: a link
