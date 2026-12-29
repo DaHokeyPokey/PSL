@@ -3883,7 +3883,8 @@ describe("Commissioner portal routes", () => {
   });
 
   it.each([
-    ["draft", () => [internalErrorResponse()]],
+    // The settings' locks still ask the published view (AID-888).
+    ["draft", () => [internalErrorResponse(), scheduleNotFoundResponse()]],
     ["published", () => [scheduleNotFoundResponse(), internalErrorResponse()]]
   ])("shows the error, and no Generate schedule, when the %s schedule can't be loaded (#725)", async (_view, scheduleResponses) => {
     const fetchMock = vi
@@ -4028,6 +4029,8 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(julyAndAugustUpcomingResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockReturnValueOnce(julySchedule.promise)
+      // Each season's published view, asked beside its draft for the settings' locks (AID-888).
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockReturnValueOnce(augustDraft.promise)
       .mockResolvedValueOnce(scheduleNotFoundResponse());
@@ -4049,7 +4052,7 @@ describe("Commissioner portal routes", () => {
     const augustSchedule = screen.getByLabelText("Pairings");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        7,
         "/api/v1/seasons/season-2/schedule?view=draft",
         expect.objectContaining({ credentials: "include" })
       );
@@ -4075,22 +4078,25 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockReturnValueOnce(firstLoad.promise)
+      // Each load's published view, asked beside its draft for the settings' locks (AID-888).
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
-      .mockReturnValueOnce(reopenedLoad.promise);
+      .mockReturnValueOnce(reopenedLoad.promise)
+      .mockResolvedValueOnce(scheduleNotFoundResponse());
     globalThis.fetch = openSeasonFetch(fetchMock, true);
 
     renderAt("/commissioner/upcoming-seasons");
 
     fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
     });
     fireEvent.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
     fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
     const schedule = screen.getByLabelText("Pairings");
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
+        7,
         "/api/v1/seasons/season-1/schedule?view=draft",
         expect.objectContaining({ credentials: "include" })
       );
@@ -4174,6 +4180,8 @@ describe("Commissioner portal routes", () => {
       .mockResolvedValueOnce(upcomingListResponse())
       .mockResolvedValueOnce(inviteSearchResponse())
       .mockResolvedValueOnce(upcomingDraftScheduleResponse())
+      // The published view, asked beside the draft for the settings' locks (AID-888).
+      .mockResolvedValueOnce(scheduleNotFoundResponse())
       .mockResolvedValueOnce(
         upcomingDraftScheduleResponse({
           matches: [
@@ -4224,7 +4232,7 @@ describe("Commissioner portal routes", () => {
     const shuffleDialog = await findStepDialog("Shuffle schedule");
     expect(within(shuffleDialog).getByText("Replace this draft round robin with a shuffled version?")).toBeTruthy();
     expect(within(shuffleDialog).getByRole("button", { name: "Shuffle schedule" }).className).toContain("is-danger");
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     fireEvent.click(within(shuffleDialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Shuffle schedule" })).toBeNull();
 
@@ -4233,7 +4241,7 @@ describe("Commissioner portal routes", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
+        6,
         "/api/v1/seasons/season-1/schedule/draft/shuffle",
         expect.objectContaining({
           body: JSON.stringify({ replace_existing: true }),

@@ -38,6 +38,7 @@ import {
   DeckAndPackFields,
   focusWrongDate,
   keepLockedFieldsSaved,
+  lockedEditsNote,
   ParticipantLimitField,
   PlayoffFields,
   SetFields,
@@ -158,10 +159,7 @@ export function UpcomingSeasonsPage({
   );
 
   const openSeason = seasons?.find((season) => season.id === openSeasonId) ?? null;
-  const isDirty =
-    editForm !== null &&
-    openSeason !== null &&
-    JSON.stringify(editForm) !== JSON.stringify(settingsFormFromSeason(openSeason));
+  const isDirty = editForm !== null && openSeason !== null && hasEdits(editForm, openSeason);
   // Edited but unsaved upcoming season settings warn before leaving (#361).
   const leaveWarning = useUnsavedChangesWarning(isDirty, "this form");
   const filteredSeasons = useMemo(() => {
@@ -206,16 +204,21 @@ export function UpcomingSeasonsPage({
     setSaveSettingsError(null);
     setNotice(null);
     try {
-      // A hidden row's schedule check is gone, so an edit that waits for its answer reads the schedule first (AID-886).
+      // A hidden row's schedule check is gone, so an edit that waits for its answer asks the published view first; a draft
+      // beside it doesn't hide it (AID-886, AID-888).
       const isRowShown = pagedSeasons.some((season) => season.id === openSeason.id);
       const isUnchecked = !isRowShown && waitsForScheduleCheck(editForm, openSeason, settingsLocks(openSeason, undefined));
-      const form = isUnchecked
-        ? keepLockedFieldsSaved(
-            editForm,
-            openSeason,
-            settingsLocks(openSeason, (await loadUpcomingSchedule(openSeason.id))?.status === "published")
-          )
-        : editForm;
+      const locks = isUnchecked
+        ? settingsLocks(openSeason, (await loadOptionalSchedule(openSeason.id, "published")) !== null)
+        : {};
+      const form = keepLockedFieldsSaved(editForm, openSeason, locks);
+      const notSaved = lockedEditsNote(editForm, openSeason, locks);
+      // The row is hidden, so the dialog says what the lock kept, and with nothing left there is nothing to send (AID-888).
+      if (!hasEdits(form, openSeason)) {
+        setEditForm(form);
+        setSaveSettingsError(notSaved || null);
+        return;
+      }
       const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(form));
       // A count reload still out from before the save must not undo the saved row's counts, nor report an error.
       countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
@@ -226,7 +229,7 @@ export function UpcomingSeasonsPage({
       onSeasonsChange();
       setIsSaveDialogOpen(false);
       setEditForm(null);
-      setNotice("Upcoming season settings saved.");
+      setNotice(notSaved ? `Upcoming season settings saved. ${notSaved}` : "Upcoming season settings saved.");
     } catch (caught) {
       setSaveSettingsError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
     } finally {
@@ -401,6 +404,10 @@ export async function loadAllUpcomingSeasons(): Promise<SeasonDetail[]> {
   }
 }
 
+function hasEdits(form: SeasonSettingsForm, season: SeasonDetail): boolean {
+  return JSON.stringify(form) !== JSON.stringify(settingsFormFromSeason(season));
+}
+
 // The server's rule for this list (list_commissioner_upcoming_seasons): only scheduled seasons, so one whose saved start
 // date has come leaves it; by start date, then name and id, with a season without a start date last.
 function upcomingSeasons(seasons: SeasonDetail[]): SeasonDetail[] {
@@ -482,6 +489,9 @@ function UpcomingSeasonRow({
   const [schedule, setSchedule] = useState<SeasonSchedule | null | undefined>(undefined);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
+  // The settings' locks ask the published view itself, since Pairings shows a draft first (AID-888). Undefined until it
+  // answers; a failed read leaves the fields on, and the server still refuses (AID-882).
+  const [isPublished, setIsPublished] = useState<boolean | undefined>(undefined);
   const invites = useSeasonInvites(isOpen ? season : null, setNotice, setError, onInvitesChanged);
   const { rememberRoster } = invites;
   const seasonPath = `/commissioner/seasons/${encodeURIComponent(season.id)}`;
@@ -497,15 +507,34 @@ function UpcomingSeasonRow({
     let isLatest = true;
     setSchedule(undefined);
     setScheduleError(null);
-    loadUpcomingSchedule(season.id).then(
+    setIsPublished(undefined);
+    // Pairings shows the draft, else the published schedule, which it only shows: a season with one must not get a second,
+    // unpublishable draft (#725). One published read serves it and the locks, which a draft never hides (AID-888).
+    const draft = loadOptionalSchedule(season.id, "draft");
+    const published = loadOptionalSchedule(season.id, "published");
+    draft
+      .then((loaded) => loaded ?? published)
+      .then(
+        (loaded) => {
+          if (isLatest) {
+            setSchedule(loaded);
+          }
+        },
+        () => {
+          if (isLatest) {
+            setScheduleError("The schedule couldn't be loaded.");
+          }
+        }
+      );
+    published.then(
       (loaded) => {
         if (isLatest) {
-          setSchedule(loaded);
+          setIsPublished(loaded !== null);
         }
       },
       () => {
         if (isLatest) {
-          setScheduleError("The schedule couldn't be loaded.");
+          setIsPublished(false);
         }
       }
     );
@@ -586,8 +615,7 @@ function UpcomingSeasonRow({
           <UpcomingSettings
             form={editForm}
             isDirty={isDirty}
-            // Unknown while the schedule loads; a failed load leaves the fields on, and the server still refuses (AID-882).
-            isScheduled={schedule === undefined && !scheduleError ? undefined : schedule?.status === "published"}
+            isScheduled={isPublished}
             onChange={onEdit}
             onDiscard={onDiscardEdits}
             onSave={onSaveEdits}
@@ -876,12 +904,7 @@ function UpcomingPairings({
   );
 }
 
-// The season's draft, else its published schedule, which this page only shows: a season with one must not get a second,
-// unpublishable draft (#725). Null when it has neither.
-async function loadUpcomingSchedule(seasonId: string): Promise<SeasonSchedule | null> {
-  return (await loadOptionalSchedule(seasonId, "draft")) ?? (await loadOptionalSchedule(seasonId, "published"));
-}
-
+// Null when the season has no schedule in this view.
 async function loadOptionalSchedule(
   seasonId: string,
   view: SeasonScheduleView

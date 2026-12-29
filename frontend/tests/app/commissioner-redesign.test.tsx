@@ -1913,6 +1913,24 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     }
   });
 
+  it("locks what a published schedule fixes when a draft is beside it, while Pairings shows the draft (AID-888)", async () => {
+    const { user } = openList({ [DRAFT]: () => weeks("draft"), [PUBLISHED]: () => weeks("published") });
+
+    await openSeason(user);
+    const pairings = await part("Pairings");
+    expect(await within(pairings).findByRole("button", { name: "Shuffle schedule" })).toBeTruthy();
+    const settings = await part("Settings");
+    await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
+    const fields = ["Include me as a member", "Season start date", "Week starts on"].map(
+      (name) => within(settings).getByLabelText(name) as HTMLInputElement
+    );
+    await waitFor(() =>
+      expect(fields.map((field) => [field.disabled, reasonOf(field)])).toEqual(
+        fields.map(() => [true, "Can't change once a schedule is published."])
+      )
+    );
+  });
+
   it("keeps the fields a published schedule fixes off until its answer comes, and on when it can't be read (AID-882)", async () => {
     const published = lateAnswer();
     const { user } = openList({ [PUBLISHED]: published.request });
@@ -1970,9 +1988,12 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     expect(JSON.parse(String(request[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
   });
 
+  const SAVED_BUT_INCLUSION =
+    "Upcoming season settings saved. Not saved: Include me as a member. Can't change once a schedule is published.";
   it.each<[string, () => Response, string, boolean[]]>([
     ["no published schedule", () => notFound("schedule_not_found"), "Upcoming season settings saved.", [false]],
-    ["a published schedule", () => weeks("published"), "Upcoming season settings saved.", [true]],
+    // The notice names the edit the schedule locked, since the hidden row can't show it (AID-888).
+    ["a published schedule", () => weeks("published"), SAVED_BUT_INCLUSION, [true]],
     ["a failed read", serverError, "Upcoming season settings could not be saved.", []]
   ])(
     "reads the schedule before saving an edit whose row was hidden mid-check, and after %s sends only what it allows (AID-886)",
@@ -2005,6 +2026,72 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
       published.answer(answer);
 
       expect(await screen.findByText(message)).toBeTruthy();
+      expect(saves().map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
+        includes.map((included) =>
+          expect.objectContaining({ include_commissioner_as_member: included, season_pack_count: 16 })
+        )
+      );
+    }
+  );
+
+  it.each([
+    {
+      answer: () => weeks("published"),
+      case: "a draft beside a published schedule",
+      draft: () => weeks("draft"),
+      includes: [true],
+      message: SAVED_BUT_INCLUSION,
+      packs: "16"
+    },
+    {
+      answer: serverError,
+      case: "a draft and a published view that can't be read",
+      draft: () => weeks("draft"),
+      includes: [],
+      message: "Upcoming season settings could not be saved.",
+      packs: "16"
+    },
+    // Nothing is left to send, so the dialog says what the schedule locked instead of a saved notice.
+    {
+      answer: () => weeks("published"),
+      case: "only the inclusion edited and a published schedule",
+      draft: () => notFound("schedule_not_found"),
+      includes: [],
+      message: "Not saved: Include me as a member. Can't change once a schedule is published.",
+      packs: null
+    }
+  ])(
+    "asks the published view before saving a hidden row's edit, with $case (AID-888)",
+    async ({ answer, draft, includes, message, packs }) => {
+      const published = lateAnswer();
+      let isHidden = false;
+      const { user } = openList({
+        [DRAFT]: draft,
+        [PUBLISHED]: () => (isHidden ? published.request() : notFound("schedule_not_found")),
+        [SETTINGS]: () => json({ season: fifth({ season_pack_count: 16 }) })
+      });
+      const saves = () =>
+        vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).endsWith("/season-5/settings"));
+
+      await openSeason(user);
+      const settings = await part("Settings");
+      await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
+      const include = within(settings).getByLabelText("Include me as a member") as HTMLSelectElement;
+      await waitFor(() => expect(include.disabled).toBe(false));
+      await user.selectOptions(include, "excluded");
+      if (packs) {
+        await user.selectOptions(within(settings).getByLabelText("Season packs"), packs);
+      }
+      isHidden = true;
+      await user.type(screen.getByRole("searchbox", { name: "Find season" }), "Bloomburrow");
+      await user.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+      const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+      expect([published.isAsked(), saves()]).toEqual([true, []]);
+      published.answer(answer);
+
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(screen.queryByText("Upcoming season settings saved.")).toBeNull();
       expect(saves().map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
         includes.map((included) =>
           expect.objectContaining({ include_commissioner_as_member: included, season_pack_count: 16 })

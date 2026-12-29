@@ -165,14 +165,30 @@ const LOCKED_FIELDS: Record<keyof SettingsLocks, (keyof SeasonSettingsForm)[]> =
   weekStartDay: ["weekStartDay"]
 };
 
-// The edited fields under a confirmed lock, or under the pending schedule check alone.
+// What a save's message calls each lock's fields (AID-888).
+const LOCK_NAMES: Record<keyof SettingsLocks, string> = {
+  commissioner: "Include me as a member",
+  playoffs: "Playoff dates",
+  seasonEndDate: "Regular season end date",
+  seasonStartDate: "Season start date",
+  sets: "Sets",
+  weekStartDay: "Week starts on"
+};
+
+// The edited fields, with their lock, under a confirmed lock or under the pending schedule check alone.
 function editedLockedFields(form: SeasonSettingsForm, saved: SeasonSettingsForm, locks: SettingsLocks, isChecking: boolean) {
-  return Object.entries(LOCKED_FIELDS)
+  return (Object.entries(LOCKED_FIELDS) as [keyof SettingsLocks, (keyof SeasonSettingsForm)[]][])
     .flatMap(([lock, fields]) => {
-      const reason = locks[lock as keyof SettingsLocks];
-      return reason && (reason === CHECKING_SCHEDULE) === isChecking ? fields : [];
+      const reason = locks[lock];
+      return reason && (reason === CHECKING_SCHEDULE) === isChecking ? fields.map((field) => ({ field, lock })) : [];
     })
-    .filter((field) => JSON.stringify(form[field]) !== JSON.stringify(saved[field]));
+    .filter(({ field }) => JSON.stringify(form[field]) !== JSON.stringify(saved[field]));
+}
+
+// What keepLockedFieldsSaved puts back, with each lock's reason, for a save to say; "" when it puts nothing back (AID-888).
+export function lockedEditsNote(form: SeasonSettingsForm, season: SeasonDetail, locks: SettingsLocks): string {
+  const edited = new Set(editedLockedFields(form, settingsFormFromSeason(season), locks, false).map(({ lock }) => lock));
+  return [...edited].map((lock) => `Not saved: ${LOCK_NAMES[lock]}. ${locks[lock]}`).join(" ");
 }
 
 // A field a confirmed lock holds goes back to its saved value, so the save never sends a change the server refuses;
@@ -185,7 +201,7 @@ export function keepLockedFieldsSaved(
 ): SeasonSettingsForm {
   const saved = settingsFormFromSeason(season);
   const edited = editedLockedFields(form, saved, locks, false);
-  return edited.length === 0 ? form : { ...form, ...Object.fromEntries(edited.map((field) => [field, saved[field]])) };
+  return edited.length === 0 ? form : { ...form, ...Object.fromEntries(edited.map(({ field }) => [field, saved[field]])) };
 }
 
 // A field the pending schedule check holds has an edit: Save waits for the answer (AID-885).
