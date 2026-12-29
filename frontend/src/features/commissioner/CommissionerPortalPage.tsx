@@ -321,7 +321,11 @@ export function CommissionerPortalPage() {
 
         <div className="psl-commissioner-content">
           {isUpcomingSeasonsActive ? (
-            <UpcomingSeasonsPage onCount={setUpcomingCount} onSeasonCanceled={noteSeasonCanceled} />
+            <UpcomingSeasonsPage
+              onCount={setUpcomingCount}
+              onSeasonCanceled={noteSeasonCanceled}
+              onSeasonsChange={noteSeasonsChange}
+            />
           ) : isCreateSeasonActive ? (
             <CreateSeasonForm onDraftCount={setDraftCount} onSeasonsChange={noteSeasonsChange} />
           ) : rulesSeasonId ? (

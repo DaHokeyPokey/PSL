@@ -30,12 +30,13 @@ import { SelectedSetQuantityControls, WeeklyAddAdjustmentControls } from "../vau
 import { VaultCardInspector } from "../vault/VaultCardInspector";
 import { vaultCardFromSearchItem } from "../vault/VaultCardPresentation";
 import { CancelSeasonZone } from "./CancelSeasonZone";
-import { canManageSeason, isAdminSession } from "./seasonPermissions";
+import { canCancelSeason, canManageSeason, isAdminSession } from "./seasonPermissions";
 import {
   CalendarFields,
   CommissionerMemberField,
   DeckAndPackFields,
   focusWrongDate,
+  keepLockedFieldsSaved,
   ParticipantLimitField,
   PlayoffFields,
   SelectField,
@@ -148,7 +149,8 @@ export function ManageSeasonSection({
   const [chosenVaultOwnerId, setChosenVaultOwnerId] = useState("");
   const [ownerPool, setOwnerPool] = useState<{ ownerUserId: string; entries: CardPoolEntry[] } | null>(null);
   const [poolReloads, setPoolReloads] = useState(0);
-  const [hasPublishedSchedule, setHasPublishedSchedule] = useState(false);
+  // Undefined until the published schedule's answer comes.
+  const [hasPublishedSchedule, setHasPublishedSchedule] = useState<boolean | undefined>(undefined);
   // What to say on the Dashboard once the season is canceled.
   const [canceledNotice, setCanceledNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -236,8 +238,8 @@ export function ManageSeasonSection({
     };
   }, [isAdmin, onSeasonLoaded, seasonId]);
 
-  // A published schedule fixes whether the commissioner counts as a member. When the read fails the field stays on, and
-  // the server still refuses.
+  // A published schedule fixes whether the commissioner counts as a member, so the field stays off until the answer comes
+  // (AID-882). When the read fails the field turns on, and the server still refuses.
   useEffect(() => {
     if (!canManage) {
       return undefined;
@@ -249,16 +251,30 @@ export function ManageSeasonSection({
           setHasPublishedSchedule(true);
         }
       },
-      () => undefined
+      () => {
+        if (isMounted) {
+          setHasPublishedSchedule(false);
+        }
+      }
     );
     return () => {
       isMounted = false;
     };
   }, [canManage, seasonId]);
 
+  const settingsLock = season ? settingsLocks(season, hasPublishedSchedule) : {};
+  // A field the published schedule's answer locks shows its saved value at once, and the edit follows, so the save never
+  // sends it; every other edit stays (AID-882).
+  const shownForm = season && settingsForm ? keepLockedFieldsSaved(settingsForm, season, settingsLock) : settingsForm;
+  useEffect(() => {
+    if (shownForm !== settingsForm) {
+      setSettingsForm(shownForm);
+    }
+  }, [settingsForm, shownForm]);
+
   function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!season || !settingsForm) {
+    if (!season || !shownForm) {
       return;
     }
 
@@ -268,7 +284,7 @@ export function ManageSeasonSection({
       return;
     }
     const currentSeason = season;
-    const currentForm = settingsForm;
+    const currentForm = shownForm;
     confirmAction({
       confirmLabel: "Save settings",
       message: `Save settings for ${currentSeason.name}?`,
@@ -404,10 +420,10 @@ export function ManageSeasonSection({
 
   const isArchived = season?.status === "archived";
   const settingsFields =
-    season && settingsForm
+    season && shownForm
       ? {
-          form: settingsForm,
-          locks: settingsLocks(season, hasPublishedSchedule),
+          form: shownForm,
+          locks: settingsLock,
           onChange: (patch: Partial<SeasonSettingsForm>) =>
             setSettingsForm((current) => (current ? { ...current, ...patch } : current))
         }
@@ -577,6 +593,7 @@ function SeasonLifecycleActions({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const session = useAuthSession();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const archiveRef = useRef<HTMLButtonElement>(null);
   const isArchiveAsked = (location.state as { focusArchive?: boolean } | null)?.focusArchive === true;
@@ -635,7 +652,8 @@ function SeasonLifecycleActions({
           </button>
         </div>
       ) : null}
-      {season.status === "scheduled" || season.status === "active" || season.inCatchUp ? (
+      {(season.status === "scheduled" || season.status === "active" || season.inCatchUp) &&
+      canCancelSeason(season, session) ? (
         <CancelSeasonZone onCanceled={onCanceled} season={season} />
       ) : null}
     </section>

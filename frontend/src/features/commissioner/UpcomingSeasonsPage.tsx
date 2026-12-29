@@ -31,12 +31,13 @@ import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { CancelSeasonZone } from "./CancelSeasonZone";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
-import { canCreateSeason, canWriteSeasonSchedule } from "./seasonPermissions";
+import { canCancelSeason, canCreateSeason, canWriteSeasonSchedule } from "./seasonPermissions";
 import {
   CalendarFields,
   CommissionerMemberField,
   DeckAndPackFields,
   focusWrongDate,
+  keepLockedFieldsSaved,
   ParticipantLimitField,
   PlayoffFields,
   SetFields,
@@ -65,12 +66,15 @@ const PUBLISH_BLOCKER_NEEDS: Record<string, string> = {
 
 export function UpcomingSeasonsPage({
   onCount,
-  onSeasonCanceled
+  onSeasonCanceled,
+  onSeasonsChange
 }: {
   // Told how many seasons the list holds, for the rail (#722).
   onCount: (count: number) => void;
   // Told which season a cancel deleted, which can move the dashboard's focus to another season (#724).
   onSeasonCanceled: (seasonId: string) => void;
+  // Told after a saved change, which can start a season and so move the dashboard's focus to it.
+  onSeasonsChange: () => void;
 }) {
   const session = useAuthSession();
   // Null until a load succeeds, so a pending or failed load is never shown as an empty list.
@@ -202,7 +206,11 @@ export function UpcomingSeasonsPage({
       const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(editForm));
       // A count reload still out from before the save must not undo the saved row's counts, nor report an error.
       countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
-      changeSeason(updatedSeason.id, () => updatedSeason);
+      setSeasons(
+        (current) =>
+          current && upcomingSeasons(current.map((season) => (season.id === updatedSeason.id ? updatedSeason : season)))
+      );
+      onSeasonsChange();
       setIsSaveDialogOpen(false);
       setEditForm(null);
       setNotice("Upcoming season settings saved.");
@@ -378,6 +386,20 @@ export async function loadAllUpcomingSeasons(): Promise<SeasonDetail[]> {
   }
 }
 
+// The server's rule for this list (list_commissioner_upcoming_seasons): only scheduled seasons, so one whose saved start
+// date has come leaves it; by start date, then name and id, with a season without a start date last.
+function upcomingSeasons(seasons: SeasonDetail[]): SeasonDetail[] {
+  const compare = (one: string, two: string) => (one < two ? -1 : one > two ? 1 : 0);
+  return seasons
+    .filter((season) => season.status === "scheduled")
+    .sort(
+      (one, two) =>
+        compare(one.seasonStartDate ?? "9999-12-31", two.seasonStartDate ?? "9999-12-31") ||
+        compare(one.name, two.name) ||
+        compare(one.id, two.id)
+    );
+}
+
 // The season with the nearest start date. Shown only with seasons listed, so none means none has a start date (#725).
 function NextSeasonStrip({ seasons }: { seasons: SeasonDetail[] }) {
   const next = seasons.reduce<SeasonDetail | null>(
@@ -473,7 +495,8 @@ function UpcomingSeasonRow({
     return () => {
       isLatest = false;
     };
-  }, [isOpen, scheduleReloadKey, season.id]);
+    // A saved start date moves the schedule's weeks (_schedule_rounds_to_redate), so it loads them again.
+  }, [isOpen, scheduleReloadKey, season.id, season.seasonStartDate]);
 
   // When each pending invite expires, and the members' pictures. The panel works without them.
   useEffect(() => {
@@ -546,7 +569,8 @@ function UpcomingSeasonRow({
           <UpcomingSettings
             form={editForm}
             isDirty={isDirty}
-            isScheduled={schedule?.status === "published"}
+            // Unknown while the schedule loads; a failed load leaves the fields on, and the server still refuses (AID-882).
+            isScheduled={schedule === undefined && !scheduleError ? undefined : schedule?.status === "published"}
             onChange={onEdit}
             onDiscard={onDiscardEdits}
             onSave={onSaveEdits}
@@ -561,7 +585,7 @@ function UpcomingSeasonRow({
             schedule={schedule}
             season={season}
           />
-          <CancelSeasonZone onCanceled={onCanceled} season={season} />
+          {canCancelSeason(season, session) ? <CancelSeasonZone onCanceled={onCanceled} season={season} /> : null}
         </div>
       ) : null}
     </li>
@@ -579,14 +603,25 @@ function UpcomingSettings({
 }: {
   form: SeasonSettingsForm | null;
   isDirty: boolean;
-  // A published schedule fixes the dates it was made from and whether the commissioner counts as a member.
-  isScheduled: boolean;
+  // A published schedule fixes the dates it was made from and whether the commissioner counts as a member. Undefined
+  // until the schedule loads.
+  isScheduled: boolean | undefined;
   onChange: (form: SeasonSettingsForm) => void;
   onDiscard: () => void;
   onSave: () => void;
   season: SeasonDetail;
 }) {
   const format = playoffFormatSummary(playoffPlayerCount(season));
+
+  const locks = settingsLocks(season, isScheduled);
+  // A field the published schedule's answer locks shows its saved value at once, and the page's edit follows, so the save
+  // never sends it; every other edit stays (AID-882).
+  const shownForm = form && keepLockedFieldsSaved(form, season, locks);
+  useEffect(() => {
+    if (shownForm && shownForm !== form) {
+      onChange(shownForm);
+    }
+  }, [form, onChange, shownForm]);
 
   // Save changes confirms in the save dialog, where a refused save stays (#361, #725).
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -596,11 +631,11 @@ function UpcomingSettings({
     }
   }
 
-  const fields = form
+  const fields = shownForm
     ? {
-        form,
-        locks: settingsLocks(season, isScheduled),
-        onChange: (patch: Partial<SeasonSettingsForm>) => onChange({ ...form, ...patch })
+        form: shownForm,
+        locks,
+        onChange: (patch: Partial<SeasonSettingsForm>) => onChange({ ...shownForm, ...patch })
       }
     : null;
   return (

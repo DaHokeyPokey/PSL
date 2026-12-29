@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
@@ -254,23 +254,36 @@ function PathRecorder({ onPathChange }: { onPathChange: (path: string) => void }
   return null;
 }
 
+// Riker, signed in with these grants.
+const signedIn = (permissions: string[], roles = ["member"]) => () =>
+  json({
+    user: {
+      disabled: false,
+      display_name: "Riker",
+      email: "riker@example.test",
+      email_verified: true,
+      id: "riker",
+      permissions,
+      roles,
+      username: "riker"
+    }
+  });
+
+// An answer that waits until the test gives it, for every request made meanwhile.
+function lateAnswer() {
+  const waiting: ((response: Response) => void)[] = [];
+  return {
+    answer: (response: () => Response) => waiting.splice(0).forEach((resolve) => resolve(response())),
+    isAsked: () => waiting.length > 0,
+    request: () => new Promise<Response>((resolve) => waiting.push(resolve))
+  };
+}
+
 // Wednesday, December 9, 2026 in Week 2. Each path's answer is read at every request, so a test can change it.
 function renderPortal(path = "/commissioner", answers: Answers = {}, now = "2026-12-09T17:00:00Z") {
   vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
   const routes: Answers = {
-    "/api/v1/auth/me": () =>
-      json({
-        user: {
-          disabled: false,
-          display_name: "Riker",
-          email: "riker@example.test",
-          email_verified: true,
-          id: "riker",
-          permissions: ["season_settings.write", "season_lifecycle.write", "schedule.write", "playoffs.write"],
-          roles: ["member"],
-          username: "riker"
-        }
-      }),
+    "/api/v1/auth/me": signedIn(["season_settings.write", "season_lifecycle.write", "schedule.write", "playoffs.write"]),
     "/api/v1/cards/sets/search": () => listOf(Object.values(SETS).map((set) => ({ ...set, set_type: "expansion" }))),
     "/api/v1/seasons/defaults/create": () => json({ season_start_date: "2026-12-12", week_start_day: "saturday" }),
     [DASHBOARD]: () => dashboard(),
@@ -344,6 +357,13 @@ const lockedLook = (field: Element) => [
 
 // The mockup's .dlg.danger, a stronger red than a danger button's edge.
 const RED_EDGE = "color-mix(in srgb, var(--psl-dot-bad) 75%, transparent)";
+
+// Cancel season needs Season lifecycle write, as the season's commissioner, or the Admin role (AID-883).
+const CANCEL_VIEWERS: [string, () => Response, string | null, boolean][] = [
+  ["the commissioner with Season lifecycle write", signedIn(["season_settings.write", "season_lifecycle.write"]), "commissioner", true],
+  ["the commissioner without it", signedIn(["season_overview.read", "season_settings.write"]), "commissioner", false],
+  ["an Admin", signedIn([], ["admin"]), null, true]
+];
 
 describe("Commissioner portal redesign (#722): the rail", () => {
   it("counts the saved drafts and the upcoming seasons, and draws its items as the mockup's .rail", async () => {
@@ -1277,6 +1297,8 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     const form = await panel("Settings");
     const include = within(form).getByLabelText("Include me as a member") as HTMLSelectElement;
     expect(include.value).toBe("included");
+    // On once the schedule's answer says none is published (AID-882).
+    await waitFor(() => expect(include.disabled).toBe(false));
     await user.selectOptions(include, "excluded");
     await user.selectOptions(within(form).getByLabelText("Additional set packs"), "3");
     await user.click(within(form).getByRole("button", { name: "Save settings" }));
@@ -1301,6 +1323,46 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     expect(document.getElementById(include.getAttribute("aria-describedby")!)?.textContent).toBe(
       "Can't change once a schedule is published."
     );
+  });
+
+  it("keeps the fields a published schedule fixes off until its answer comes, and on when it can't be read (AID-882)", async () => {
+    const published = lateAnswer();
+    open({ in_catch_up: true }, { [SCHEDULE]: published.request });
+
+    const form = await panel("Settings");
+    const fields = ["Include me as a member", "Season start date", "Week starts on"].map(
+      (name) => within(form).getByLabelText(name) as HTMLInputElement
+    );
+    expect(fields.map((field) => [field.disabled, reasonOf(field)])).toEqual(
+      fields.map(() => [true, "Checking for a published schedule…"])
+    );
+    await waitFor(() => expect(published.isAsked()).toBe(true));
+    published.answer(serverError);
+    await waitFor(() => expect(fields.map((field) => field.disabled)).toEqual([false, false, false]));
+  });
+
+  it("puts an edit back to its saved value when a late published schedule locks it, and saves the other edits (AID-882)", async () => {
+    const published = lateAnswer();
+    const { user } = open({ in_catch_up: true }, {
+      [SCHEDULE]: published.request,
+      "/api/v1/seasons/season-4/settings": () => json({ season: season({ in_catch_up: true, season_pack_count: 16 }) })
+    });
+
+    const form = await panel("Settings");
+    const include = within(form).getByLabelText("Include me as a member") as HTMLSelectElement;
+    const packs = within(form).getByLabelText("Season packs") as HTMLSelectElement;
+    fireEvent.change(include, { target: { value: "excluded" } });
+    await user.selectOptions(packs, "16");
+    await waitFor(() => expect(published.isAsked()).toBe(true));
+    published.answer(() => schedule());
+
+    await waitFor(() => expect(reasonOf(include)).toBe("Can't change once a schedule is published."));
+    expect([include.value, packs.value]).toEqual(["included", "16"]);
+    await user.click(within(form).getByRole("button", { name: "Save settings" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText("Season settings saved.")).toBeTruthy();
+    const save = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => String(url).endsWith("/season-4/settings"))!;
+    expect(JSON.parse(String(save[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
   });
 
   it("lists the participants with their pictures, and a Remove column only when one can be removed (#694)", async () => {
@@ -1463,6 +1525,13 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
   });
 
+  it.each(CANCEL_VIEWERS)("shows Cancel season to %s as the server allows it (AID-883)", async (_viewer, me, role, isOffered) => {
+    open({ current_user_role: role }, { "/api/v1/auth/me": me });
+
+    expect(await panel("Lifecycle")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel season" }) !== null).toBe(isOffered);
+  });
+
   it("is one column on phones, with a short Save and the participants as rows (#730)", async () => {
     usePhone();
     open({}, { [PARTICIPANTS]: () => roster([participant("Riker", { role: "commissioner" }), participant("Data", { available_actions: ["remove"] })]) });
@@ -1545,7 +1614,8 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     season_id: "season-5",
     status: "pending"
   });
-  const weeks = (status: string, rounds = [1, 2]) =>
+  // Week 1 starts on March firstDay, 2027.
+  const weeks = (status: string, rounds = [1, 2], firstDay = 6) =>
     json({
       schedule: {
         id: "schedule-5",
@@ -1563,7 +1633,7 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
           id: `round-${round}`,
           label: `Round ${round}`,
           round_number: round,
-          round_start_date: `2027-03-${round === 1 ? "06" : "13"}`
+          round_start_date: `2027-03-${String(firstDay + (round - 1) * 7).padStart(2, "0")}`
         })),
         season_id: "season-5",
         status,
@@ -1590,9 +1660,41 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
       [PUBLISHED]: () => notFound("schedule_not_found"),
       ...answers
     });
+  const seventh = () =>
+    season({
+      active_participant_count: 3,
+      id: "season-7",
+      lifecycle_phase: "scheduled",
+      name: "Season 7 · Duskmourn",
+      participant_limit: 8,
+      playoff_end_date: null,
+      playoff_start_date: null,
+      season_end_date: "2027-05-29",
+      season_start_date: "2027-04-03",
+      selected_set: { code: "dsk", id: "set-dsk", name: "Duskmourn" },
+      selected_set_id: "set-dsk",
+      status: "scheduled"
+    });
   async function openSeason(user: ReturnType<typeof userEvent.setup>) {
     await user.click((await screen.findAllByRole("button", { name: "Expand upcoming season" }))[0]);
   }
+  // Opens the first season's settings once its schedule is known, sets its start date and saves.
+  async function saveStartDate(user: ReturnType<typeof userEvent.setup>, date: string, beforeSave: () => void = () => undefined) {
+    await openSeason(user);
+    const settings = await part("Settings");
+    const pairings = await part("Pairings");
+    await waitFor(() => expect(within(pairings).queryByText("Loading schedule…")).toBeNull());
+    await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
+    const start = within(settings).getByLabelText("Season start date");
+    await user.clear(start);
+    await user.type(start, date);
+    await user.click(within(settings).getByRole("button", { name: "Save changes" }));
+    beforeSave();
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+  }
+  const rowNames = () =>
+    [...document.querySelectorAll(".psl-commissioner-rows > li h3")].map((name) => name.textContent);
   const part = (name: string) => screen.findByRole("region", { name });
   const facts = (list: HTMLElement) =>
     [...list.querySelectorAll("dt")].map((term) => [term.textContent, term.nextElementSibling?.textContent]);
@@ -1802,6 +1904,112 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     }
   });
 
+  it("keeps the fields a published schedule fixes off until its answer comes, and on when it can't be read (AID-882)", async () => {
+    const published = lateAnswer();
+    const { user } = openList({ [PUBLISHED]: published.request });
+
+    await openSeason(user);
+    const settings = await part("Settings");
+    await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
+    const fields = ["Include me as a member", "Season start date", "Week starts on"].map(
+      (name) => within(settings).getByLabelText(name) as HTMLInputElement
+    );
+    expect(fields.map((field) => [field.disabled, reasonOf(field)])).toEqual(
+      fields.map(() => [true, "Checking for a published schedule…"])
+    );
+    await waitFor(() => expect(published.isAsked()).toBe(true));
+    published.answer(serverError);
+    await waitFor(() => expect(fields.map((field) => field.disabled)).toEqual([false, false, false]));
+  });
+
+  it("puts an edit back to its saved value when a late published schedule locks it, and saves the other edits (AID-882)", async () => {
+    const published = lateAnswer();
+    const { user } = openList({
+      [PUBLISHED]: published.request,
+      [SETTINGS]: () => json({ season: fifth({ season_pack_count: 16 }) })
+    });
+
+    await openSeason(user);
+    const settings = await part("Settings");
+    await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
+    const include = within(settings).getByLabelText("Include me as a member") as HTMLSelectElement;
+    const packs = within(settings).getByLabelText("Season packs") as HTMLSelectElement;
+    fireEvent.change(include, { target: { value: "excluded" } });
+    await user.selectOptions(packs, "16");
+    await waitFor(() => expect(published.isAsked()).toBe(true));
+    published.answer(() => weeks("published"));
+
+    await waitFor(() => expect(reasonOf(include)).toBe("Can't change once a schedule is published."));
+    expect([include.value, packs.value]).toEqual(["included", "16"]);
+    await user.click(within(settings).getByRole("button", { name: "Save changes" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+    const save = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => String(url).endsWith("/season-5/settings"))!;
+    expect(JSON.parse(String(save[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
+  });
+
+  it("drops a season whose saved start date starts it, and the rail's season follows", async () => {
+    const started = fifth({ lifecycle_phase: "regular_season", season_start_date: "2026-12-09", status: "active" });
+    const { answers, user } = openList({
+      [UPCOMING]: () => listOf([fifth(), seventh()]),
+      [SETTINGS]: () => json({ season: started })
+    });
+
+    expect(await within(await sidebar()).findByText("Season 4 · Star Trek")).toBeTruthy();
+    await saveStartDate(user, "2026-12-09", () => {
+      answers[UPCOMING] = () => listOf([seventh()]);
+      answers[DASHBOARD] = () => dashboard({ season: started });
+    });
+
+    expect(rowNames()).toEqual(["Season 7 · Duskmourn"]);
+    const page = await part("Upcoming Seasons");
+    expect(within(page).getByText("1 season")).toBeTruthy();
+    expect(facts(page.querySelector<HTMLElement>(".psl-commissioner-strip")!)[0]).toEqual([
+      "Next to start",
+      "Season 7 · Duskmourn"
+    ]);
+    // The Dashboard's focus moves to the season that started.
+    expect(await within(await sidebar()).findByText("Season 5 · Foundations")).toBeTruthy();
+  });
+
+  it("keeps the seasons in start date order when a saved start date moves one past another", async () => {
+    const { user } = openList({
+      [UPCOMING]: () => listOf([fifth(), seventh()]),
+      [SETTINGS]: () => json({ season: fifth({ season_start_date: "2027-04-10" }) })
+    });
+
+    await saveStartDate(user, "2027-04-10");
+
+    expect(rowNames()).toEqual(["Season 7 · Duskmourn", "Season 5 · Foundations"]);
+  });
+
+  it("moves an open draft schedule's weeks with a saved start date, and keeps the season open", async () => {
+    const { answers, user } = openList({
+      [DRAFT]: () => weeks("draft"),
+      [SETTINGS]: () => json({ season: fifth({ season_start_date: "2027-03-13" }) })
+    });
+    const week = () => document.querySelector(".psl-season-week-picker-field")?.textContent;
+
+    await saveStartDate(user, "2027-03-13", () => {
+      expect(week()).toBe("Week 1 of 2 · Mar 6 – Mar 12");
+      answers[DRAFT] = () => weeks("draft", [1, 2], 13);
+    });
+
+    await waitFor(() => expect(week()).toBe("Week 1 of 2 · Mar 13 – Mar 19"));
+    expect(screen.getByRole("button", { name: "Collapse upcoming season" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it.each(CANCEL_VIEWERS)("shows Cancel season to %s as the server allows it (AID-883)", async (_viewer, me, role, isOffered) => {
+    const { user } = openList({
+      "/api/v1/auth/me": me,
+      [UPCOMING]: () => listOf([fifth({ current_user_role: role }), sixth()])
+    });
+
+    await openSeason(user);
+    expect(await part("Pairings")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel season" }) !== null).toBe(isOffered);
+  });
+
   it("edits every setting with the shared fields, and saves or discards with words (#694)", async () => {
     const { answers, countOf, user } = openList({
       [SETTINGS]: () => json({ season: fifth({ season_pack_count: 16 }) })
@@ -1873,8 +2081,10 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     for (const field of [primary, additional]) {
       expect(reasonOf(field)).toBe("Sets can't be changed after publish.");
     }
-    // It starts in March: its dates can still change.
-    expect((within(settings).getByLabelText("Season start date") as HTMLInputElement).disabled).toBe(false);
+    // It starts in March: its dates can still change, once the schedule's answer says none is published (AID-882).
+    await waitFor(() =>
+      expect((within(settings).getByLabelText("Season start date") as HTMLInputElement).disabled).toBe(false)
+    );
 
     await user.selectOptions(within(settings).getByLabelText("Additional set packs"), "3");
     await user.click(within(settings).getByRole("button", { name: "Save changes" }));

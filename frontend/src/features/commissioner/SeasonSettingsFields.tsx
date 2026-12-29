@@ -116,16 +116,24 @@ export function settingsPayload(form: SeasonSettingsForm): SeasonSettingsPayload
   };
 }
 
-// The server's rules for a published season (_validate_settings_mutability, and the published schedule's dates).
-export function settingsLocks(season: SeasonDetail, hasPublishedSchedule: boolean): SettingsLocks {
+// The server's rules for a published season (_validate_settings_mutability, and the published schedule's dates). What a
+// published schedule fixes stays off while hasPublishedSchedule is undefined, until its answer comes (AID-882).
+export function settingsLocks(season: SeasonDetail, hasPublishedSchedule: boolean | undefined): SettingsLocks {
   if (season.status === "draft") {
     return {};
   }
   const today = todayDateString();
   const { inCatchUp, playoffStartDate, seasonEndDate, seasonStartDate } = season;
   const hasStarted = !inCatchUp && seasonStartDate !== null && today > seasonStartDate;
-  const lock = (reason: string) =>
-    hasPublishedSchedule ? "Can't change once a schedule is published." : hasStarted ? reason : null;
+  const lock = (reason: string) => {
+    if (hasPublishedSchedule) {
+      return "Can't change once a schedule is published.";
+    }
+    if (hasStarted) {
+      return reason;
+    }
+    return hasPublishedSchedule === undefined ? "Checking for a published schedule…" : null;
+  };
   return {
     commissioner: lock("Can't be changed after the season start date has passed."),
     playoffs:
@@ -143,6 +151,30 @@ export function settingsLocks(season: SeasonDetail, hasPublishedSchedule: boolea
       ? lock("Week start day can't be changed after the season start date has passed.")
       : null
   };
+}
+
+// The form fields each lock holds.
+const LOCKED_FIELDS: Record<keyof SettingsLocks, (keyof SeasonSettingsForm)[]> = {
+  commissioner: ["includeCommissionerAsMember"],
+  playoffs: ["playoffEndDate", "playoffStartDate"],
+  seasonEndDate: ["seasonEndDate"],
+  seasonStartDate: ["seasonStartDate"],
+  sets: ["additionalSets", "primarySet"],
+  weekStartDay: ["weekStartDay"]
+};
+
+// A field that locks while it holds an edit goes back to its saved value, so the save never sends a change the server
+// refuses; every other edit stays (AID-882). The same form when no locked field was edited.
+export function keepLockedFieldsSaved(
+  form: SeasonSettingsForm,
+  season: SeasonDetail,
+  locks: SettingsLocks
+): SeasonSettingsForm {
+  const saved = settingsFormFromSeason(season);
+  const edited = Object.entries(LOCKED_FIELDS)
+    .flatMap(([lock, fields]) => (locks[lock as keyof SettingsLocks] ? fields : []))
+    .filter((field) => JSON.stringify(form[field]) !== JSON.stringify(saved[field]));
+  return edited.length === 0 ? form : { ...form, ...Object.fromEntries(edited.map((field) => [field, saved[field]])) };
 }
 
 // A wrong date says why next to its field, so a refused save only moves there (#727). The server answers for a locked one.

@@ -4425,7 +4425,8 @@ describe("Commissioner portal routes", () => {
 
     // The count reload is still out when the save lands.
     fireEvent.click(screen.getByRole("button", { name: "Edit settings" }));
-    fireEvent.change(screen.getByLabelText("Include me as a member"), { target: { value: "excluded" } });
+    // Include me as a member is locked: the season's start date has passed, so a locked field keeps its saved value (AID-882).
+    fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "16" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     fireEvent.click(within(screen.getByRole("dialog", { name: "Save Upcoming Season changes" })).getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();

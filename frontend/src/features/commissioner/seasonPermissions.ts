@@ -33,6 +33,11 @@ export function canEditSeasonRules(season: SeasonDetail, session: AuthSessionSta
   return canWriteSeason(season, session, "season_settings.write");
 }
 
+// Cancel season: the route needs Season lifecycle write, and the service that season's commissioner or an Admin.
+export function canCancelSeason(season: SeasonDetail, session: AuthSessionState): boolean {
+  return canWriteSeason(season, session, "season_lifecycle.write");
+}
+
 function canWriteSeason(season: SeasonDetail, session: AuthSessionState, permission: string): boolean {
   if (isAdminSession(session)) {
     return true;
