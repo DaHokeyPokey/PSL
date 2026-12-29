@@ -6,7 +6,7 @@ import { setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
 import { listNotifications } from "../api/seasons";
-import { canAccessAdminPortal, canSeeCommissionerPortal } from "../auth/permissions";
+import { canAccessAdminPortal, canAccessCommissionerPortal } from "../auth/permissions";
 import {
   type MagicSymbolClass,
   type MagicSymbolToneClass
@@ -158,7 +158,7 @@ export function AppShell() {
     setMenuProfile({ avatarUrl: profile.avatarUrl, currentSeason: profile.currentSeason });
   }, []);
 
-  // A season joined or left since changes the Season link and the menu's Season entry.
+  // A season joined or left since changes the Season link.
   const refreshMenuProfile = useCallback(() => {
     void loadMenuProfile(loadSignInProfile);
   }, [loadMenuProfile]);
@@ -871,7 +871,7 @@ function buildUserMenuItems({
   // Home, Profile, Season and Vault / Deck Builder are the top bar's links, so they are not here (#690). Commissioner and
   // Admin show to whom Home shows their tiles. On Profile, its own buttons open Notifications and Settings.
   const items: Array<UserMenuItem | null> = [
-    !canSeeCommissionerPortal(user) || currentSection === "commissioner"
+    !canAccessCommissionerPortal(user) || currentSection === "commissioner"
       ? null
       : { label: "Commissioner", path: "/commissioner" },
     !canAccessAdminPortal(user) || currentSection === "admin" ? null : { label: "Admin", path: "/admin" },

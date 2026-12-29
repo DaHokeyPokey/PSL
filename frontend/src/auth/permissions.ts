@@ -40,12 +40,9 @@ export function canAccessAdminPortal(user: AccessUser): boolean {
   return user.roles.includes("admin") || hasAnyPermission(user.permissions, ADMIN_PORTAL_PERMISSIONS);
 }
 
-// Who sees the Commissioner portal's Home tile and user menu entry (#690): Home's rule, moved here unchanged.
-export function canSeeCommissionerPortal(user: AccessUser): boolean {
-  return (
-    hasAnyPermission(user.permissions, COMMISSIONER_PORTAL_PERMISSIONS) ||
-    hasAnyPermission(user.permissions, ADMIN_PORTAL_PERMISSIONS)
-  );
+// The /commissioner route guard's rule (AppRoutes), so Home's tile and the user menu show it to whom it lets in (AID-901).
+export function canAccessCommissionerPortal(user: AccessUser): boolean {
+  return user.roles.includes("admin") || hasAnyPermission(user.permissions, COMMISSIONER_PORTAL_PERMISSIONS);
 }
 
 export function hasPermission(permissions: readonly string[], requiredPermission: string): boolean {

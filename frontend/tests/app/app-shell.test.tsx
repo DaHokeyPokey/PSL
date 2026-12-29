@@ -4776,9 +4776,9 @@ describe("The user menu's portals, Notifications and Settings (#690)", () => {
   it.each([
     ["a player", [], undefined, ["Notifications", "Settings", "Logout"]],
     ["a commissioner", ["season_settings.write"], undefined, ["Commissioner", "Notifications", "Settings", "Logout"]],
-    ["an admin", ["user_management.read"], undefined, ["Commissioner", "Admin", "Notifications", "Settings", "Logout"]],
-    // The admin role opens Admin without a permission of its own (#720).
-    ["the admin role", [], ["admin"], ["Admin", "Notifications", "Settings", "Logout"]]
+    ["an Admin-section member", ["user_management.read"], undefined, ["Admin", "Notifications", "Settings", "Logout"]],
+    // The admin role opens both portals without a permission of its own (#720, AID-901).
+    ["the admin role", [], ["admin"], ["Commissioner", "Admin", "Notifications", "Settings", "Logout"]]
   ])("lists what %s may open, and none of the top bar's links", async (_who, permissions, roles, labels) => {
     mockHome({ currentSeason: UPCOMING_SEASON, permissions, roles });
     const user = userEvent.setup();
@@ -4798,7 +4798,7 @@ describe("The user menu's portals, Notifications and Settings (#690)", () => {
     ["Notifications", "/profile?view=notifications"],
     ["Settings", "/profile?view=settings"]
   ])("opens %s from the menu, as Home and Profile do", async (label, path) => {
-    mockHome({ currentSeason: NO_SEASON, permissions: ["user_management.read"] });
+    mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
     const paths: string[] = [];
     const user = userEvent.setup();
 
@@ -4818,13 +4818,87 @@ describe("The user menu's portals, Notifications and Settings (#690)", () => {
     ["/profile", ["Commissioner", "Admin", "Logout"]],
     ["/profile?view=notifications", ["Commissioner", "Admin", "Logout"]]
   ])("leaves out the entry for the page it opens on: %s", async (path, labels) => {
-    mockHome({ currentSeason: NO_SEASON, permissions: ["user_management.read"] });
+    mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
     const user = userEvent.setup();
 
     renderShellAt(path);
     await user.click(await screen.findByRole("button", { name: "Open user menu" }));
 
     expect(menuLabels()).toEqual(labels);
+  });
+
+  // Through the real routes and guards: Home and the menu offer Commissioner to exactly whom its page lets in (AID-901).
+  it.each([
+    ["an ordinary member", [], undefined, false, false],
+    ["a member with only audit.read", ["audit.read"], undefined, false, true],
+    ["a Commissioner-only user", ["season_settings.write"], undefined, true, false],
+    ["the admin role with no grants", [], ["admin"], true, true]
+  ])(
+    "offers Commissioner on Home and in the menu only where its page opens: %s",
+    async (_who, permissions, roles, seesCommissioner, seesAdmin) => {
+      const DASHBOARD_URL = "/api/v1/seasons/commissioner/dashboard";
+      const baseFetch = mockHome({ currentSeason: NO_SEASON, permissions, roles });
+      const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === DASHBOARD_URL
+          ? Promise.resolve(jsonResponse({ focus: "none", season: null, current_week_label: null, members: [] }))
+          : baseFetch(input, init)
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderHomeShell();
+      await screen.findByRole("region", { name: "You're not in a season right now" });
+      expect(homeTileTitles().includes("Commissioner")).toBe(seesCommissioner);
+      expect(homeTileTitles().includes("Admin")).toBe(seesAdmin);
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      expect(menuLabels().includes("Commissioner")).toBe(seesCommissioner);
+      expect(menuLabels().includes("Admin")).toBe(seesAdmin);
+
+      if (seesCommissioner) {
+        // The guard lets them in: the dashboard loads, with no refusal.
+        await user.click(screen.getByRole("menuitem", { name: "Commissioner" }));
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(DASHBOARD_URL, expect.anything()));
+        expect(await screen.findByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
+        expect(screen.queryByText("You do not have permission to view this page.")).toBeNull();
+      }
+    }
+  );
+
+  it("shows the newer open's count when an older open's unread load answers last", async () => {
+    const baseFetch = mockHome({ currentSeason: NO_SEASON });
+    const answers: Array<(count: number) => void> = [];
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === NOTIFICATIONS_URL
+        ? new Promise<Response>((resolve) =>
+            answers.push((count) =>
+              resolve(
+                jsonResponse({
+                  items: unreadNotifications.slice(0, count),
+                  pagination: { limit: 25, offset: 0, has_more: false }
+                })
+              )
+            )
+          )
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    // The newer open answers first with 2, the older one last with 3.
+    await act(async () => answers[1]!(2));
+    expect(await screen.findByRole("menuitem", { name: "Notifications, 2 unread" })).toBeTruthy();
+    await act(async () => {
+      answers[0]!(3);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("menuitem", { name: "Notifications, 2 unread" })).toBeTruthy();
   });
 
   it("loads the unread count when the menu opens, shows it once it answers and names it in words", async () => {
@@ -4977,11 +5051,19 @@ describe("Home page (#742, #744)", () => {
   });
 
   it.each([
-    ["a player", [], ["Profile", "Vault / Deck Builder"]],
-    ["a commissioner", ["season_settings.write"], ["Profile", "Vault / Deck Builder", "Commissioner"]],
-    ["an admin", ["user_management.read"], ["Profile", "Vault / Deck Builder", "Commissioner", "Admin"]]
-  ])("gives %s their tiles in one row, by today's permission rules", async (_who, permissions, titles) => {
-    mockHome({ currentSeason: NO_SEASON, permissions });
+    ["a player", [], undefined, ["Profile", "Vault / Deck Builder"]],
+    ["a commissioner", ["season_settings.write"], undefined, ["Profile", "Vault / Deck Builder", "Commissioner"]],
+    // An Admin section's permission opens Admin only: Commissioner shows to whom its page lets in (AID-901).
+    ["an Admin-section member", ["user_management.read"], undefined, ["Profile", "Vault / Deck Builder", "Admin"]],
+    ["an admin", [], ["admin"], ["Profile", "Vault / Deck Builder", "Commissioner", "Admin"]]
+  ])("gives %s their tiles in one row, by today's permission rules", async (_who, permissions, roles, titles) => {
+    mockHome({ currentSeason: NO_SEASON, permissions, roles });
+    const hrefs: Record<string, string> = {
+      Admin: "/admin",
+      Commissioner: "/commissioner",
+      Profile: "/profile",
+      "Vault / Deck Builder": "/vault"
+    };
 
     renderHomeShell();
 
@@ -4991,7 +5073,7 @@ describe("Home page (#742, #744)", () => {
     expect(tiles?.children).toHaveLength(titles.length);
     expect(
       Array.from(tiles?.querySelectorAll("a") ?? [], (tile) => tile.getAttribute("href"))
-    ).toEqual(["/profile", "/vault", "/commissioner", "/admin"].slice(0, titles.length));
+    ).toEqual(titles.map((title) => hrefs[title]));
   });
 
   // The Weekly Add card ends in a card link like the others, not the season workspace's button (#783).
@@ -5907,7 +5989,8 @@ describe("Home as its mockup (#791)", () => {
   });
 
   it("draws every tile as frames 1 and 2: the mockup's tints and its short muted descriptions", async () => {
-    mockHome({ currentSeason: NO_SEASON, permissions: ["user_management.read"] });
+    // An admin gets all four tiles (AID-901).
+    mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
 
     renderHomeShell();
 
