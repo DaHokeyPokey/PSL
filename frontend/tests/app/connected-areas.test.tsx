@@ -618,9 +618,9 @@ describe("Current week: the same week on every page", () => {
 
   it("commissioner dashboard week label and schedule", async () => {
     renderAt("/commissioner");
-    expect((await screen.findByText("Stage")).nextElementSibling?.textContent).toBe("Week 2");
+    expect(await screen.findByText(/ · Week 2 of \d+$/)).toBeTruthy();
     const schedule = screen.getByLabelText("Current season schedule");
-    expect(await within(schedule).findByText(/^Week 2 of /)).toBeTruthy();
+    expect(await within(schedule).findByText("Week 2")).toBeTruthy();
   });
 
   it("profile This week", async () => {

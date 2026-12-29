@@ -1,16 +1,21 @@
-import { ChevronDown, ChevronRight, Search, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   SeasonDetail,
   SeasonInvite,
   SeasonInviteCandidate,
+  SeasonParticipant,
+  SeasonParticipantsResponse,
   cancelSeasonInvite,
   searchSeasonInviteCandidates,
   sendSeasonInvite
 } from "../../api/seasons";
-import { formatLogTime } from "../../app/formatTime";
+import { useAuthSession } from "../../app/AuthSessionContext";
+import { countLabel } from "../../app/formatCount";
+import { formatMatchTime } from "../../app/formatTime";
+import { LoadError } from "../../components/LoadError";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { PlayerPicture } from "../seasons/PlayerPicture";
 import { safeSeasonError } from "../seasons/seasonErrors";
 
 // shortcut: shows the first 100 members by name and the search box finds the rest, page on hasMore if the league outgrows that.
@@ -20,7 +25,7 @@ type ShowMessage = (message: string | null) => void;
 
 export type SeasonInvites = ReturnType<typeof useSeasonInvites>;
 
-// The caller owns this state, so it outlives the panel: Upcoming Seasons keeps results while a season is collapsed.
+// The caller owns this state, so it outlives the panel.
 // onInvitesChanged: told the season after each invite sent or canceled, so the page can reload the counts it shows (#725).
 export function useSeasonInvites(
   season: SeasonDetail | null,
@@ -33,18 +38,30 @@ export function useSeasonInvites(
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(() => new Set());
   const [isSearchingMembers, setIsSearchingMembers] = useState(false);
   const [hasLoadedCandidates, setHasLoadedCandidates] = useState(false);
+  // A failed load stays in the panel with Try again, which bumps the key to load again (#722).
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadKey, setLoadKey] = useState(0);
   const [invitingUserIds, setInvitingUserIds] = useState<Set<string>>(() => new Set());
   const [cancelingInviteIds, setCancelingInviteIds] = useState<Set<string>>(() => new Set());
   const [isSendingSelectedInvites, setIsSendingSelectedInvites] = useState(false);
   // When each pending invite expires, by invite id: from the season roster or the send response (#521).
   const [inviteExpiries, setInviteExpiries] = useState<Record<string, string>>({});
-  const { confirmAction, confirmElements } = useConfirmAction();
+  // The season's members, for their pictures: a candidate has only a username.
+  const [rosterUsers, setRosterUsers] = useState<Record<string, SeasonParticipant["user"]>>({});
+  const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
   const rememberInviteExpiries = useCallback((invites: SeasonInvite[]) => {
     setInviteExpiries((current) => ({
       ...current,
       ...Object.fromEntries(invites.map((invite) => [invite.id, invite.expiresAt]))
     }));
   }, []);
+  const rememberRoster = useCallback(
+    ({ items, pendingInvites }: Pick<SeasonParticipantsResponse, "items" | "pendingInvites">) => {
+      rememberInviteExpiries(pendingInvites);
+      setRosterUsers((current) => ({ ...current, ...Object.fromEntries(items.map(({ user }) => [user.id, user])) }));
+    },
+    [rememberInviteExpiries]
+  );
 
   // Keyed on the id: a reload hands over a new season object, which must keep the search (#592).
   const seasonId = season?.id ?? null;
@@ -55,48 +72,39 @@ export function useSeasonInvites(
     searchRequestRef.current += 1;
     const request = searchRequestRef.current;
     const isLatest = () => request === searchRequestRef.current;
+    setSearchQuery("");
+    setCandidates([]);
+    setSelectedCandidateIds(new Set());
+    setHasLoadedCandidates(false);
+    setLoadError(null);
     if (!seasonId) {
-      setCandidates([]);
-      setSelectedCandidateIds(new Set());
-      setHasLoadedCandidates(false);
       return;
     }
 
     setIsSearchingMembers(true);
-    setHasLoadedCandidates(false);
     void searchSeasonInviteCandidates(seasonId, { limit: INVITE_CANDIDATE_LIMIT })
       .then((response) => {
         if (!isLatest()) {
           return;
         }
         setCandidates(response.items);
-        setSelectedCandidateIds(new Set());
-        setError(null);
+        setHasLoadedCandidates(true);
       })
       .catch((caught) => {
         if (isLatest()) {
-          setError(safeSeasonError(caught, "Members could not be loaded."));
+          setLoadError(safeSeasonError(caught, "The members couldn't be loaded."));
         }
       })
       .finally(() => {
         if (isLatest()) {
-          setHasLoadedCandidates(true);
           setIsSearchingMembers(false);
         }
       });
-  }, [seasonId, setError]);
+  }, [loadKey, seasonId]);
 
   const selectedInviteCount = candidates.filter(
     (candidate) => selectedCandidateIds.has(candidate.userId) && candidate.canInvite
   ).length;
-
-  function reset() {
-    setSearchQuery("");
-    setCandidates([]);
-    setSelectedCandidateIds(new Set());
-    setCancelingInviteIds(new Set());
-    setHasLoadedCandidates(false);
-  }
 
   async function handleSearchMembers() {
     if (!season) {
@@ -106,7 +114,6 @@ export function useSeasonInvites(
     const request = searchRequestRef.current;
     const isLatest = () => request === searchRequestRef.current;
     setIsSearchingMembers(true);
-    setHasLoadedCandidates(false);
     setError(null);
     setNotice(null);
     try {
@@ -120,13 +127,13 @@ export function useSeasonInvites(
       setCandidates(response.items);
       setSelectedCandidateIds(new Set());
       setHasLoadedCandidates(true);
+      setLoadError(null);
     } catch (caught) {
       if (isLatest()) {
         setError(safeSeasonError(caught, "Members could not be searched."));
       }
     } finally {
       if (isLatest()) {
-        setHasLoadedCandidates(true);
         setIsSearchingMembers(false);
       }
     }
@@ -193,12 +200,12 @@ export function useSeasonInvites(
     if (selectedCandidates.length === 0) {
       return;
     }
-    const countLabel = `${selectedCandidates.length} ${selectedCandidates.length === 1 ? "invite" : "invites"}`;
+    const inviteCount = countLabel(selectedCandidates.length, "invite");
     setError(null);
     setNotice(null);
     confirmAction({
-      confirmLabel: `Send ${countLabel}`,
-      message: `Send ${countLabel}?`,
+      confirmLabel: `Send ${inviteCount}`,
+      message: `Send ${inviteCount}?`,
       run: () => sendInvites(seasonId, selectedCandidates),
       title: "Send selected invites"
     });
@@ -307,8 +314,10 @@ export function useSeasonInvites(
     invitingUserIds,
     isSearchingMembers,
     isSendingSelectedInvites,
-    rememberInviteExpiries,
-    reset,
+    loadError,
+    rememberRoster,
+    retryLoad: () => setLoadKey((key) => key + 1),
+    rosterUsers,
     searchQuery,
     selectedCandidateIds,
     selectedInviteCount,
@@ -318,202 +327,159 @@ export function useSeasonInvites(
   };
 }
 
-export function SeasonInvitePanel({ invites, seasonId }: { invites: SeasonInvites; seasonId: string }) {
-  const [isMembersCollapsed, setIsMembersCollapsed] = useState(true);
-  const {
-    cancelCandidateInvite,
-    cancelingInviteIds,
-    confirmElements,
-    candidates,
-    handleSearchMembers,
-    hasLoadedCandidates,
-    inviteCandidate,
-    inviteExpiries,
-    invitingUserIds,
-    isSearchingMembers,
-    isSendingSelectedInvites,
-    searchQuery,
-    selectedCandidateIds,
-    selectedInviteCount,
-    sendSelectedInvites,
-    setSearchQuery,
-    toggleCandidateSelection
-  } = invites;
+// The Members panel: an open row of Upcoming Seasons, and the Dashboard while no schedule is published.
+export function SeasonInvitePanel({
+  className,
+  heading: Heading = "h3",
+  invites,
+  season
+}: {
+  className: string;
+  heading?: "h3" | "h4";
+  invites: SeasonInvites;
+  season: SeasonDetail;
+}) {
+  const session = useAuthSession();
+  const currentUserId = session.status === "authenticated" ? session.user.id : null;
+  const { candidates, isSearchingMembers, loadError, selectedInviteCount } = invites;
 
   return (
-    <section className="psl-upcoming-invite-section" aria-label="Member invite search">
-      {confirmElements}
-      <div className="psl-upcoming-section-heading">
-        <div className="psl-upcoming-collapsible-heading">
-          <button
-            aria-controls={`upcoming-member-details-${seasonId}`}
-            aria-expanded={!isMembersCollapsed}
-            aria-label={isMembersCollapsed ? "Expand members" : "Collapse members"}
-            className="button psl-vault-action-button psl-button-icon psl-upcoming-collapse-button"
-            onClick={() => setIsMembersCollapsed((current) => !current)}
-            type="button"
-          >
-            {isMembersCollapsed ? (
-              <ChevronRight aria-hidden="true" size={16} />
-            ) : (
-              <ChevronDown aria-hidden="true" size={16} />
-            )}
-          </button>
-          <div>
-            <p className="heading">Roster</p>
-            <h4 className="title is-6">Members</h4>
-          </div>
-        </div>
-        {!isMembersCollapsed ? (
-          <button
-            className="button psl-vault-action-button"
-            disabled={isSendingSelectedInvites || selectedInviteCount === 0}
-            onClick={sendSelectedInvites}
-            type="button"
-          >
-            <Send aria-hidden="true" size={16} />
-            <span>Send selected invites</span>
-          </button>
-        ) : null}
+    <section aria-labelledby="season-members-heading" className={className}>
+      {invites.confirmElements}
+      <div className="psl-season-panel-head">
+        <Heading className="psl-season-panel-title" id="season-members-heading">
+          Members
+        </Heading>
+        <p className="psl-season-panel-note">{`${season.activeParticipantCount} of ${season.participantLimit}`}</p>
+        <button
+          className="button is-small is-primary psl-season-panel-action"
+          disabled={invites.isSendingSelectedInvites || selectedInviteCount === 0}
+          onClick={invites.sendSelectedInvites}
+          type="button"
+        >
+          {selectedInviteCount === 0 ? "Send invites" : `Send ${countLabel(selectedInviteCount, "invite")}`}
+        </button>
       </div>
-      {!isMembersCollapsed ? (
-        <div className="psl-upcoming-member-details" id={`upcoming-member-details-${seasonId}`}>
-          {/* A form, so Enter in the box searches too (#725). */}
-          <form
-            className="psl-upcoming-member-search"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleSearchMembers();
-            }}
-          >
-            <label className="field psl-create-season-field" htmlFor="upcoming-member-search">
-              <span className="label">Search members</span>
-              <span className="control">
-                <input
-                  className="input"
-                  id="upcoming-member-search"
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  type="search"
-                  value={searchQuery}
-                />
-              </span>
-            </label>
-            <button
-              className="button psl-vault-action-button psl-upcoming-search-button"
-              disabled={isSearchingMembers}
-              type="submit"
-            >
-              <Search aria-hidden="true" size={16} />
-              <span>Search members</span>
-            </button>
-          </form>
-          <div className="psl-upcoming-candidate-list">
-            {!isSearchingMembers && hasLoadedCandidates && candidates.length === 0 ? (
-              <p>No member results.</p>
-            ) : null}
-            {candidates.map((candidate) => (
-              <div className="psl-upcoming-candidate-row" key={candidate.userId}>
-                <label className="psl-upcoming-candidate-select">
-                  <input
-                    aria-label={`Select ${candidate.username}`}
-                    checked={selectedCandidateIds.has(candidate.userId)}
-                    disabled={!candidate.canInvite || invitingUserIds.has(candidate.userId)}
-                    onChange={() => toggleCandidateSelection(candidate)}
-                    type="checkbox"
-                  />
-                  <span>{candidate.username}</span>
-                </label>
-                <InviteCandidateAction
-                  candidate={candidate}
-                  expiresAt={candidate.inviteId ? inviteExpiries[candidate.inviteId] : undefined}
-                  isCanceling={candidate.inviteId ? cancelingInviteIds.has(candidate.inviteId) : false}
-                  isInviting={invitingUserIds.has(candidate.userId)}
-                  onCancel={() => cancelCandidateInvite(candidate)}
-                  onInvite={() => inviteCandidate(candidate)}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
+      {/* A form, so Enter in the box searches too (#725). */}
+      <form
+        className="psl-commissioner-search is-toolbar"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void invites.handleSearchMembers();
+        }}
+      >
+        <input
+          aria-label="Search members"
+          className="input"
+          onChange={(event) => invites.setSearchQuery(event.target.value)}
+          placeholder="Search members"
+          type="search"
+          value={invites.searchQuery}
+        />
+        <button className="button is-small" disabled={isSearchingMembers} type="submit">
+          Search
+        </button>
+      </form>
+      {loadError ? (
+        <LoadError message={loadError} onRetry={invites.retryLoad} />
+      ) : !invites.hasLoadedCandidates ? (
+        <p className="psl-commissioner-state" role="status">
+          Loading members…
+        </p>
+      ) : candidates.length === 0 && !isSearchingMembers ? (
+        <p className="psl-commissioner-state">No member results.</p>
+      ) : (
+        <ul className="psl-commissioner-rows psl-commissioner-invites">
+          {candidates.map((candidate) => (
+            <InviteCandidateRow
+              candidate={candidate}
+              invites={invites}
+              isViewer={candidate.userId === currentUserId}
+              key={candidate.userId}
+              season={season}
+            />
+          ))}
+        </ul>
+      )}
+      {candidates.length >= INVITE_CANDIDATE_LIMIT ? (
+        <p className="psl-season-panel-foot">{`The first ${INVITE_CANDIDATE_LIMIT} members show; search to narrow.`}</p>
       ) : null}
     </section>
   );
 }
 
-function InviteCandidateAction({
+function InviteCandidateRow({
   candidate,
-  expiresAt,
-  isCanceling,
-  isInviting,
-  onCancel,
-  onInvite
+  invites,
+  isViewer,
+  season
 }: {
   candidate: SeasonInviteCandidate;
-  expiresAt?: string;
-  isCanceling: boolean;
-  isInviting: boolean;
-  onCancel: () => void;
-  onInvite: () => void;
+  invites: SeasonInvites;
+  isViewer: boolean;
+  season: SeasonDetail;
 }) {
-  if (candidate.inviteStatus === "pending") {
-    return (
-      <div className="psl-upcoming-invite-action-group">
-        {expiresAt ? <span className="psl-upcoming-invite-status">Expires {formatLogTime(expiresAt)}</span> : null}
-        <button
-          aria-label={`Cancel invite ${candidate.username}`}
-          className="button psl-vault-action-button psl-upcoming-invite-button psl-upcoming-cancel-invite-button"
-          disabled={isCanceling || !candidate.inviteId}
-          onClick={onCancel}
-          type="button"
-        >
-          <span className="psl-upcoming-invite-default-label">
-            {isCanceling ? "Canceling" : "Invite sent"}
-          </span>
-          <span className="psl-upcoming-invite-hover-label">
-            {isCanceling ? "Canceling" : "Cancel invite"}
-          </span>
-        </button>
+  const { inviteId, inviteStatus, userId, username } = candidate;
+  const isInviting = invites.invitingUserIds.has(userId);
+  const isCanceling = inviteId !== null && invites.cancelingInviteIds.has(inviteId);
+  const expiresAt = inviteStatus === "pending" && inviteId ? invites.inviteExpiries[inviteId] : undefined;
+  const inviteLabel = inviteStatus === "declined" ? "Invite again" : "Invite";
+  let detail: string | null = expiresAt ? `Expires ${formatMatchTime(expiresAt)}` : null;
+  if (isViewer && inviteStatus === "accepted") {
+    detail = season.currentUserRole === "commissioner" ? "You · commissioner and member" : "You · member";
+  }
+
+  return (
+    <li className="psl-commissioner-invite">
+      <input
+        aria-label={`Select ${username}`}
+        checked={invites.selectedCandidateIds.has(userId)}
+        className="psl-checkbox"
+        disabled={!candidate.canInvite || isInviting}
+        onChange={() => invites.toggleCandidateSelection(candidate)}
+        type="checkbox"
+      />
+      <PlayerPicture player={invites.rosterUsers[userId] ?? { avatarUrl: null, displayName: null, username }} />
+      <div>
+        <b>{username}</b>
+        {detail ? <small>{detail}</small> : null}
       </div>
-    );
-  }
-  if (candidate.inviteStatus === "accepted") {
-    return <span className="psl-upcoming-invite-status">Invite accepted</span>;
-  }
-  if (candidate.inviteStatus === "declined") {
-    return (
-      <div className="psl-upcoming-invite-action-group">
-        <span className="psl-upcoming-invite-status">Invite declined</span>
-        {candidate.canInvite ? (
+      <div className="psl-commissioner-invite-state">
+        {inviteStatus === "accepted" ? (
+          <span className="psl-season-status is-done">{isViewer ? "Joined" : "Invite accepted"}</span>
+        ) : null}
+        {inviteStatus === "pending" ? (
+          <>
+            <span className="psl-season-status is-wait">Invite sent</span>
+            <button
+              aria-label={`Cancel invite ${username}`}
+              className="button is-small is-danger is-outlined"
+              disabled={isCanceling || !inviteId}
+              onClick={() => invites.cancelCandidateInvite(candidate)}
+              type="button"
+            >
+              {isCanceling ? "Canceling" : "Cancel invite"}
+            </button>
+          </>
+        ) : null}
+        {inviteStatus === "declined" ? <span className="psl-season-status">Invite declined</span> : null}
+        {inviteStatus === "inviteable" || (inviteStatus === "declined" && candidate.canInvite) ? (
           <button
-            aria-label={`Invite again ${candidate.username}`}
-            className="button psl-vault-action-button psl-upcoming-invite-button"
-            disabled={isInviting}
-            onClick={onInvite}
+            aria-label={`${inviteLabel} ${username}`}
+            className="button is-small"
+            disabled={isInviting || !candidate.canInvite}
+            onClick={() => invites.inviteCandidate(candidate)}
             type="button"
           >
-            {isInviting ? "Sending" : "Invite again"}
+            {isInviting ? "Sending" : inviteLabel}
           </button>
         ) : null}
       </div>
-    );
-  }
-  return (
-    <button
-      aria-label={`Invite ${candidate.username}`}
-      className="button psl-vault-action-button psl-upcoming-invite-button"
-      disabled={isInviting || !candidate.canInvite}
-      onClick={onInvite}
-      type="button"
-    >
-      {isInviting ? "Sending" : "Invite"}
-    </button>
+    </li>
   );
 }
 
 function batchInviteMessage(sentCount: number, failedCount: number): string {
-  const sentWord = sentCount === 1 ? "invite" : "invites";
-  if (failedCount === 0) {
-    return `${sentCount} ${sentWord} sent.`;
-  }
-  return `${sentCount} ${sentWord} sent. ${failedCount} failed.`;
+  const sent = `${countLabel(sentCount, "invite")} sent.`;
+  return failedCount === 0 ? sent : `${sent} ${failedCount} failed.`;
 }

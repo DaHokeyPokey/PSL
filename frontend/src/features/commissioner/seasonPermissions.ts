@@ -20,6 +20,14 @@ export function canWriteSeasonSchedule(season: SeasonDetail, session: AuthSessio
   return canWriteSeason(season, session, "schedule.write");
 }
 
+// Creating a season needs Season settings write; the portal itself also admits other Commissioner grants.
+export function canCreateSeason(session: AuthSessionState): boolean {
+  return (
+    isAdminSession(session) ||
+    (session.status === "authenticated" && hasPermission(session.user.permissions, "season_settings.write"))
+  );
+}
+
 // Saving the rules, and so editing or restoring them: the same check with Season settings write.
 export function canEditSeasonRules(season: SeasonDetail, session: AuthSessionState): boolean {
   return canWriteSeason(season, session, "season_settings.write");

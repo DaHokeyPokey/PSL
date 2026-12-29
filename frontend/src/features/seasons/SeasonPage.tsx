@@ -25,16 +25,15 @@ import { countLabel } from "../../app/formatCount";
 import { todayDateString } from "../../app/sandboxClock";
 import { openViewerWindow, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import {
-  addDays,
   formatAgreedMatchTime,
   formatDateRange,
   formatLocalDate,
   formatNearbyDate,
-  formatShortDate
+  formatShortDate,
+  formatWeekDates
 } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
-import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { useIsPhone } from "../../components/useIsPhone";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -48,7 +47,11 @@ import {
 } from "../playoffs/playoffFormat";
 import { findCurrentWeek } from "../schedule/currentWeek";
 import { buildScheduleWeeks, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
+import { WeekPicker } from "../schedule/WeekPicker";
 import { CatchUpBanner } from "./CatchUpBanner";
+import { PlayerPicture } from "./PlayerPicture";
+import { SeasonInfoList, type SeasonInfoRow } from "./SeasonInfoList";
+import { seasonEmblem } from "./seasonEmblem";
 import { safeSeasonError, safeSeasonWindowError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
 import { formatLifecyclePhase } from "./seasonSettings";
@@ -641,7 +644,7 @@ export function SeasonPage() {
               </h2>
               {week ? (
                 <small className="psl-season-panel-note">
-                  <ShortOnPhones short={playedSummary(week)}>{`${weekDates(week)} · ${playedSummary(week)}`}</ShortOnPhones>
+                  <ShortOnPhones short={playedSummary(week)}>{`${formatWeekDates(week.roundStartDate)} · ${playedSummary(week)}`}</ShortOnPhones>
                 </small>
               ) : null}
             </div>
@@ -733,61 +736,12 @@ function SeasonBand({
         <ShortOnPhones short={shortLabel}>{label}</ShortOnPhones>
       </span>
       <div className="psl-season-band-actions">
-        {week ? <SeasonWeekPicker onChange={onWeekChange} week={week} weeks={weeks} /> : null}
+        {week ? <WeekPicker onChange={onWeekChange} week={week} weeks={weeks} /> : null}
         <button className="button" onClick={onOpenRules} type="button">
           <ShortOnPhones short="Rules">Season rules</ShortOnPhones>
         </button>
       </div>
     </section>
-  );
-}
-
-function SeasonWeekPicker({
-  onChange,
-  week,
-  weeks
-}: {
-  onChange: (weekId: string) => void;
-  week: MatchWeekView;
-  weeks: MatchWeekView[];
-}) {
-  const index = weeks.indexOf(week);
-  const previous = weeks[index - 1] ?? null;
-  const next = weeks[index + 1] ?? null;
-  return (
-    <div className="psl-season-week-picker">
-      <button
-        aria-label="Previous week"
-        className="button psl-button-icon psl-button-step"
-        disabled={previous === null}
-        onClick={() => previous && onChange(previous.id)}
-        type="button"
-      >
-        <ChevronLeft aria-hidden="true" size={16} />
-      </button>
-      <div className="psl-season-week-picker-field">
-        <span aria-hidden="true" className="psl-season-week-picker-name">
-          {weekLabel(week)}
-        </span>
-        <span className="psl-season-week-picker-dates">{weekDates(week)}</span>
-        <select aria-label="Week" onChange={(event) => onChange(event.target.value)} value={week.id}>
-          {weeks.map((option) => (
-            <option key={option.id} value={option.id}>
-              {weekLabel(option)}
-            </option>
-          ))}
-        </select>
-      </div>
-      <button
-        aria-label="Next week"
-        className="button psl-button-icon psl-button-step"
-        disabled={next === null}
-        onClick={() => next && onChange(next.id)}
-        type="button"
-      >
-        <ChevronRight aria-hidden="true" size={16} />
-      </button>
-    </div>
   );
 }
 
@@ -948,22 +902,6 @@ function SeasonCard({
 }
 
 // A player's round picture, or a "?" for a seat nobody holds yet.
-function PlayerPicture({ player }: { player: Pick<SchedulePlayer, "avatarUrl" | "displayName" | "username"> | null }) {
-  if (!player) {
-    return (
-      <span aria-hidden="true" className="psl-season-player-avatar is-empty">
-        ?
-      </span>
-    );
-  }
-  const name = playerName(player);
-  return (
-    <div aria-label={`${name} profile picture`} className="psl-season-player-avatar" role="img">
-      <PlayerAvatar name={name} src={player.avatarUrl} />
-    </div>
-  );
-}
-
 function YourMatchCard({
   currentUserId,
   currentWeek,
@@ -1243,27 +1181,6 @@ function DraftSchedulePanel({
         </div>
       )}
     </section>
-  );
-}
-
-interface SeasonInfoRow {
-  label: string;
-  value: string;
-  // A second line under the value.
-  detail?: string;
-}
-
-function SeasonInfoList({ className = "psl-season-info-grid", rows }: { className?: string; rows: SeasonInfoRow[] }) {
-  return (
-    <dl className={className}>
-      {rows.map((row) => (
-        <div className="psl-season-info-item" key={row.label}>
-          <dt>{row.label}</dt>
-          <dd>{row.value}</dd>
-          {row.detail ? <dd>{row.detail}</dd> : null}
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -2094,12 +2011,6 @@ function displayMatchTime(match: ScheduleMatch): string {
   return formatAgreedMatchTime(match, " · ") ?? "Time TBD";
 }
 
-function weekDates(week: MatchWeekView): string {
-  return week.roundStartDate
-    ? `${formatShortDate(week.roundStartDate)} – ${formatShortDate(addDays(week.roundStartDate, 6))}`
-    : "Date TBD";
-}
-
 // How many of the week's matches have a final result: "2 of 4 played".
 function playedSummary(week: MatchWeekView): string {
   const matches = week.matches.filter((match) => !match.isBye);
@@ -2193,20 +2104,6 @@ function shortRange(start: string | null, end: string | null): string | null {
     return null;
   }
   return end ? `${formatShortDate(start)} – ${formatShortDate(end)}` : `From ${formatShortDate(start)}`;
-}
-
-// The season's symbol: its set's code, else its name's initials.
-function seasonEmblem(season: SeasonDetail): string {
-  if (season.selectedSet) {
-    return season.selectedSet.code.toUpperCase();
-  }
-  return season.name
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => word[0])
-    .join("")
-    .slice(0, 3)
-    .toUpperCase();
 }
 
 const ORDINAL_SUFFIXES: Partial<Record<Intl.LDMLPluralRule, string>> = { few: "rd", one: "st", two: "nd" };

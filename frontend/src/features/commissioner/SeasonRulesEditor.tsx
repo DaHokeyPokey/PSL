@@ -1,5 +1,5 @@
-import { Copy } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   listSeasonRulesCopySources,
@@ -14,17 +14,23 @@ import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 const SEASON_RULES_MAX_LENGTH = 20_000;
 
 interface SeasonRulesEditorProps {
+  // A third column beside the text and its preview.
+  children?: ReactNode;
   // The season being edited, left out of "Copy rules from".
   excludeSeasonId?: string;
   onChange: (rulesText: string) => void;
+  // The part's heading, given "Copy rules from" to place in it; null when read-only.
+  renderHead: (copyRulesFrom: ReactNode) => ReactNode;
   readOnly?: boolean;
   value: string;
 }
 
-// The rules text box with its live preview and "Copy rules from". Saving is up to the caller.
+// The rules text box beside its live preview, with "Copy rules from" for the heading. Saving is up to the caller.
 export function SeasonRulesEditor({
+  children,
   excludeSeasonId,
   onChange,
+  renderHead,
   readOnly = false,
   value
 }: SeasonRulesEditorProps) {
@@ -32,6 +38,8 @@ export function SeasonRulesEditor({
   const [pendingCopy, setPendingCopy] = useState<SeasonRulesCopySource | null>(null);
   const [isCopying, setIsCopying] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
+  const helpId = useId();
   const latestValueRef = useRef(value);
   const isMountedRef = useRef(false);
 
@@ -55,7 +63,7 @@ export function SeasonRulesEditor({
     try {
       setCopySources(await listSeasonRulesCopySources(excludeSeasonId));
     } catch (caught) {
-      setCopyError(safeSeasonError(caught, "We could not load the seasons with saved rules."));
+      setCopyError(safeSeasonError(caught, "The seasons with saved rules couldn't be loaded."));
     }
   }
 
@@ -94,73 +102,88 @@ export function SeasonRulesEditor({
   }
 
   return (
-    <div className="psl-season-rules-editor">
-      <div className="field">
-        <span className="label">Rules text</span>
-        <div className="control">
+    <>
+      {renderHead(
+        readOnly ? null : (
+          <div
+            className="psl-filter-dropdown psl-commissioner-copy-rules"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && copySources !== null) {
+                setCopySources(null);
+                copyButtonRef.current?.focus();
+              }
+            }}
+          >
+            <button
+              aria-expanded={copySources !== null}
+              className="button is-small"
+              disabled={isCopying}
+              onClick={() => void toggleCopySources()}
+              ref={copyButtonRef}
+              type="button"
+            >
+              <span>Copy rules from</span>
+              <ChevronDown aria-hidden="true" size={14} />
+            </button>
+            {copySources ? (
+              <div className="psl-filter-dropdown-menu">
+                {copySources.length === 0 ? (
+                  <p className="psl-filter-empty">None of the other seasons you manage have saved rules.</p>
+                ) : (
+                  <ul aria-label="Seasons with saved rules">
+                    {copySources.map((source) => (
+                      <li key={source.id}>
+                        <button
+                          className="psl-active-deck-menu-item"
+                          disabled={isCopying}
+                          onClick={() => chooseCopySource(source)}
+                          type="button"
+                        >
+                          {source.name}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )
+      )}
+      {copyError ? (
+        <p className="psl-match-inline is-error" role="alert">
+          {copyError}
+        </p>
+      ) : null}
+      <div className={`psl-commissioner-rules${children ? " has-aside" : ""}`}>
+        <div>
+          {children ? <p className="psl-season-kicker">Rules text</p> : null}
           <textarea
+            aria-describedby={helpId}
             aria-label="Rules text"
             className="textarea"
             maxLength={SEASON_RULES_MAX_LENGTH}
             onChange={(event) => onChange(event.target.value)}
             // Read-only while copied rules load, so the copy can't overwrite newer typing.
             readOnly={readOnly || isCopying}
-            rows={14}
             value={value}
           />
+          <p className="help" id={helpId}>
+            {`${value.length.toLocaleString("en-US")} of ${SEASON_RULES_MAX_LENGTH.toLocaleString(
+              "en-US"
+            )} characters. Use # or ## for headings, - for bullets and **bold** text.`}
+          </p>
         </div>
-        <p className="help">
-          {`${value.length.toLocaleString("en-US")} of ${SEASON_RULES_MAX_LENGTH.toLocaleString(
-            "en-US"
-          )} characters. Use # or ## for headings, - for bullets and **bold** text.`}
-        </p>
+        <section aria-label="Rules preview" className="content">
+          <p className="psl-season-kicker">Preview</p>
+          {value.trim() ? <SeasonRulesMarkdown text={value} /> : <p>No rules written yet.</p>}
+        </section>
+        {children}
       </div>
-      {readOnly ? null : (
-        <div className="field">
-          <button
-            aria-expanded={copySources !== null}
-            className="button is-small psl-vault-action-button"
-            disabled={isCopying}
-            onClick={() => void toggleCopySources()}
-            type="button"
-          >
-            <Copy aria-hidden="true" size={15} />
-            <span>Copy rules from</span>
-          </button>
-          {copySources?.length === 0 ? (
-            <p className="help">None of the other seasons you manage have saved rules.</p>
-          ) : null}
-          {copySources && copySources.length > 0 ? (
-            <ul aria-label="Seasons with saved rules" className="buttons">
-              {copySources.map((source) => (
-                <li key={source.id}>
-                  <button
-                    className="button is-small psl-vault-action-button"
-                    disabled={isCopying}
-                    onClick={() => chooseCopySource(source)}
-                    type="button"
-                  >
-                    {source.name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {copyError ? (
-            <p className="help is-danger" role="alert">
-              {copyError}
-            </p>
-          ) : null}
-        </div>
-      )}
-      <section aria-label="Rules preview" className="content">
-        <p className="heading">Preview</p>
-        {value.trim() ? <SeasonRulesMarkdown text={value} /> : <p>No rules written yet.</p>}
-      </section>
       <ConfirmationDialog
         actions={
           <>
-            <button className="button psl-vault-action-button" onClick={() => setPendingCopy(null)} type="button">
+            <button className="button" onClick={() => setPendingCopy(null)} type="button">
               Cancel
             </button>
             <button
@@ -180,6 +203,6 @@ export function SeasonRulesEditor({
       >
         <p>{`Replace the current rules text with ${pendingCopy?.name ?? "that season"}'s rules?`}</p>
       </ConfirmationDialog>
-    </div>
+    </>
   );
 }

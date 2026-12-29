@@ -1,35 +1,19 @@
-import {
-  CalendarPlus,
-  ChevronDown,
-  ChevronRight,
-  Pencil,
-  RotateCcw,
-  Save,
-  Search,
-  Settings,
-  Shuffle,
-  Trash2,
-  Users,
-  X
-} from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
-import { formatDateRange, formatOptionalDate } from "../../app/formatTime";
-import { hasPermission } from "../../auth/permissions";
+import { formatMatchDate, formatOptionalDate, formatShortDate } from "../../app/formatTime";
 import {
   SeasonDetail,
   SeasonSchedule,
   SeasonScheduleView,
-  SeasonSettingsPayload,
-  WeekDay,
-  cancelUpcomingSeason,
   generateDraftSchedule,
   listCommissionerUpcomingSeasons,
   loadSeason,
+  loadSeasonParticipants,
   loadSeasonSchedule,
   shuffleDraftSchedule,
   updateSeasonSettings
@@ -37,120 +21,88 @@ import {
 import { ConfirmationDialog, focusOpenDialog } from "../../components/ConfirmationDialog";
 import { LoadError } from "../../components/LoadError";
 import { ToastNotification } from "../../components/ToastNotification";
-import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
+import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
-import { ScheduleWeekTable, buildScheduleWeeks } from "../schedule/ScheduleWeekTable";
-import { formatLifecyclePhase, numberField, SEASON_SETTING_DEFAULTS } from "../seasons/seasonSettings";
+import { buildScheduleWeeks, formatScheduleMatch } from "../schedule/ScheduleWeekTable";
+import { WeekPicker } from "../schedule/WeekPicker";
+import { SeasonInfoList, type SeasonInfoRow } from "../seasons/SeasonInfoList";
+import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { safeSeasonError } from "../seasons/seasonErrors";
-import { RowPager } from "../vault/ImportPreviewReview";
+import { CancelSeasonZone } from "./CancelSeasonZone";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
-import { canWriteSeasonSchedule } from "./seasonPermissions";
+import { canCreateSeason, canWriteSeasonSchedule } from "./seasonPermissions";
+import {
+  CalendarFields,
+  CommissionerMemberField,
+  DeckAndPackFields,
+  focusWrongDate,
+  ParticipantLimitField,
+  PlayoffFields,
+  SetFields,
+  setChoice,
+  settingsFormFromSeason,
+  settingsLocks,
+  settingsPayload,
+  SettingsSection,
+  type SeasonSettingsForm
+} from "./SeasonSettingsFields";
 
-interface UpcomingSeasonEditState {
-  participantLimit: string;
-  includeCommissionerAsMember: boolean;
-  deckMinimumSize: string;
-  maxCopiesPerCard: string;
-  initialPackCount: string;
-  seasonPackCount: string;
-  secondarySeasonPackCount: string;
-  playoffSlots: string;
-}
-
-type CancelSeasonDialogStep = "first" | "final";
-
-const PARTICIPANT_LIMIT_OPTIONS = range(4, 12);
-const DECK_MINIMUM_SIZE_OPTIONS = ["40", "60", "100"];
-const MAX_COPIES_OPTIONS = [
-  { label: "Unlimited", value: "" },
-  { label: "1", value: "1" },
-  { label: "2", value: "2" },
-  { label: "3", value: "3" },
-  { label: "4", value: "4" }
-];
-const INITIAL_PACK_OPTIONS = range(6, 10);
-const SEASON_PACK_OPTIONS = range(0, 20);
 const SEASONS_PAGE_SIZE = 25;
-// What each publish blocker leaves to do, in the words of the server's publish refusal (#563).
+// What each publish blocker leaves to do (#563, #722).
 const PUBLISH_BLOCKER_NEEDS: Record<string, string> = {
-  season_name_required: "a name",
-  selected_set_required: "a set",
-  season_start_date_required: "a season start date",
-  regular_season_end_date_required: "a regular-season end date",
-  playoff_start_date_required: "a playoff start date",
-  playoff_end_date_required: "a playoff end date",
+  season_name_required: "name",
+  selected_set_required: "primary deck set",
+  season_start_date_required: "start date",
+  regular_season_end_date_required: "end date",
+  playoff_start_date_required: "playoff dates",
+  playoff_end_date_required: "playoff dates",
   valid_playoff_slots_required: "2, 4, 6 or 8 playoff slots",
   valid_pack_counts_required: "valid pack counts",
-  valid_regular_season_dates_required: "a regular-season end date after its start date",
+  valid_regular_season_dates_required: "an end date after the start date",
   valid_playoff_dates_required: "a playoff end date after its start date"
 };
 
-// onSeasonCanceled: told which season a cancel deleted, which can move the dashboard's focus to another season (#724).
-export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (seasonId: string) => void }) {
-  const navigate = useNavigate();
-  const [seasons, setSeasons] = useState<SeasonDetail[]>([]);
-  const [selectedSeasonId, setSelectedSeasonId] = useState("");
-  const [expandedSeasonId, setExpandedSeasonId] = useState("");
-  // Set only by a successful load, so a pending or failed load is never shown as an empty list.
-  const [hasLoadedSeasons, setHasLoadedSeasons] = useState(false);
+export function UpcomingSeasonsPage({
+  onCount,
+  onSeasonCanceled
+}: {
+  // Told how many seasons the list holds, for the rail (#722).
+  onCount: (count: number) => void;
+  // Told which season a cancel deleted, which can move the dashboard's focus to another season (#724).
+  onSeasonCanceled: (seasonId: string) => void;
+}) {
+  const session = useAuthSession();
+  // Null until a load succeeds, so a pending or failed load is never shown as an empty list.
+  const [seasons, setSeasons] = useState<SeasonDetail[] | null>(null);
   // A failed list load stays on the page with Try again, which bumps the key to load again (#725).
   const [seasonsLoadError, setSeasonsLoadError] = useState<string | null>(null);
   const [seasonsLoadKey, setSeasonsLoadKey] = useState(0);
   const [seasonPage, setSeasonPage] = useState(0);
-  const [isScheduleCollapsed, setIsScheduleCollapsed] = useState(true);
-  const [schedule, setSchedule] = useState<SeasonSchedule | null>(null);
-  const [hasLoadedSchedule, setHasLoadedSchedule] = useState(false);
-  const [canGenerateSchedule, setCanGenerateSchedule] = useState(false);
-  const [isScheduleLoading, setIsScheduleLoading] = useState(false);
-  const [isScheduleMutating, setIsScheduleMutating] = useState(false);
-  const [schedulePageIndex, setSchedulePageIndex] = useState(0);
-  const [isEditorOpen, setIsEditorOpen] = useState(false);
-  const [editForm, setEditForm] = useState<UpcomingSeasonEditState>(emptyEditForm());
+  const [seasonSearchQuery, setSeasonSearchQuery] = useState("");
+  const [openSeasonId, setOpenSeasonId] = useState("");
+  // The open season's settings while they are edited.
+  const [editForm, setEditForm] = useState<SeasonSettingsForm | null>(null);
   const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
   // A failed settings save stays in its dialog (#361).
   const [saveSettingsError, setSaveSettingsError] = useState<string | null>(null);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
-  const [seasonSearchQuery, setSeasonSearchQuery] = useState("");
-  const [cancelSeasonDialogStep, setCancelSeasonDialogStep] =
-    useState<CancelSeasonDialogStep | null>(null);
-  const [isCancelingSeason, setIsCancelingSeason] = useState(false);
-  // A failed cancel stays in its dialog (#361).
-  const [cancelSeasonError, setCancelSeasonError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const session = useAuthSession();
-  // Creating a season needs Season settings write; the portal itself also admits other Commissioner grants.
-  const canCreateSeason =
-    session.status === "authenticated" &&
-    (session.user.roles.includes("admin") || hasPermission(session.user.permissions, "season_settings.write"));
-  // Live selection for async handlers, whose closures keep the season they started with.
-  const selectedSeasonIdRef = useRef(selectedSeasonId);
-  // Numbers each schedule load, so a reset or a newer load drops an older load's answer.
-  const scheduleLoadRef = useRef(0);
   // Numbers each season's count reload, so only that season's newest answer lands (#725).
   const countReloadRef = useRef<Record<string, number>>({});
-
-  useEffect(() => {
-    selectedSeasonIdRef.current = selectedSeasonId;
-  }, [selectedSeasonId]);
 
   useEffect(() => {
     let isMounted = true;
     void loadAllUpcomingSeasons()
       .then((items) => {
-        if (!isMounted) {
-          return;
+        if (isMounted) {
+          setSeasons(items);
         }
-        setSeasons(items);
-        setSelectedSeasonId("");
-        setExpandedSeasonId("");
-        setEditForm(emptyEditForm());
-        setHasLoadedSeasons(true);
       })
       .catch((caught) => {
         if (isMounted) {
-          setSeasonsLoadError(safeSeasonError(caught, "Upcoming seasons could not be loaded."));
+          setSeasonsLoadError(safeSeasonError(caught, "The upcoming seasons couldn't be loaded."));
         }
       });
 
@@ -159,229 +111,86 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
     };
   }, [seasonsLoadKey]);
 
+  const seasonCount = seasons?.length ?? null;
+  useEffect(() => {
+    if (seasonCount !== null) {
+      onCount(seasonCount);
+    }
+  }, [onCount, seasonCount]);
+
   function retryLoadSeasons() {
     setSeasonsLoadError(null);
     setSeasonsLoadKey((key) => key + 1);
   }
 
-  // A row's pending invites and seats after an invite is sent or canceled: the server's counts, not worked out here (#725).
-  const reloadSeasonCounts = useCallback((seasonId: string) => {
-    const request = (countReloadRef.current[seasonId] ?? 0) + 1;
-    countReloadRef.current[seasonId] = request;
-    const isLatest = () => countReloadRef.current[seasonId] === request;
-    loadSeason(seasonId).then(
-      (season) => {
-        if (!isLatest()) {
-          return;
-        }
-        const { activeParticipantCount, pendingInviteCount } = season;
-        // A season canceled meanwhile is gone from the list and stays gone.
-        setSeasons((current) =>
-          current.map((item) => (item.id === seasonId ? { ...item, activeParticipantCount, pendingInviteCount } : item))
-        );
-      },
-      () => {
-        if (isLatest()) {
-          setError("Pending invite and seat counts could not be refreshed.");
-        }
-      }
-    );
+  const changeSeason = useCallback((seasonId: string, change: (season: SeasonDetail) => SeasonDetail) => {
+    setSeasons((current) => current?.map((season) => (season.id === seasonId ? change(season) : season)) ?? null);
   }, []);
 
-  const selectedSeason = useMemo(() => {
-    return seasons.find((season) => season.id === selectedSeasonId) ?? null;
-  }, [seasons, selectedSeasonId]);
-  // Generate and Shuffle as the server allows them (#728).
-  const canWriteSchedule = selectedSeason !== null && canWriteSeasonSchedule(selectedSeason, session);
-  const { confirmAction, confirmElements } = useConfirmAction();
-  // Edited but unsaved upcoming season settings warn before leaving (#361).
-  const leaveWarning = useUnsavedChangesWarning(
-    isEditorOpen && selectedSeason !== null && JSON.stringify(editForm) !== JSON.stringify(editFormFromSeason(selectedSeason)),
-    "this form"
-  );
-  const filteredSeasons = useMemo(() => {
-    const normalizedQuery = seasonSearchQuery.trim().toLowerCase();
-    if (!normalizedQuery) {
-      return seasons;
-    }
-    return seasons.filter((season) =>
-      [
-        season.name,
-        formatOptionalDate(season.seasonStartDate),
-        formatOptionalDate(season.seasonEndDate),
-        formatLifecyclePhase(season.lifecyclePhase),
-        setLabel(season.selectedSet),
-        season.additionalSelectedSets.map(setLabel).join(" ")
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(normalizedQuery)
-    );
-  }, [seasonSearchQuery, seasons]);
-  const queueStats = useMemo(() => buildUpcomingQueueStats(seasons), [seasons]);
-  const invites = useSeasonInvites(selectedSeason, setNotice, setError, reloadSeasonCounts);
-  // A list shorter than it was (a search, a cancel) keeps the pager on its last page.
-  const currentSeasonPage = Math.min(seasonPage, Math.max(Math.ceil(filteredSeasons.length / SEASONS_PAGE_SIZE) - 1, 0));
-  const pagedSeasons = filteredSeasons.slice(
-    currentSeasonPage * SEASONS_PAGE_SIZE,
-    (currentSeasonPage + 1) * SEASONS_PAGE_SIZE
-  );
-
-  const currentEditForm = selectedSeason ? editFormFromSeason(selectedSeason) : emptyEditForm();
-  const hasEditedSettings =
-    selectedSeason !== null && JSON.stringify(editForm) !== JSON.stringify(currentEditForm);
-  const scheduleWeeks = useMemo(() => buildScheduleWeeks(schedule), [schedule]);
-
-  const ensureScheduleLoaded = useCallback(
-    async (seasonId: string) => {
-      if (isScheduleLoading || hasLoadedSchedule) {
-        return;
-      }
-      // Opening another season, or reopening this one, resets the schedule; only the latest load's answer shows.
-      scheduleLoadRef.current += 1;
-      const load = scheduleLoadRef.current;
-      const isLatestLoad = () => load === scheduleLoadRef.current;
-      setIsScheduleLoading(true);
-      setError(null);
-      setNotice(null);
-      try {
-        const draftSchedule = await loadOptionalSchedule(seasonId, "draft");
-        // A season with a published schedule must not get a second, unpublishable draft; it shows that one, read-only (#725).
-        const publishedSchedule = draftSchedule === null ? await loadOptionalSchedule(seasonId, "published") : null;
-        if (!isLatestLoad()) {
-          return;
+  // A row's pending invites and seats after an invite is sent or canceled: the server's counts, not worked out here (#725).
+  const reloadSeasonCounts = useCallback(
+    (seasonId: string) => {
+      const request = (countReloadRef.current[seasonId] ?? 0) + 1;
+      countReloadRef.current[seasonId] = request;
+      const isLatest = () => countReloadRef.current[seasonId] === request;
+      loadSeason(seasonId).then(
+        ({ activeParticipantCount, pendingInviteCount }) => {
+          if (isLatest()) {
+            // A season canceled meanwhile is gone from the list and stays gone.
+            changeSeason(seasonId, (season) => ({ ...season, activeParticipantCount, pendingInviteCount }));
+          }
+        },
+        () => {
+          if (isLatest()) {
+            setError("Pending invite and seat counts could not be refreshed.");
+          }
         }
-        setCanGenerateSchedule(draftSchedule === null && publishedSchedule === null);
-        setSchedule(draftSchedule ?? publishedSchedule);
-        setSchedulePageIndex(0);
-        setHasLoadedSchedule(true);
-      } catch {
-        if (!isLatestLoad()) {
-          return;
-        }
-        setHasLoadedSchedule(true);
-        setError("Schedule could not be loaded.");
-      } finally {
-        if (isLatestLoad()) {
-          setIsScheduleLoading(false);
-        }
-      }
+      );
     },
-    [hasLoadedSchedule, isScheduleLoading]
+    [changeSeason]
   );
 
-  useEffect(() => {
-    if (!selectedSeason || expandedSeasonId !== selectedSeason.id || isScheduleCollapsed) {
-      return;
-    }
-    void ensureScheduleLoaded(selectedSeason.id);
-  }, [ensureScheduleLoaded, expandedSeasonId, isScheduleCollapsed, selectedSeason]);
+  const openSeason = seasons?.find((season) => season.id === openSeasonId) ?? null;
+  const isDirty =
+    editForm !== null &&
+    openSeason !== null &&
+    JSON.stringify(editForm) !== JSON.stringify(settingsFormFromSeason(openSeason));
+  // Edited but unsaved upcoming season settings warn before leaving (#361).
+  const leaveWarning = useUnsavedChangesWarning(isDirty, "this form");
+  const filteredSeasons = useMemo(() => {
+    const query = seasonSearchQuery.trim().toLowerCase();
+    return (seasons ?? []).filter((season) => seasonSearchText(season).includes(query));
+  }, [seasonSearchQuery, seasons]);
+  // A list shorter than it was (a search, a cancel) keeps the pager on its last page.
+  const lastPage = Math.max(Math.ceil(filteredSeasons.length / SEASONS_PAGE_SIZE) - 1, 0);
+  const currentPage = Math.min(seasonPage, lastPage);
+  const firstRow = currentPage * SEASONS_PAGE_SIZE;
+  const pagedSeasons = filteredSeasons.slice(firstRow, firstRow + SEASONS_PAGE_SIZE);
 
-  function resetSeasonScopedState(nextSeason: SeasonDetail | null) {
-    resetScheduleState();
-    setIsEditorOpen(false);
-    setIsSaveDialogOpen(false);
-    setEditForm(nextSeason === null ? emptyEditForm() : editFormFromSeason(nextSeason));
-    invites.reset();
-    setCancelSeasonDialogStep(null);
-    setNotice(null);
-    setError(null);
-  }
-
-  function resetScheduleState() {
-    scheduleLoadRef.current += 1;
-    setIsScheduleCollapsed(true);
-    setSchedule(null);
-    setHasLoadedSchedule(false);
-    setCanGenerateSchedule(false);
-    setIsScheduleLoading(false);
-    setIsScheduleMutating(false);
-    setSchedulePageIndex(0);
-  }
-
-  function toggleEditor() {
-    if (!selectedSeason) {
-      return;
-    }
-    if (isEditorOpen) {
-      if (hasEditedSettings) {
-        setIsSaveDialogOpen(true);
-        return;
-      }
-      setEditForm(editFormFromSeason(selectedSeason));
-      setIsSaveDialogOpen(false);
-      setIsEditorOpen(false);
-      return;
-    }
-    setEditForm(editFormFromSeason(selectedSeason));
-    setIsEditorOpen(true);
-    setNotice(null);
-    setError(null);
-  }
-
-  function toggleSeasonCollapsed(season: SeasonDetail) {
-    const isExpanded = expandedSeasonId === season.id;
-    if (isExpanded && isEditorOpen) {
-      if (hasEditedSettings) {
-        setIsSaveDialogOpen(true);
-        return;
-      }
-      setEditForm(editFormFromSeason(season));
-      setIsSaveDialogOpen(false);
-      setIsEditorOpen(false);
-    }
-    if (isExpanded) {
-      setExpandedSeasonId("");
-      setIsScheduleCollapsed(true);
-      return;
-    }
-    if (isEditorOpen && hasEditedSettings) {
+  // Collapsing the open season or opening another one asks about unsaved settings first.
+  function toggleSeason(season: SeasonDetail) {
+    if (isDirty) {
       setIsSaveDialogOpen(true);
       return;
     }
-    setExpandedSeasonId(season.id);
-    if (selectedSeasonId === season.id) {
-      resetScheduleState();
-      setIsEditorOpen(false);
-      setIsSaveDialogOpen(false);
-      setEditForm(editFormFromSeason(season));
-      setNotice(null);
-      setError(null);
-      return;
-    }
-    setSelectedSeasonId(season.id);
-    resetSeasonScopedState(season);
+    setEditForm(null);
+    setNotice(null);
+    setError(null);
+    setOpenSeasonId((current) => (current === season.id ? "" : season.id));
   }
 
-  function toggleScheduleCollapsed() {
-    if (!selectedSeason) {
-      return;
-    }
-    if (isScheduleCollapsed) {
-      setIsScheduleCollapsed(false);
-      return;
-    }
-    setIsScheduleCollapsed(true);
-  }
-
-  function updateEditField<K extends keyof UpcomingSeasonEditState>(
-    field: K,
-    value: UpcomingSeasonEditState[K]
-  ) {
-    setEditForm((current) => ({ ...current, [field]: value }));
+  function closeSaveDialog() {
+    setSaveSettingsError(null);
+    setIsSaveDialogOpen(false);
   }
 
   function discardEdits() {
-    setSaveSettingsError(null);
-    if (selectedSeason) {
-      setEditForm(editFormFromSeason(selectedSeason));
-    }
-    setIsSaveDialogOpen(false);
-    setIsEditorOpen(false);
+    closeSaveDialog();
+    setEditForm(null);
   }
 
   async function confirmSaveEdits() {
-    if (!selectedSeason) {
+    if (!openSeason || !editForm) {
       return;
     }
     focusOpenDialog();
@@ -390,18 +199,12 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
     setSaveSettingsError(null);
     setNotice(null);
     try {
-      const updatedSeason = await updateSeasonSettings(
-        selectedSeason.id,
-        toSettingsPayload(selectedSeason, editForm)
-      );
+      const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(editForm));
       // A count reload still out from before the save must not undo the saved row's counts, nor report an error.
       countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
-      setSeasons((current) =>
-        current.map((season) => (season.id === updatedSeason.id ? updatedSeason : season))
-      );
-      setEditForm(editFormFromSeason(updatedSeason));
+      changeSeason(updatedSeason.id, () => updatedSeason);
       setIsSaveDialogOpen(false);
-      setIsEditorOpen(false);
+      setEditForm(null);
       setNotice("Upcoming season settings saved.");
     } catch (caught) {
       setSaveSettingsError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
@@ -410,115 +213,16 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
     }
   }
 
-  function generateSchedule() {
-    if (!selectedSeason) {
-      return;
-    }
-    const seasonId = selectedSeason.id;
-    setNotice(null);
-    setError(null);
-    confirmAction({
-      confirmLabel: "Generate schedule",
-      message: `Generate the schedule for ${selectedSeason.name}?`,
-      run: () => runGenerateSchedule(seasonId),
-      success: "Schedule generated.",
-      title: "Generate schedule"
-    });
-  }
-
-  async function runGenerateSchedule(seasonId: string) {
-    // The commissioner may open another season while this runs; its panel must keep its own state.
-    const isStillSelected = () => selectedSeasonIdRef.current === seasonId;
-    setIsScheduleMutating(true);
-    try {
-      const generatedSchedule = await generateDraftSchedule(seasonId, false);
-      if (!isStillSelected()) {
-        return null;
-      }
-      setSchedule(generatedSchedule);
-      setSchedulePageIndex(0);
-    } catch (caught) {
-      if (!isStillSelected()) {
-        return null;
-      }
-      throw new Error(safeSeasonError(caught, "Schedule could not be generated."));
-    } finally {
-      if (isStillSelected()) {
-        setIsScheduleMutating(false);
-      }
-    }
-  }
-
-  function requestShuffleSchedule() {
-    if (!selectedSeason || isScheduleLoading || isScheduleMutating) {
-      return;
-    }
-    const seasonId = selectedSeason.id;
-    setNotice(null);
-    setError(null);
-    confirmAction({
-      confirmLabel: "Shuffle schedule",
-      danger: true,
-      message: "Replace this draft round robin with a shuffled version?",
-      run: async () => {
-        setIsScheduleMutating(true);
-        try {
-          const shuffledSchedule = await shuffleDraftSchedule(seasonId, true);
-          setSchedule(shuffledSchedule);
-          setSchedulePageIndex(0);
-          setHasLoadedSchedule(true);
-        } catch (caught) {
-          throw new Error(safeSeasonError(caught, "Schedule could not be shuffled."));
-        } finally {
-          setIsScheduleMutating(false);
-        }
-      },
-      success: "Schedule shuffled.",
-      title: "Shuffle schedule"
-    });
-  }
-
-  function requestCancelSeason() {
-    if (!selectedSeason) {
-      return;
-    }
-    setCancelSeasonDialogStep("first");
-    setCancelSeasonError(null);
-    setNotice(null);
-    setError(null);
-  }
-
-  async function confirmCancelSeason() {
-    if (!selectedSeason) {
-      return;
-    }
-    const canceledSeasonId = selectedSeason.id;
-    focusOpenDialog();
-    setIsCancelingSeason(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await cancelUpcomingSeason(canceledSeasonId);
-      setSeasons((current) => current.filter((season) => season.id !== canceledSeasonId));
-      onSeasonCanceled(canceledSeasonId);
-      setSelectedSeasonId("");
-      setExpandedSeasonId("");
-      resetScheduleState();
-      setIsEditorOpen(false);
-      setIsSaveDialogOpen(false);
-      setCancelSeasonDialogStep(null);
-      setEditForm(emptyEditForm());
-      invites.reset();
-      setNotice("Upcoming season canceled.");
-    } catch (caught) {
-      setCancelSeasonError(safeSeasonError(caught, "Upcoming season could not be canceled."));
-    } finally {
-      setIsCancelingSeason(false);
-    }
+  function removeCanceledSeason(seasonId: string, message: string) {
+    setSeasons((current) => current?.filter((season) => season.id !== seasonId) ?? null);
+    onSeasonCanceled(seasonId);
+    setOpenSeasonId("");
+    setEditForm(null);
+    setNotice(message);
   }
 
   return (
-    <div className="psl-upcoming-seasons-page">
+    <>
       {notice ? (
         <ToastNotification onDismiss={() => setNotice(null)} tone="success">
           {notice}
@@ -530,478 +234,140 @@ export function UpcomingSeasonsPage({ onSeasonCanceled }: { onSeasonCanceled: (s
         </ToastNotification>
       ) : null}
 
-      <section className="psl-commissioner-panel psl-upcoming-season-panel">
+      <section aria-labelledby="upcoming-seasons-heading" className="box psl-season-panel">
+        <div className="psl-season-panel-head">
+          <h2 className="psl-season-panel-title" id="upcoming-seasons-heading">
+            Upcoming Seasons
+          </h2>
+          {seasons?.length ? (
+            <>
+              <p className="psl-season-panel-note">{countLabel(seasons.length, "season")}</p>
+              <div className="control has-icons-left psl-season-panel-action psl-commissioner-finder">
+                <input
+                  aria-label="Find season"
+                  className="input"
+                  onChange={(event) => {
+                    setSeasonSearchQuery(event.target.value);
+                    setSeasonPage(0);
+                  }}
+                  placeholder="Find season: name, date, phase or set"
+                  type="search"
+                  value={seasonSearchQuery}
+                />
+                <span className="icon is-left">
+                  <Search aria-hidden="true" size={16} />
+                </span>
+              </div>
+            </>
+          ) : null}
+        </div>
+
         {seasonsLoadError ? (
           <LoadError message={seasonsLoadError} onRetry={retryLoadSeasons} />
-        ) : !hasLoadedSeasons ? (
-          <p role="status">Loading upcoming seasons…</p>
+        ) : seasons === null ? (
+          <p className="psl-commissioner-state" role="status">
+            Loading upcoming seasons…
+          </p>
         ) : null}
 
-        {hasLoadedSeasons && seasons.length === 0 ? (
-          <>
+        {seasons?.length === 0 ? (
+          <div className="psl-commissioner-state">
             <p>No upcoming seasons.</p>
             {/* Only for a viewer who can create a season, not every Commissioner the portal lets in. */}
-            {canCreateSeason ? (
-              <p>
-                <Link className="button psl-vault-action-button" to="/commissioner/create-season">
-                  Create a season
-                </Link>
-              </p>
+            {canCreateSeason(session) ? (
+              <Link className="button is-small" to="/commissioner/create-season">
+                Create a season
+              </Link>
             ) : null}
-          </>
+          </div>
         ) : null}
 
-        {seasons.length > 0 ? (
+        {seasons?.length ? (
           <>
-            <div className="psl-upcoming-season-finder">
-              <div className="psl-upcoming-season-finder-head">
-                <div className="psl-upcoming-season-finder-copy">
-                  <p className="heading">Season queue</p>
-                  <h2 className="title is-5">Upcoming Seasons</h2>
-                  <p>Find the next league, check readiness, then open only the season that needs work.</p>
+            <NextSeasonStrip seasons={seasons} />
+            {filteredSeasons.length === 0 ? (
+              <p className="psl-commissioner-state">No matching upcoming seasons.</p>
+            ) : (
+              <>
+                {/* Each cell names its column itself, out of sight here and shown on phones. */}
+                <div aria-hidden="true" className="psl-commissioner-queue-head">
+                  <span />
+                  <span>Season</span>
+                  <span>Regular season</span>
+                  <span>Players</span>
+                  <span>Status</span>
+                  <span />
                 </div>
-              </div>
-              <div className="psl-upcoming-season-finder-lower">
-                <div className="psl-upcoming-queue-metrics" aria-label="Upcoming season queue summary">
-                  <div>
-                    <span>Season name</span>
-                    <strong>{queueStats.nextSeasonName}</strong>
-                  </div>
-                  <div>
-                    <span>Next start</span>
-                    <strong>{queueStats.nextStartLabel}</strong>
-                  </div>
-                  <div>
-                    <span>Seats filled</span>
-                    <strong>{queueStats.participantTotal}</strong>
-                  </div>
-                </div>
-                <label className="field psl-create-season-field" htmlFor="upcoming-season-search">
-                  <span className="label">Find season</span>
-                  <span className="control has-icons-left">
-                    <input
-                      className="input"
-                      id="upcoming-season-search"
-                      onChange={(event) => {
-                        setSeasonSearchQuery(event.target.value);
-                        setSeasonPage(0);
-                      }}
-                      placeholder="Name, date, phase, or set"
-                      type="search"
-                      value={seasonSearchQuery}
+                <ul className="psl-commissioner-rows">
+                  {pagedSeasons.map((season) => (
+                    <UpcomingSeasonRow
+                      editForm={season.id === openSeasonId ? editForm : null}
+                      isDirty={isDirty}
+                      isOpen={season.id === openSeasonId}
+                      key={season.id}
+                      onCanceled={(message) => removeCanceledSeason(season.id, message)}
+                      onDiscardEdits={discardEdits}
+                      onEdit={setEditForm}
+                      onInvitesChanged={reloadSeasonCounts}
+                      onSaveEdits={() => setIsSaveDialogOpen(true)}
+                      onToggle={() => toggleSeason(season)}
+                      season={season}
+                      setError={setError}
+                      setNotice={setNotice}
                     />
-                    <span className="icon is-left">
-                      <Search aria-hidden="true" size={16} />
-                    </span>
-                  </span>
-                </label>
-              </div>
-            </div>
-            {filteredSeasons.length === 0 ? <p>No matching upcoming seasons.</p> : null}
-          <div className="psl-upcoming-season-stack">
-            {pagedSeasons.map((selectedSeason) => {
-              const isSeasonExpanded = expandedSeasonId === selectedSeason.id;
-              return (
-                <div
-                  className={`psl-upcoming-season-item${isSeasonExpanded ? " is-expanded" : ""}`}
-                  key={selectedSeason.id}
+                  ))}
+                </ul>
+              </>
+            )}
+            <div className="psl-season-panel-foot psl-commissioner-foot is-actions">
+              <span aria-live="polite">
+                {lastPage > 0
+                  ? `${firstRow + 1}–${firstRow + pagedSeasons.length} of ${countLabel(filteredSeasons.length, "season")}`
+                  : `${filteredSeasons.length} of ${countLabel(seasons.length, "season")}`}
+              </span>
+              {/* aria-disabled, not disabled, so focus stays on the button at the first or last page. */}
+              <div className="psl-commissioner-foot-actions">
+                <button
+                  aria-disabled={currentPage === 0}
+                  aria-label="Previous seasons"
+                  className="button is-small"
+                  onClick={() => setSeasonPage(Math.max(currentPage - 1, 0))}
+                  type="button"
                 >
-            <div className="psl-upcoming-season-collapse-row">
-              <button
-                aria-controls={`upcoming-season-details-${selectedSeason.id}`}
-                aria-expanded={isSeasonExpanded}
-                aria-label={
-                  isSeasonExpanded ? "Collapse upcoming season" : "Expand upcoming season"
-                }
-                className="button psl-vault-action-button psl-button-icon psl-upcoming-collapse-button"
-                onClick={() => toggleSeasonCollapsed(selectedSeason)}
-                type="button"
-              >
-                {isSeasonExpanded ? (
-                  <ChevronDown aria-hidden="true" size={16} />
-                ) : (
-                  <ChevronRight aria-hidden="true" size={16} />
-                )}
-              </button>
-              <div className="psl-upcoming-collapse-cell psl-upcoming-collapse-primary">
-                <span>Season</span>
-                <strong>{selectedSeason.name}</strong>
-                <small>{setLabel(selectedSeason.selectedSet)}</small>
-              </div>
-              <div className="psl-upcoming-collapse-cell">
-                <span>Regular season start</span>
-                <strong>{formatOptionalDate(selectedSeason.seasonStartDate)}</strong>
-                <small>{formatDateRange(selectedSeason.seasonStartDate, selectedSeason.seasonEndDate)}</small>
-              </div>
-              <div className="psl-upcoming-collapse-cell">
-                <span>Participants</span>
-                <strong>{participantFraction(selectedSeason)}</strong>
-                <small>{countLabel(selectedSeason.pendingInviteCount, "pending invite")}</small>
-              </div>
-              <div className="psl-upcoming-collapse-cell psl-upcoming-collapse-phase">
-                <span>Status</span>
-                <strong>{formatLifecyclePhase(selectedSeason.lifecyclePhase)}</strong>
-                <small>{publishStatus(selectedSeason)}</small>
+                  Previous
+                </button>
+                <button
+                  aria-disabled={currentPage === lastPage}
+                  aria-label="Next seasons"
+                  className="button is-small"
+                  onClick={() => setSeasonPage(Math.min(currentPage + 1, lastPage))}
+                  type="button"
+                >
+                  Next
+                </button>
               </div>
             </div>
-
-            {isSeasonExpanded ? (
-              <div
-                className="psl-upcoming-season-details"
-                id={`upcoming-season-details-${selectedSeason.id}`}
-              >
-                <div className="psl-upcoming-command-grid">
-                <section className="psl-upcoming-season-summary" aria-label="Upcoming season info">
-                  <div className="psl-upcoming-season-title-row">
-                    <div>
-                      <p className="heading">Season dossier</p>
-                      <h3 className="title is-5">{selectedSeason.name}</h3>
-                      <p className="psl-upcoming-season-context">
-                        {formatLifecyclePhase(selectedSeason.lifecyclePhase)} · starts {formatOptionalDate(selectedSeason.seasonStartDate)}
-                      </p>
-                    </div>
-                    <div className="psl-upcoming-season-participants" aria-label="Accepted participants">
-                      <Users aria-hidden="true" size={18} />
-                      <span>{participantFraction(selectedSeason)}</span>
-                    </div>
-                  </div>
-
-                  <dl className="psl-upcoming-required-grid">
-                    <ReadonlyField
-                      label="Primary deck set"
-                      value={setLabel(selectedSeason.selectedSet)}
-                    />
-                    <ReadonlyField
-                      label="Regular season dates"
-                      value={formatDateRange(
-                        selectedSeason.seasonStartDate,
-                        selectedSeason.seasonEndDate
-                      )}
-                    />
-                    <ReadonlyField
-                      label="Week starts on"
-                      value={formatWeekDay(selectedSeason.weekStartDay)}
-                    />
-                    <ReadonlyField
-                      label="Playoff dates"
-                      value={formatDateRange(
-                        selectedSeason.playoffStartDate,
-                        selectedSeason.playoffEndDate
-                      )}
-                    />
-                  </dl>
-                </section>
-
-                <section className="psl-upcoming-edit-section" aria-label="Edit section">
-                  <div className="psl-upcoming-section-heading">
-                    <div>
-                      <p className="heading">Preseason controls</p>
-                      <h4 className="title is-6">Optional settings</h4>
-                    </div>
-                    <div className="psl-upcoming-edit-actions">
-                      <button
-                        className="button psl-vault-action-button"
-                        onClick={() =>
-                          navigate(`/commissioner/seasons/${encodeURIComponent(selectedSeason.id)}/rules`)
-                        }
-                        type="button"
-                      >
-                        <Pencil aria-hidden="true" size={16} />
-                        <span>Edit rules</span>
-                      </button>
-                      <button
-                        className="button psl-vault-action-button"
-                        onClick={() =>
-                          navigate(`/commissioner/seasons/${encodeURIComponent(selectedSeason.id)}/manage`)
-                        }
-                        type="button"
-                      >
-                        <Settings aria-hidden="true" size={16} />
-                        <span>Manage season</span>
-                      </button>
-                      <button
-                        className="button psl-vault-action-button is-danger is-outlined"
-                        disabled={isCancelingSeason}
-                        onClick={requestCancelSeason}
-                        type="button"
-                      >
-                        <Trash2 aria-hidden="true" size={16} />
-                        <span>Cancel season</span>
-                      </button>
-                      <button
-                        aria-label={
-                          isEditorOpen
-                            ? "Close upcoming season settings editor"
-                            : "Edit upcoming season settings"
-                        }
-                        className="psl-profile-edit-button psl-upcoming-season-edit-button"
-                        onClick={toggleEditor}
-                        title={
-                          isEditorOpen
-                            ? "Close upcoming season settings editor"
-                            : "Edit upcoming season settings"
-                        }
-                        type="button"
-                      >
-                        {isEditorOpen ? <X aria-hidden="true" size={20} /> : <Pencil aria-hidden="true" size={20} />}
-                      </button>
-                    </div>
-                  </div>
-                  {isEditorOpen ? (
-                    <>
-                    <div className="psl-upcoming-edit-grid">
-                      <SelectField
-                        label="Participant limit"
-                        onChange={(value) => updateEditField("participantLimit", value)}
-                        options={PARTICIPANT_LIMIT_OPTIONS}
-                        value={editForm.participantLimit}
-                      />
-                      <label className="field psl-create-season-field psl-upcoming-checkbox-field">
-                        <span className="label">Include Commissioner as Member</span>
-                        <span className="control psl-create-season-toggle-control">
-                          <input
-                            checked={editForm.includeCommissionerAsMember}
-                            onChange={(event) =>
-                              updateEditField("includeCommissionerAsMember", event.target.checked)
-                            }
-                            type="checkbox"
-                          />
-                        </span>
-                      </label>
-                      <SelectField
-                        label="Deck minimum size"
-                        onChange={(value) => updateEditField("deckMinimumSize", value)}
-                        options={DECK_MINIMUM_SIZE_OPTIONS}
-                        value={editForm.deckMinimumSize}
-                      />
-                      <SelectField
-                        label="Max copies per card"
-                        onChange={(value) => updateEditField("maxCopiesPerCard", value)}
-                        options={MAX_COPIES_OPTIONS}
-                        value={editForm.maxCopiesPerCard}
-                      />
-                      <SelectField
-                        label="Initial pack count"
-                        onChange={(value) => updateEditField("initialPackCount", value)}
-                        options={INITIAL_PACK_OPTIONS}
-                        value={editForm.initialPackCount}
-                      />
-                      <SelectField
-                        help="Include 1 pack per bye week."
-                        label="Season packs"
-                        onChange={(value) => updateEditField("seasonPackCount", value)}
-                        options={SEASON_PACK_OPTIONS}
-                        value={editForm.seasonPackCount}
-                      />
-                      {selectedSeason.additionalSelectedSets.length > 0 ? (
-                        <SelectField
-                          label="Additional set packs"
-                          onChange={(value) => updateEditField("secondarySeasonPackCount", value)}
-                          options={SEASON_PACK_OPTIONS}
-                          value={editForm.secondarySeasonPackCount}
-                        />
-                      ) : null}
-                      <div className="field psl-create-season-field">
-                        <span className="label">Playoff format</span>
-                        <p>
-                          {playoffFormatSummary(
-                            playoffPlayerCount(
-                              selectedSeason,
-                              numberField(editForm.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit)
-                            )
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                    {/* Save changes confirms in the save dialog, where a refused save stays (#361, #725). */}
-                    <div className="psl-upcoming-edit-actions">
-                      <button className="button psl-vault-action-button" onClick={discardEdits} type="button">
-                        <RotateCcw aria-hidden="true" size={16} />
-                        <span>Discard</span>
-                      </button>
-                      <button
-                        className="button is-primary"
-                        disabled={!hasEditedSettings}
-                        onClick={() => setIsSaveDialogOpen(true)}
-                        type="button"
-                      >
-                        <Save aria-hidden="true" size={16} />
-                        <span>Save changes</span>
-                      </button>
-                    </div>
-                    </>
-                  ) : (
-                    <dl className="psl-upcoming-display-grid">
-                      <ReadonlyField
-                        label="Participant limit"
-                        value={`${selectedSeason.participantLimit} members`}
-                      />
-                      <ReadonlyField
-                        label="Include Commissioner as Member"
-                        value={selectedSeason.includeCommissionerAsMember ? "Included" : "Excluded"}
-                      />
-                      <ReadonlyField
-                        label="Deck minimum size"
-                        value={`${selectedSeason.deckMinimumSize} cards`}
-                      />
-                      <ReadonlyField
-                        label="Max copies per card"
-                        value={
-                          selectedSeason.maxCopiesPerCard === null
-                            ? "Unlimited"
-                            : String(selectedSeason.maxCopiesPerCard)
-                        }
-                      />
-                      <ReadonlyField
-                        label="Initial pack count"
-                        value={countLabel(selectedSeason.initialPackCount, "pack")}
-                      />
-                      <ReadonlyField
-                        label="Season packs"
-                        value={countLabel(selectedSeason.seasonPackCount, "pack")}
-                      />
-                      {selectedSeason.additionalSelectedSets.length > 0 ? (
-                        <ReadonlyField
-                          label="Additional set packs"
-                          value={countLabel(selectedSeason.secondarySeasonPackCount, "pack")}
-                        />
-                      ) : null}
-                      <ReadonlyField
-                        label="Playoff format"
-                        value={playoffFormatSummary(playoffPlayerCount(selectedSeason))}
-                      />
-                    </dl>
-                  )}
-                </section>
-                </div>
-
-                <div className="psl-upcoming-operations-grid">
-                <SeasonInvitePanel invites={invites} seasonId={selectedSeason.id} />
-
-                <section className="psl-upcoming-schedule-section" aria-label="Upcoming season schedule">
-                  <div className="psl-upcoming-section-heading">
-                    <div className="psl-upcoming-collapsible-heading">
-                      <button
-                        aria-controls={`upcoming-schedule-details-${selectedSeason.id}`}
-                        aria-expanded={!isScheduleCollapsed}
-                        aria-label={isScheduleCollapsed ? "Expand schedule" : "Collapse schedule"}
-                        className="button psl-vault-action-button psl-button-icon psl-upcoming-collapse-button"
-                        onClick={toggleScheduleCollapsed}
-                        type="button"
-                      >
-                        {isScheduleCollapsed ? (
-                          <ChevronRight aria-hidden="true" size={16} />
-                        ) : (
-                          <ChevronDown aria-hidden="true" size={16} />
-                        )}
-                      </button>
-                      <div>
-                        <p className="heading">Pairings</p>
-                        <h4 className="title is-6">Schedule</h4>
-                      </div>
-                    </div>
-                    {/* A published schedule is read-only here. */}
-                    {!isScheduleCollapsed && schedule?.status !== "published" && canWriteSchedule ? (
-                      <button
-                        className="button psl-vault-action-button"
-                        disabled={isScheduleLoading || isScheduleMutating || schedule === null}
-                        onClick={requestShuffleSchedule}
-                        type="button"
-                      >
-                        <Shuffle aria-hidden="true" size={16} />
-                        <span>Shuffle schedule</span>
-                      </button>
-                    ) : null}
-                  </div>
-                  {!isScheduleCollapsed ? (
-                    <div
-                      className="psl-upcoming-schedule-details"
-                      id={`upcoming-schedule-details-${selectedSeason.id}`}
-                    >
-            
-                      {!isScheduleLoading && schedule ? (
-                        <ScheduleWeekTable
-                          disabled={isScheduleMutating}
-                          onPageChange={setSchedulePageIndex}
-                          pageIndex={schedulePageIndex}
-                          weeks={scheduleWeeks}
-                        />
-                      ) : null}
-                      {!isScheduleLoading && hasLoadedSchedule && !schedule ? (
-                        <p>No schedule available.</p>
-                      ) : null}
-                      {!isScheduleLoading && hasLoadedSchedule && !schedule && canGenerateSchedule && canWriteSchedule ? (
-                        <button
-                          className="button psl-vault-action-button"
-                          disabled={isScheduleMutating}
-                          onClick={generateSchedule}
-                          type="button"
-                        >
-                          <CalendarPlus aria-hidden="true" size={16} />
-                          <span>Generate schedule</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
-                </div>
-              </div>
-            ) : null}
-                </div>
-              );
-            })}
-          </div>
-            {filteredSeasons.length > SEASONS_PAGE_SIZE ? (
-              <RowPager
-                noun="season"
-                onPageChange={setSeasonPage}
-                page={currentSeasonPage}
-                pageSize={SEASONS_PAGE_SIZE}
-                total={filteredSeasons.length}
-              />
-            ) : null}
           </>
         ) : null}
       </section>
 
-      {confirmElements}
       <SaveChangesDialog
         error={saveSettingsError}
         isOpen={isSaveDialogOpen}
         isSaving={isSavingSettings}
-        onCancel={() => {
-          setSaveSettingsError(null);
-          setIsSaveDialogOpen(false);
-        }}
+        onCancel={closeSaveDialog}
         onConfirm={() => void confirmSaveEdits()}
         onDiscard={discardEdits}
-        seasonName={selectedSeason?.name ?? ""}
-      />
-      <CancelSeasonDialog
-        error={cancelSeasonError}
-        isCanceling={isCancelingSeason}
-        onBack={() => {
-          focusOpenDialog();
-          setCancelSeasonDialogStep("first");
-        }}
-        onCancel={() => setCancelSeasonDialogStep(null)}
-        onConfirm={() => void confirmCancelSeason()}
-        onContinue={() => {
-          // So a held Enter doesn't press the final confirm, which takes Continue's place.
-          focusOpenDialog();
-          setCancelSeasonDialogStep("final");
-        }}
-        seasonName={selectedSeason?.name ?? ""}
-        step={cancelSeasonDialogStep}
+        seasonName={openSeason?.name ?? ""}
       />
       {/* Last, so Back or a link opens it over the save or cancel dialog (#361). */}
       {leaveWarning}
-    </div>
+    </>
   );
 }
 
 // Every upcoming season, page by page, so the summary and Find season cover them all; the list pages them by 25 (#725).
-async function loadAllUpcomingSeasons(): Promise<SeasonDetail[]> {
+export async function loadAllUpcomingSeasons(): Promise<SeasonDetail[]> {
   const seasons: SeasonDetail[] = [];
   for (;;) {
     const page = await listCommissionerUpcomingSeasons({ limit: 100, offset: seasons.length });
@@ -1012,13 +378,436 @@ async function loadAllUpcomingSeasons(): Promise<SeasonDetail[]> {
   }
 }
 
-// The line under a row's phase: what its publish blockers leave to do, else the Season page's word for a season
-// that hasn't started. "season_already_published" leaves nothing; the page has no Publish (#725).
-function publishStatus(season: SeasonDetail): string {
-  const needs = season.publishBlockers
-    .filter((blocker) => !blocker.startsWith("season_already_"))
-    .map((blocker) => PUBLISH_BLOCKER_NEEDS[blocker] ?? blocker.replaceAll("_", " "));
-  return needs.length > 0 ? `Needs ${new Intl.ListFormat("en-GB").format(needs)}` : "Upcoming";
+// The season with the nearest start date. Shown only with seasons listed, so none means none has a start date (#725).
+function NextSeasonStrip({ seasons }: { seasons: SeasonDetail[] }) {
+  const next = seasons.reduce<SeasonDetail | null>(
+    (current, season) =>
+      season.seasonStartDate && (!current?.seasonStartDate || season.seasonStartDate < current.seasonStartDate)
+        ? season
+        : current,
+    null
+  );
+  return (
+    <dl aria-label="Next season" className="psl-commissioner-strip">
+      <div>
+        <dt>Next to start</dt>
+        <dd>{next?.name ?? "No season has a start date"}</dd>
+      </div>
+      <div>
+        <dt>Starts</dt>
+        <dd>{formatOptionalDate(next?.seasonStartDate ?? null)}</dd>
+      </div>
+      <div>
+        <dt>Seats filled</dt>
+        <dd>
+          {next
+            ? `${next.activeParticipantCount} of ${next.participantLimit} · ${countLabel(next.pendingInviteCount, "pending invite")}`
+            : "—"}
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+function UpcomingSeasonRow({
+  editForm,
+  isDirty,
+  isOpen,
+  onCanceled,
+  onDiscardEdits,
+  onEdit,
+  onInvitesChanged,
+  onSaveEdits,
+  onToggle,
+  season,
+  setError,
+  setNotice
+}: {
+  // Null while the settings are only read.
+  editForm: SeasonSettingsForm | null;
+  isDirty: boolean;
+  isOpen: boolean;
+  onCanceled: (message: string) => void;
+  onDiscardEdits: () => void;
+  onEdit: (form: SeasonSettingsForm) => void;
+  onInvitesChanged: (seasonId: string) => void;
+  onSaveEdits: () => void;
+  onToggle: () => void;
+  season: SeasonDetail;
+  setError: (message: string | null) => void;
+  setNotice: (message: string | null) => void;
+}) {
+  const navigate = useNavigate();
+  const session = useAuthSession();
+  // Undefined until it loads, null when the season has none.
+  const [schedule, setSchedule] = useState<SeasonSchedule | null | undefined>(undefined);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [scheduleReloadKey, setScheduleReloadKey] = useState(0);
+  const invites = useSeasonInvites(isOpen ? season : null, setNotice, setError, onInvitesChanged);
+  const { rememberRoster } = invites;
+  const seasonPath = `/commissioner/seasons/${encodeURIComponent(season.id)}`;
+  const nameId = `upcoming-season-${season.id}`;
+  const needs = publishNeeds(season);
+  const additionalSetCount = season.additionalSelectedSets.length;
+  const statusDetail = needs || (isOpen && !scheduleError && schedule !== undefined ? scheduleStatus(schedule) : null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return undefined;
+    }
+    let isLatest = true;
+    setSchedule(undefined);
+    setScheduleError(null);
+    loadUpcomingSchedule(season.id).then(
+      (loaded) => {
+        if (isLatest) {
+          setSchedule(loaded);
+        }
+      },
+      () => {
+        if (isLatest) {
+          setScheduleError("The schedule couldn't be loaded.");
+        }
+      }
+    );
+    return () => {
+      isLatest = false;
+    };
+  }, [isOpen, scheduleReloadKey, season.id]);
+
+  // When each pending invite expires, and the members' pictures. The panel works without them.
+  useEffect(() => {
+    if (isOpen) {
+      loadSeasonParticipants(season.id).then(rememberRoster, () => undefined);
+    }
+  }, [isOpen, rememberRoster, season.id]);
+
+  return (
+    <li>
+      <div className={`psl-commissioner-queue-row${isOpen ? " is-open" : ""}`}>
+        <button
+          aria-controls={`upcoming-season-details-${season.id}`}
+          aria-describedby={nameId}
+          aria-expanded={isOpen}
+          aria-label={isOpen ? "Collapse upcoming season" : "Expand upcoming season"}
+          className="psl-commissioner-queue-toggle"
+          onClick={onToggle}
+          type="button"
+        >
+          {isOpen ? <ChevronDown aria-hidden="true" size={16} /> : <ChevronRight aria-hidden="true" size={16} />}
+        </button>
+        <div>
+          <span className="psl-commissioner-queue-label">Season</span>{" "}
+          <h3 id={nameId}>{season.name}</h3>
+          <small>
+            {season.selectedSet ? setChoice(season.selectedSet).label : "Not selected"}
+            {additionalSetCount > 0 ? ` + ${countLabel(additionalSetCount, "set")}` : null}
+          </small>
+        </div>
+        <div>
+          <span className="psl-commissioner-queue-label">Regular season</span>{" "}
+          <b className={season.seasonStartDate ? undefined : "is-unset"}>
+            {season.seasonStartDate ? `Starts ${formatMatchDate(season.seasonStartDate)}` : "No start date"}
+          </b>
+          <small>{regularSeasonDates(season)}</small>
+        </div>
+        <div>
+          <span className="psl-commissioner-queue-label">Players</span>{" "}
+          <b>{`${season.activeParticipantCount} / ${season.participantLimit}`}</b>
+          <small>{countLabel(season.pendingInviteCount, "pending invite")}</small>
+        </div>
+        <div>
+          <span className="psl-commissioner-queue-label">Status</span>{" "}
+          <b>{needs ? "Published, setup incomplete" : "Published"}</b>
+          {statusDetail ? <small>{statusDetail}</small> : null}
+        </div>
+        <div className="psl-commissioner-queue-actions">
+          <button
+            aria-label={`Manage season for ${season.name}`}
+            className="button is-small"
+            onClick={() => navigate(`${seasonPath}/manage`)}
+            type="button"
+          >
+            Manage season
+          </button>
+          <button
+            aria-label={`Edit rules for ${season.name}`}
+            className="button is-small"
+            onClick={() => navigate(`${seasonPath}/rules`)}
+            type="button"
+          >
+            Edit rules
+          </button>
+        </div>
+      </div>
+
+      {isOpen ? (
+        <div className="psl-commissioner-queue-body" id={`upcoming-season-details-${season.id}`}>
+          <UpcomingSettings
+            form={editForm}
+            isDirty={isDirty}
+            isScheduled={schedule?.status === "published"}
+            onChange={onEdit}
+            onDiscard={onDiscardEdits}
+            onSave={onSaveEdits}
+            season={season}
+          />
+          <SeasonInvitePanel className="psl-commissioner-subpanel" heading="h4" invites={invites} season={season} />
+          <UpcomingPairings
+            canWrite={canWriteSeasonSchedule(season, session)}
+            error={scheduleError}
+            onChange={setSchedule}
+            onRetry={() => setScheduleReloadKey((key) => key + 1)}
+            schedule={schedule}
+            season={season}
+          />
+          <CancelSeasonZone onCanceled={onCanceled} season={season} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function UpcomingSettings({
+  form,
+  isDirty,
+  isScheduled,
+  onChange,
+  onDiscard,
+  onSave,
+  season
+}: {
+  form: SeasonSettingsForm | null;
+  isDirty: boolean;
+  // A published schedule fixes the dates it was made from and whether the commissioner counts as a member.
+  isScheduled: boolean;
+  onChange: (form: SeasonSettingsForm) => void;
+  onDiscard: () => void;
+  onSave: () => void;
+  season: SeasonDetail;
+}) {
+  const format = playoffFormatSummary(playoffPlayerCount(season));
+
+  // Save changes confirms in the save dialog, where a refused save stays (#361, #725).
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isDirty && !focusWrongDate(event.currentTarget)) {
+      onSave();
+    }
+  }
+
+  const fields = form
+    ? {
+        form,
+        locks: settingsLocks(season, isScheduled),
+        onChange: (patch: Partial<SeasonSettingsForm>) => onChange({ ...form, ...patch })
+      }
+    : null;
+  return (
+    <section aria-labelledby="upcoming-settings-heading" className="psl-commissioner-subpanel">
+      <div className="psl-season-panel-head">
+        <h4 className="psl-season-panel-title" id="upcoming-settings-heading">
+          Settings
+        </h4>
+        {fields ? null : (
+          <button
+            aria-label="Edit settings"
+            className="button is-small psl-season-panel-action"
+            onClick={() => onChange(settingsFormFromSeason(season))}
+            type="button"
+          >
+            Edit
+          </button>
+        )}
+      </div>
+      {fields ? (
+        <form onSubmit={handleSubmit}>
+          <SettingsSection heading="h5" label="Sets">
+            <SetFields {...fields} />
+          </SettingsSection>
+          <SettingsSection heading="h5" label="Calendar">
+            <CalendarFields {...fields} />
+          </SettingsSection>
+          <SettingsSection heading="h5" label="Members, decks and packs">
+            <ParticipantLimitField {...fields} />
+            <CommissionerMemberField {...fields} />
+            <DeckAndPackFields {...fields} season={season} />
+          </SettingsSection>
+          <SettingsSection heading="h5" label="Playoffs">
+            <PlayoffFields {...fields} season={season} />
+          </SettingsSection>
+          <div className="psl-season-panel-foot psl-commissioner-foot is-actions">
+            <div className="psl-commissioner-foot-actions">
+              <button className="button is-small" onClick={onDiscard} type="button">
+                Discard
+              </button>
+              <button className="button is-small is-primary" disabled={!isDirty} type="submit">
+                Save changes
+              </button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <>
+          <SeasonInfoList rows={settingsFacts(season)} />
+          <p className="psl-season-panel-foot">{`Playoffs: ${format.charAt(0).toLowerCase()}${format.slice(1)}`}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function UpcomingPairings({
+  canWrite,
+  error,
+  onChange,
+  onRetry,
+  schedule,
+  season
+}: {
+  // Generate and Shuffle as the server allows them (#728).
+  canWrite: boolean;
+  error: string | null;
+  onChange: (schedule: SeasonSchedule) => void;
+  onRetry: () => void;
+  // Undefined until it loads, null when the season has none.
+  schedule: SeasonSchedule | null | undefined;
+  season: SeasonDetail;
+}) {
+  const [weekId, setWeekId] = useState("");
+  const [isChanging, setIsChanging] = useState(false);
+  const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
+  const weeks = useMemo(() => buildScheduleWeeks(schedule ?? null), [schedule]);
+  const week = weeks.find(({ id }) => id === weekId) ?? weeks[0];
+  const isDraft = schedule?.status === "draft";
+
+  async function change(request: () => Promise<SeasonSchedule>, fallback: string) {
+    setIsChanging(true);
+    try {
+      onChange(await request());
+      setWeekId("");
+    } catch (caught) {
+      throw new Error(safeSeasonError(caught, fallback));
+    } finally {
+      setIsChanging(false);
+    }
+  }
+
+  function generateSchedule() {
+    confirmAction({
+      confirmLabel: "Generate schedule",
+      message: `Generate the schedule for ${season.name}?`,
+      run: () => change(() => generateDraftSchedule(season.id, false), "Schedule could not be generated."),
+      success: "Schedule generated.",
+      title: "Generate schedule"
+    });
+  }
+
+  function shuffleSchedule() {
+    confirmAction({
+      confirmLabel: "Shuffle schedule",
+      danger: true,
+      message: "Replace this draft round robin with a shuffled version?",
+      run: () => change(() => shuffleDraftSchedule(season.id, true), "Schedule could not be shuffled."),
+      success: "Schedule shuffled.",
+      title: "Shuffle schedule"
+    });
+  }
+
+  let body = null;
+  if (error) {
+    body = <LoadError message={error} onRetry={onRetry} />;
+  } else if (schedule === undefined) {
+    body = (
+      <p className="psl-commissioner-state" role="status">
+        Loading schedule…
+      </p>
+    );
+  } else if (schedule === null) {
+    body = (
+      <div className="psl-commissioner-state">
+        <p>
+          No schedule yet.
+          {canWrite ? <small>Generate a draft round robin from the members who joined.</small> : null}
+        </p>
+        {canWrite ? (
+          <button className="button is-small is-primary" disabled={isChanging} onClick={generateSchedule} type="button">
+            Generate schedule
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <section aria-labelledby="upcoming-pairings-heading" className="psl-commissioner-subpanel">
+      {confirmElements}
+      <div className="psl-season-panel-head">
+        <h4 className="psl-season-panel-title" id="upcoming-pairings-heading">
+          Pairings
+        </h4>
+        {error || schedule === undefined ? null : (
+          <p className="psl-season-panel-note">
+            {schedule === null ? "No schedule yet" : isDraft ? "Draft" : "Published"}
+          </p>
+        )}
+      </div>
+      {body}
+      {schedule && !isDraft ? (
+        <div className="psl-commissioner-state">
+          <p>
+            {`Published · ${countLabel(weeks.length, "week")}`}
+            <small>Shown read-only here.</small>
+          </p>
+        </div>
+      ) : null}
+      {schedule && !week ? <p className="psl-commissioner-state">No weeks scheduled.</p> : null}
+      {schedule && week ? (
+        <>
+          <div className="psl-commissioner-pairings-week">
+            <WeekPicker isDisabled={isChanging} onChange={setWeekId} variant="total" week={week} weeks={weeks} />
+          </div>
+          <table
+            aria-label={`Week ${week.roundNumber} pairings`}
+            className="table is-fullwidth psl-season-table is-tight psl-commissioner-pairings"
+          >
+            <tbody>
+              {week.matches.map((match) => (
+                <tr className={match.isBye ? "is-bye" : undefined} key={match.id}>
+                  <td>{formatScheduleMatch(match)}</td>
+                </tr>
+              ))}
+              {week.matches.length === 0 ? (
+                <tr>
+                  <td>No matches this week.</td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </>
+      ) : null}
+      {isDraft && canWrite ? (
+        <div className="psl-season-panel-foot psl-commissioner-foot is-actions">
+          <div className="psl-commissioner-foot-actions">
+            <button
+              className="button is-small is-danger is-outlined"
+              disabled={isChanging}
+              onClick={shuffleSchedule}
+              type="button"
+            >
+              Shuffle schedule
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// The season's draft, else its published schedule, which this page only shows: a season with one must not get a second,
+// unpublishable draft (#725). Null when it has neither.
+async function loadUpcomingSchedule(seasonId: string): Promise<SeasonSchedule | null> {
+  return (await loadOptionalSchedule(seasonId, "draft")) ?? (await loadOptionalSchedule(seasonId, "published"));
 }
 
 async function loadOptionalSchedule(
@@ -1052,24 +841,18 @@ function SaveChangesDialog({
   onDiscard: () => void;
   seasonName: string;
 }) {
-  if (!isOpen) {
-    return null;
-  }
-
   return (
     <ConfirmationDialog
       actions={
         <>
-          <button className="button" disabled={isSaving} onClick={onCancel} type="button">
+          <button className="button is-ghost" disabled={isSaving} onClick={onCancel} type="button">
             Cancel
           </button>
-          <button className="button psl-vault-action-button" disabled={isSaving} onClick={onDiscard} type="button">
-            <RotateCcw aria-hidden="true" size={16} />
-            <span>Discard changes</span>
+          <button className="button" disabled={isSaving} onClick={onDiscard} type="button">
+            Discard changes
           </button>
           <button className="button is-primary" disabled={isSaving} onClick={onConfirm} type="button">
-            <Save aria-hidden="true" size={16} />
-            <span>{isSaving ? "Saving" : "Save changes"}</span>
+            {isSaving ? "Saving" : "Save changes"}
           </button>
         </>
       }
@@ -1091,241 +874,70 @@ function SaveChangesDialog({
   );
 }
 
-function CancelSeasonDialog({
-  error,
-  isCanceling,
-  onBack,
-  onCancel,
-  onConfirm,
-  onContinue,
-  seasonName,
-  step
-}: {
-  error: string | null;
-  isCanceling: boolean;
-  onBack: () => void;
-  onCancel: () => void;
-  onConfirm: () => void;
-  onContinue: () => void;
-  seasonName: string;
-  step: CancelSeasonDialogStep | null;
-}) {
-  if (step === null) {
-    return null;
+// "Needs: start date, playoff dates": what the season's publish blockers leave to do; empty when nothing.
+// "season_already_published" leaves nothing; the page has no Publish (#725).
+function publishNeeds(season: SeasonDetail): string {
+  const needs = season.publishBlockers
+    .filter((blocker) => !blocker.startsWith("season_already_"))
+    .map((blocker) => PUBLISH_BLOCKER_NEEDS[blocker] ?? blocker.replaceAll("_", " "));
+  return needs.length > 0 ? `Needs: ${[...new Set(needs)].join(", ")}` : "";
+}
+
+function scheduleStatus(schedule: SeasonSchedule | null): string {
+  if (schedule === null) {
+    return "Schedule not generated yet";
   }
-
-  const displayName = seasonName || "this season";
-  const isFinalStep = step === "final";
-  const headingId = isFinalStep
-    ? "cancel-upcoming-season-final-dialog-heading"
-    : "cancel-upcoming-season-dialog-heading";
-
-  return (
-    <ConfirmationDialog
-      actions={
-        <>
-          {isFinalStep ? (
-            <button className="button" disabled={isCanceling} onClick={onBack} type="button">
-              Back
-            </button>
-          ) : null}
-          <button className="button" disabled={isCanceling} onClick={onCancel} type="button">
-            Keep season
-          </button>
-          {isFinalStep ? (
-            <button
-              className="button is-danger"
-              disabled={isCanceling}
-              // The second click of a double-click on Continue lands here; it isn't a choice to delete the season.
-              onClick={(event) => event.detail < 2 && onConfirm()}
-              type="button"
-            >
-              <Trash2 aria-hidden="true" size={16} />
-              <span>{isCanceling ? "Canceling" : "Cancel and delete season"}</span>
-            </button>
-          ) : (
-            <button className="button psl-vault-action-button" onClick={onContinue} type="button">
-              Continue
-            </button>
-          )}
-        </>
-      }
-      headingId={headingId}
-      isOpen={step !== null}
-      isPending={isCanceling}
-      onClose={onCancel}
-      title={isFinalStep ? "Cancel Upcoming Season Permanently" : "Cancel Upcoming Season"}
-    >
-      {isFinalStep ? (
-        <>
-          <p>
-            Canceling will delete {displayName}, release all members, and remove outstanding
-            invites.
-          </p>
-          <p>{CANNOT_UNDO}</p>
-          {error ? (
-            <p className="help is-danger" role="alert">
-              {error}
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <p>
-            This will cancel and delete {displayName}. All members and pending invites will be
-            released from this season.
-          </p>
-          <p>Continue only if this upcoming season should be permanently removed.</p>
-        </>
-      )}
-    </ConfirmationDialog>
-  );
+  return schedule.status === "published" ? "Schedule published" : "Draft schedule";
 }
 
-function ReadonlyField({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
-  );
+function seasonSearchText(season: SeasonDetail): string {
+  return [
+    season.name,
+    formatOptionalDate(season.seasonStartDate),
+    formatOptionalDate(season.seasonEndDate),
+    formatLifecyclePhase(season.lifecyclePhase),
+    ...[season.selectedSet, ...season.additionalSelectedSets].map((set) => (set ? setChoice(set).label : "Not selected"))
+  ]
+    .join(" ")
+    .toLowerCase();
 }
 
-function SelectField({
-  help,
-  label,
-  onChange,
-  options,
-  value
-}: {
-  help?: string;
-  label: string;
-  onChange: (value: string) => void;
-  options: Array<string | { label: string; value: string }>;
-  value: string;
-}) {
-  const helpId = useId();
-  return (
-    <label className="field psl-create-season-field">
-      <span className="label">{label}</span>
-      <span className="control">
-        <span className="select is-fullwidth">
-          <select
-            aria-describedby={help ? helpId : undefined}
-            aria-label={label}
-            onChange={(event) => onChange(event.target.value)}
-            value={value}
-          >
-            {options.map((option) => {
-              const optionValue = typeof option === "string" ? option : option.value;
-              const optionLabel = typeof option === "string" ? option : option.label;
-              return (
-                <option key={optionValue || optionLabel} value={optionValue}>
-                  {optionLabel}
-                </option>
-              );
-            })}
-          </select>
-        </span>
-      </span>
-      {/* A span, not a p: a label holds only phrasing content. */}
-      {help ? (
-        <span className="help" id={helpId}>
-          {help}
-        </span>
-      ) : null}
-    </label>
-  );
+function settingsFacts(season: SeasonDetail): SeasonInfoRow[] {
+  return [
+    { label: "Primary deck set", value: season.selectedSet ? setChoice(season.selectedSet).label : "Not selected" },
+    {
+      label: "Week starts on",
+      value: `${season.weekStartDay.charAt(0).toUpperCase()}${season.weekStartDay.slice(1)}`
+    },
+    { label: "Regular season", value: shortDates(season.seasonStartDate, season.seasonEndDate) },
+    { label: "Playoffs", value: shortDates(season.playoffStartDate, season.playoffEndDate) },
+    { label: "Participant limit", value: `${season.participantLimit} members` },
+    { label: "Commissioner plays", value: season.includeCommissionerAsMember ? "Included" : "Excluded" },
+    { label: "Deck minimum size", value: `${season.deckMinimumSize} cards` },
+    {
+      label: "Max copies per card",
+      value: season.maxCopiesPerCard === null ? "Unlimited" : String(season.maxCopiesPerCard)
+    },
+    { label: "Packs", value: `${season.initialPackCount} to start · ${season.seasonPackCount} in season` },
+    ...(season.additionalSelectedSets.length > 0
+      ? [{ label: "Additional set packs", value: countLabel(season.secondarySeasonPackCount, "pack") }]
+      : [])
+  ];
 }
 
-function emptyEditForm(): UpcomingSeasonEditState {
-  return {
-    participantLimit: String(SEASON_SETTING_DEFAULTS.participantLimit),
-    includeCommissionerAsMember: true,
-    deckMinimumSize: String(SEASON_SETTING_DEFAULTS.deckMinimumSize),
-    maxCopiesPerCard: "",
-    initialPackCount: String(SEASON_SETTING_DEFAULTS.initialPackCount),
-    seasonPackCount: String(SEASON_SETTING_DEFAULTS.seasonPackCount),
-    secondarySeasonPackCount: String(SEASON_SETTING_DEFAULTS.secondarySeasonPackCount),
-    playoffSlots: String(SEASON_SETTING_DEFAULTS.playoffSlots)
-  };
+// "Mar 6 – May 1".
+function shortDates(start: string | null, end: string | null): string {
+  if (!start && !end) {
+    return "Not set";
+  }
+  return [start, end].map((date) => (date ? formatShortDate(date) : "Not set")).join(" – ");
 }
 
-function editFormFromSeason(season: SeasonDetail): UpcomingSeasonEditState {
-  return {
-    participantLimit: String(season.participantLimit),
-    includeCommissionerAsMember: season.includeCommissionerAsMember,
-    deckMinimumSize: String(season.deckMinimumSize),
-    maxCopiesPerCard: season.maxCopiesPerCard === null ? "" : String(season.maxCopiesPerCard),
-    initialPackCount: String(season.initialPackCount),
-    seasonPackCount: String(season.seasonPackCount),
-    secondarySeasonPackCount: String(season.secondarySeasonPackCount),
-    playoffSlots: String(season.playoffSlots)
-  };
-}
-
-function toSettingsPayload(
-  season: SeasonDetail,
-  form: UpcomingSeasonEditState
-): SeasonSettingsPayload {
-  return {
-    selectedSetId: season.selectedSetId,
-    secondarySelectedSetId: season.additionalSelectedSetIds[0] ?? null,
-    additionalSelectedSetIds: season.additionalSelectedSetIds,
-    seasonStartDate: season.seasonStartDate,
-    weekStartDay: season.weekStartDay,
-    businessTimezone: season.businessTimezone,
-    seasonEndDate: season.seasonEndDate,
-    playoffStartDate: season.playoffStartDate,
-    playoffEndDate: season.playoffEndDate,
-    playoffSlots: numberField(form.playoffSlots, SEASON_SETTING_DEFAULTS.playoffSlots),
-    participantLimit: numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit),
-    includeCommissionerAsMember: form.includeCommissionerAsMember,
-    deckMinimumSize: numberField(form.deckMinimumSize, SEASON_SETTING_DEFAULTS.deckMinimumSize),
-    initialPackCount: numberField(form.initialPackCount, SEASON_SETTING_DEFAULTS.initialPackCount, 0),
-    seasonPackCount: numberField(form.seasonPackCount, SEASON_SETTING_DEFAULTS.seasonPackCount, 0),
-    secondarySeasonPackCount:
-      season.additionalSelectedSets.length > 0
-        ? numberField(form.secondarySeasonPackCount, SEASON_SETTING_DEFAULTS.secondarySeasonPackCount, 0)
-        : 0,
-    maxCopiesPerCard: form.maxCopiesPerCard.trim() ? numberField(form.maxCopiesPerCard, 1) : null
-  };
-}
-
-function participantFraction(season: SeasonDetail): string {
-  return `${season.activeParticipantCount}/${season.participantLimit}`;
-}
-
-function buildUpcomingQueueStats(seasons: SeasonDetail[]): {
-  nextSeasonName: string;
-  nextStartLabel: string;
-  participantTotal: string;
-} {
-  const datedSeasons = seasons.filter((season) => season.seasonStartDate !== null);
-  const nextSeason = datedSeasons.reduce<SeasonDetail | null>((current, season) => {
-    if (current === null || season.seasonStartDate! < current.seasonStartDate!) {
-      return season;
-    }
-    return current;
-  }, null);
-
-  // Shown only with seasons listed, so no next season means none has a start date (#725).
-  return {
-    nextSeasonName: nextSeason?.name ?? "No season has a start date",
-    nextStartLabel: nextSeason ? formatOptionalDate(nextSeason.seasonStartDate) : "Not set",
-    participantTotal: nextSeason ? participantFraction(nextSeason) : "—"
-  };
-}
-
-function setLabel(set: SeasonDetail["selectedSet"]): string {
-  return set ? `${set.name} (${set.code.toUpperCase()})` : "Not selected";
-}
-
-
-function formatWeekDay(value: WeekDay): string {
-  return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
-}
-
-function range(start: number, end: number): string[] {
-  return Array.from({ length: end - start + 1 }, (_, index) => String(start + index));
+// "Mar 6 – May 1, 2027", with both years when the season crosses one.
+function regularSeasonDates({ seasonEndDate: end, seasonStartDate: start }: SeasonDetail): string {
+  if (!start || !end) {
+    return start ? "End date not set" : end ? `Ends ${formatShortDate(end)}, ${end.slice(0, 4)}` : "Dates not set";
+  }
+  const startYear = start.slice(0, 4) === end.slice(0, 4) ? "" : `, ${start.slice(0, 4)}`;
+  return `${formatShortDate(start)}${startYear} – ${formatShortDate(end)}, ${end.slice(0, 4)}`;
 }

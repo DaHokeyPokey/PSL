@@ -194,6 +194,11 @@ export function formatShortDate(value: string): string {
   return formatCalendarDate(value, SHORT_DATE);
 }
 
+// The seven days of a week from its start date: "Dec 5 – Dec 11".
+export function formatWeekDates(start: string | null): string {
+  return start ? `${formatShortDate(start)} – ${formatShortDate(addDays(start, 6))}` : "Date TBD";
+}
+
 // A date that may be unset; every page says "Not set" unless it has its own word, such as "TBD" (#461).
 export function formatOptionalDate(value: string | null, unset = "Not set"): string {
   return value ? formatDate(value) : unset;
