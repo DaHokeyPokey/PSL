@@ -1175,13 +1175,13 @@ describe("Admin portal routes", () => {
     async function assign() {
       askToAssign();
       await fireConfirmStep("Assign role");
-      await screen.findByText("Role assigned to member21.");
+      await screen.findByText(`Role assigned to ${last}.`);
     }
 
     async function remove() {
       fireEvent.click(row(last).getByRole("button", { name: `Remove Scorekeeper from ${last}` }));
       await fireConfirmStep("Remove role");
-      await screen.findByText("Role removed from member21.");
+      await screen.findByText(`Role removed from ${last}.`);
     }
 
     async function deleteInvite() {
@@ -1258,12 +1258,12 @@ describe("Admin portal routes", () => {
       await screen.findByText("Page 1 of 1 · 3 members");
 
       await fireConfirmStep("Assign role");
-      await screen.findByText("Role assigned to member21.");
+      await screen.findByText(`Role assigned to ${last}.`);
 
       expect(server.searches).toEqual([null, "member2", "member2"]);
     });
 
-    // Runs `text` as a search that answers `searchAnswer` only after a role is assigned to member21, then the reload.
+    // Runs `text` as a search that answers `searchAnswer` only after a role is assigned to the invite, then the reload.
     async function assignWhileSearching(
       server: Awaited<ReturnType<typeof serveMembers>>,
       text: string,
@@ -1287,7 +1287,7 @@ describe("Admin portal routes", () => {
       await waitFor(() => expect(screen.queryByText("Loading Admin members…")).toBeNull());
       await waitFor(() => expect(server.searches).toHaveLength(asked + 2));
       reload.resolve(listed(server.members, server.searches[asked + 1]));
-      await screen.findByText("Role assigned to member21.");
+      await screen.findByText(`Role assigned to ${last}.`);
     }
 
     it("keeps the results of a search that was still running when a role was assigned", async () => {

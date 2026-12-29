@@ -68,9 +68,10 @@ export function AdminPortalPage() {
       return undefined;
     }
     let isMounted = true;
+    // A section's own report is the fresher one, so a background hint only fills a value not reported yet.
     const report = (hint: AdminRailHints) => {
       if (isMounted) {
-        reportHint(hint);
+        setHints((current) => ({ ...hint, ...current }));
       }
     };
     const hintLoads: Partial<Record<AdminSectionId, () => Promise<void>>> = {
@@ -91,7 +92,7 @@ export function AdminPortalPage() {
     return () => {
       isMounted = false;
     };
-  }, [isUnknownSection, reportHint, user]);
+  }, [isUnknownSection, user]);
 
   if (isUnknownSection) {
     return <Navigate replace to="/admin" />;

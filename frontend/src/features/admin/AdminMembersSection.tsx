@@ -248,12 +248,12 @@ export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionPro
     setError(null);
     confirmAction({
       confirmLabel: "Assign role",
-      message: `Assign ${role.displayName} to ${member.username}? This may immediately change which Admin or Commissioner surfaces this member can access.`,
+      message: `Assign ${role.displayName} to ${memberName(member)}? This may immediately change which Admin or Commissioner surfaces this member can access.`,
       run: () =>
         mutate(ROLE_CHANGE_ERROR, () => grantAdminMemberRole(member.id, role.slug), async () => {
           await reloadMembers();
           next?.();
-          return `Role assigned to ${member.username}.`;
+          return `Role assigned to ${memberName(member)}.`;
         }),
       title: "Assign member role"
     });
@@ -264,7 +264,7 @@ export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionPro
     confirmAction({
       confirmLabel: "Remove role",
       danger: true,
-      message: `Remove ${roleSlug} from ${member.username}? Their access may change immediately.`,
+      message: `Remove ${roleSlug} from ${memberName(member)}? Their access may change immediately.`,
       run: () =>
         mutate(ROLE_CHANGE_ERROR, () => revokeAdminMemberRole(member.id, roleSlug), async () => {
           await reloadMembers();
@@ -273,7 +273,7 @@ export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionPro
           } else {
             queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
           }
-          return `Role removed from ${member.username}.`;
+          return `Role removed from ${memberName(member)}.`;
         }),
       title: "Remove member role"
     });
@@ -325,8 +325,7 @@ export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionPro
   function memberParts(member: AdminMemberSummary) {
     const isOpen = openAccessIds.has(member.id);
     const isEditing = editingMemberId === member.id;
-    // A pending invite has a random username, so its email is what identifies it.
-    const name = member.pendingInvite ? member.inviteEmail ?? member.username : member.username;
+    const name = memberName(member);
     return {
       accessToggle: (className: string) => (
         <button
@@ -405,7 +404,7 @@ export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionPro
                 type="button"
                 {...readOnlyProps}
               >
-                {roleName}
+                <span className="psl-admin-chip-name">{roleName}</span>
                 <X aria-hidden="true" size={11} />
               </button>
             ) : (
@@ -830,6 +829,11 @@ export function buildMemberPermissionTree(
         (nodeOrder.get(first) ?? 0) - (nodeOrder.get(second) ?? 0) || first.label.localeCompare(second.label)
     )
   }));
+}
+
+// A pending invite has a random username, so its email is what identifies it.
+function memberName(member: AdminMemberSummary): string {
+  return member.pendingInvite ? member.inviteEmail ?? member.username : member.username;
 }
 
 function memberStatusTone(status: string): string {

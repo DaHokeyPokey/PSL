@@ -2,7 +2,7 @@ import { MemoryDataRouter } from "../dataRouter";
 import { findLeaveDialog, findStepDialog, fireConfirmStep } from "../confirmStep";
 import { browserCascadedValue, cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT, shownText } from "../cssCascade";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router-dom";
 
 import { AppRoutes } from "../../src/routes/AppRoutes";
@@ -309,6 +309,30 @@ describe("Admin portal redesign (#712)", () => {
     expect(initials("picard")).toMatch(/>\s*JE\s*<\/text>/);
   });
 
+  it("wraps a long role name inside its chip, which keeps its remove X (M3)", async () => {
+    const long = "Regional championship scorekeepers and league operations assistants for the 2027 season";
+    serveAdmin((url) =>
+      url.endsWith("/admin/rbac/roles")
+        ? jsonResponse({ roles: [...ROLES, role("regional", long)] })
+        : url.includes("/admin/members")
+          ? jsonResponse({
+              items: [member("riker", { roles: ["regional", "member"] })],
+              pagination: { has_more: false, limit: 100, offset: 0 }
+            })
+          : undefined
+    );
+    renderAt("/admin");
+
+    const chip = await screen.findByRole("button", { name: `Remove ${long} from riker` });
+    expect(cascadedValue(chip, "max-width")).toBe("12rem");
+    const name = chip.querySelector(".psl-admin-chip-name") as HTMLElement;
+    expect(name.textContent).toBe(long);
+    expect(cascadedValue(name, "white-space")).toBe("normal");
+    expect(cascadedValue(name, "overflow-wrap")).toBe("break-word");
+    expect(cascadedValue(name, "min-width")).toBe("0");
+    expect(cascadedValue(chip.querySelector("svg") as Element, "flex")).toBe("none");
+  });
+
   it("lists members in fixed columns: names, status, role names, access and last sign-in", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-28T19:00:00Z"));
@@ -412,6 +436,49 @@ describe("Admin portal redesign (#712)", () => {
     expect(writes).toEqual([`assign ${JSON.stringify({ role_slug: "scorekeeper" })}`, "remove commissioner"]);
   });
 
+  it("names a pending invite by its email in the role confirms and toasts, and changes it by its ID (M1)", async () => {
+    const writes: string[] = [];
+    const invite = { ...MEMBERS[3], roles: ["commissioner", "member"] };
+    serveAdmin((url, init) => {
+      if (init?.method === "POST" && url.endsWith(`/admin/members/${invite.id}/roles`)) {
+        writes.push(`assign ${String(init.body)}`);
+        return jsonResponse({ user_id: invite.id, roles: ["commissioner", "member", "scorekeeper"] });
+      }
+      if (init?.method === "DELETE" && url.endsWith(`/admin/members/${invite.id}/roles/commissioner`)) {
+        writes.push("remove commissioner");
+        return jsonResponse({ user_id: invite.id, roles: ["member"] });
+      }
+      if (url.includes("/admin/members")) {
+        return jsonResponse({ items: [...MEMBERS.slice(0, 3), invite], pagination: { has_more: false, limit: 100, offset: 0 } });
+      }
+      return undefined;
+    });
+    renderAt("/admin");
+
+    fireEvent.click(
+      await within(await waitFor(() => rowOf("yar@example.com"))).findByRole("button", {
+        name: "Edit roles for yar@example.com"
+      })
+    );
+    const popover = screen.getByRole("dialog", { name: "Roles for yar@example.com" });
+    fireEvent.click(within(popover).getByRole("checkbox", { name: /Scorekeeper/ }));
+    fireEvent.click(within(popover).getByRole("button", { name: "Save" }));
+    expect(within(await findStepDialog("Assign role")).getByText(/^Assign Scorekeeper to yar@example\.com\?/)).toBeTruthy();
+    await fireConfirmStep("Assign role");
+    expect(await screen.findByText("Role assigned to yar@example.com.")).toBeTruthy();
+
+    fireEvent.click(within(rowOf("yar@example.com")).getByRole("button", { name: "Remove Commissioner from yar@example.com" }));
+    expect(
+      within(await findStepDialog("Remove role")).getByText(
+        "Remove commissioner from yar@example.com? Their access may change immediately."
+      )
+    ).toBeTruthy();
+    await fireConfirmStep("Remove role");
+    expect(await screen.findByText("Role removed from yar@example.com.")).toBeTruthy();
+    expect(writes).toEqual([`assign ${JSON.stringify({ role_slug: "scorekeeper" })}`, "remove commissioner"]);
+    expect(screen.queryByText(/invite_0123456789abcdef/)).toBeNull();
+  });
+
   it("asks before leaving Members with a typed invite email", async () => {
     serveAdmin();
     renderAt("/admin");
@@ -474,6 +541,58 @@ describe("Admin portal redesign (#712)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Granted" }));
     expect(within(grid).queryByText("Season Overview")).toBeNull();
     expect(within(grid).getByText("Standings")).toBeTruthy();
+  });
+
+  it("finds an admin-only module from the Module filter and the search, and says it can't be granted (L1)", async () => {
+    serveAdmin();
+    renderAt("/admin/roles-permissions");
+    fireEvent.click(await screen.findByRole("button", { name: /^Commissioner/ }));
+    await screen.findByRole("table");
+    const note = () => screen.queryByText(/Only the Admin role holds these; they can't be granted\./)?.textContent ?? null;
+    const noMatch = () => screen.queryByText("No permissions match the current filters.");
+    const granted = (isOn: boolean) => fireEvent.click(screen.getByRole("button", { name: isOn ? "Granted" : "All" }));
+
+    fireEvent.change(screen.getByLabelText("Module"), { target: { value: "audit" } });
+    expect(note()).toBe("Admin only: Website logs. Only the Admin role holds these; they can't be granted.");
+    expect(noMatch()).toBeNull();
+    granted(true);
+    expect(note()).toBeNull();
+    expect(noMatch()).toBeTruthy();
+    granted(false);
+    fireEvent.change(screen.getByLabelText("Module"), { target: { value: "" } });
+
+    fireEvent.change(screen.getByLabelText("Search permissions"), { target: { value: "role_management" } });
+    expect(note()).toBe("Admin only: Role Management. Only the Admin role holds these; they can't be granted.");
+    expect(within(screen.getByRole("table")).queryByText("Season Overview")).toBeNull();
+    expect(noMatch()).toBeNull();
+    granted(true);
+    expect(note()).toBeNull();
+    expect(noMatch()).toBeTruthy();
+
+    granted(false);
+    fireEvent.change(screen.getByLabelText("Search permissions"), { target: { value: "" } });
+    expect(note()).toBe("Admin only: Website logs, Role Management. Only the Admin role holds these; they can't be granted.");
+    expect(within(screen.getByRole("table")).getByText("Season Overview")).toBeTruthy();
+    expect(noMatch()).toBeNull();
+  });
+
+  it("names what includes a box: All for a module's wildcard, Write for Read (L2)", async () => {
+    serveAdmin((url) =>
+      url.endsWith("/admin/rbac/roles")
+        ? jsonResponse({
+            roles: [...ROLES, role("wildcard", "Wildcard", { permissions: ["season_overview.*", "standings.write"] })]
+          })
+        : undefined
+    );
+    renderAt("/admin/roles-permissions");
+    fireEvent.click(await screen.findByRole("button", { name: /^Wildcard/ }));
+    const grid = await screen.findByRole("table");
+
+    expect(within(grid).getByRole("img", { name: "Season Overview Read: included by All" })).toBeTruthy();
+    expect(within(grid).getByRole("img", { name: "Season Overview Write: included by All" })).toBeTruthy();
+    expect(within(grid).getByRole("img", { name: "Standings Read: included by Write" })).toBeTruthy();
+    expect(within(grid).getByRole("button", { name: "Standings Write" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("included by Write or All")).toBeTruthy();
   });
 
   it("shows a protected role's grid read-only under one note", async () => {
@@ -556,6 +675,36 @@ describe("Admin portal redesign (#712)", () => {
     const tiles = Array.from(document.querySelectorAll(".psl-admin-tile"));
     expect(tiles[0].textContent).toContain("Connection");
     expect(tiles[0].querySelector(".psl-admin-dot.is-bad")).toBeTruthy();
+  });
+
+  it("keeps Health's own report on the rail when the older background check answers after it (L3)", async () => {
+    let answerBackground: (response: Response) => void = () => undefined;
+    let healthCalls = 0;
+    serveAdmin((url) => {
+      if (!url.includes("/admin/health")) {
+        return undefined;
+      }
+      healthCalls += 1;
+      return healthCalls === 1
+        ? new Promise<Response>((resolve) => {
+            answerBackground = resolve;
+          })
+        : jsonResponse({ ...HEALTH, overall_status: "degraded" });
+    });
+    renderAt("/admin");
+
+    const rail = await screen.findByRole("navigation", { name: "Admin portal sections" });
+    await waitFor(() => expect(healthCalls).toBe(1));
+    fireEvent.click(within(rail).getByRole("link", { name: /Database health/ }));
+    const dot = () => within(rail).getByRole("link", { name: /Database health/ }).querySelector(".psl-admin-dot");
+    await waitFor(() => expect(dot()?.className).toBe("psl-admin-dot is-warn"));
+    expect(healthCalls).toBe(2);
+
+    await act(async () => {
+      answerBackground(jsonResponse(HEALTH));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(dot()?.className).toBe("psl-admin-dot is-warn");
   });
 
   it("shows each log entry's plain action and code, who did it, and its details inline or on demand", async () => {
@@ -653,6 +802,51 @@ describe("Admin portal redesign (#712)", () => {
       fireEvent.change(picker, { target: { value: "commissioner" } });
       expect(shownText(screen.getByRole("columnheader", { name: "Read" }), PHONE_VIEWPORT)).toBe("R");
       expect(screen.getByRole("button", { name: "New role" })).toBeTruthy();
+    });
+
+    const noRoleShown = [
+      [
+        "the permissions fail to load",
+        (url: string) =>
+          url.includes("/admin/rbac/permissions")
+            ? jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 })
+            : undefined
+      ],
+      ["no role exists", (url: string) => (url.endsWith("/admin/rbac/roles") ? jsonResponse({ roles: [] }) : undefined)]
+    ] as const;
+
+    it.each(noRoleShown)("still creates a role when %s (M2)", async (_name, route) => {
+      onPhone();
+      serveAdmin((url, init) =>
+        init?.method === "POST" && url.endsWith("/admin/rbac/roles")
+          ? jsonResponse({ role: role("umpire", "Umpire") })
+          : route(url)
+      );
+      renderAt("/admin/roles-permissions");
+
+      fireEvent.click(await screen.findByRole("button", { name: "New role" }));
+      fireEvent.change(screen.getByLabelText("Role slug"), { target: { value: "umpire" } });
+      fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Umpire" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+      await fireConfirmStep(/^Create role$/);
+      expect(await screen.findByText("Role Umpire created.")).toBeTruthy();
+      expect(screen.getByLabelText<HTMLSelectElement>("Role").value).toBe("umpire");
+    });
+
+    it.each(noRoleShown)("shows a reader New role, off with its reason, when %s (M2)", async (_name, route) => {
+      onPhone();
+      serveAdmin((url) =>
+        url.includes("/auth/me")
+          ? jsonResponse({ user: { ...ADMIN_USER.user, roles: ["member"], permissions: ["role_management.read"] } })
+          : route(url)
+      );
+      renderAt("/admin/roles-permissions");
+
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name: "New role" });
+      expect(button.disabled).toBe(true);
+      expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toContain(
+        "You can view roles but not change them."
+      );
     });
 
     it("turns the rail into a row of short chips that never pushes the page sideways", async () => {
@@ -785,10 +979,16 @@ describe("Admin portal redesign (#712)", () => {
       renderAt("/admin/roles-permissions");
 
       const strip = (await screen.findByText("Slug")).closest("dl") as HTMLElement;
-      expect(strip.className).toBe("psl-stat-strip is-nowrap");
+      expect(strip.className).toBe("psl-stat-strip");
       expect(cascadedValue(strip, "grid-template-columns")).toBe("repeat(3, minmax(0, 1fr))");
-      // Admin's figures stay on one line, as the mockup's .strip b.
-      expect(cascadedValue(strip.querySelector("dd") as HTMLElement, "white-space")).toBe("nowrap");
+      // A long slug wraps inside its cell, as the strip's other values do (M3).
+      const slug = strip.querySelector("dd") as HTMLElement;
+      expect(cascadedValue(slug, "white-space")).toBeUndefined();
+      expect(cascadedValue(slug, "overflow-wrap")).toBe("anywhere");
+      // On phones the cells give up half their right padding, so "commissioner" still fits on one line at 390px.
+      const cell = slug.parentElement as HTMLElement;
+      expect(cascadedValue(cell, ["padding", "padding-right"])).toBe("0.75rem 1rem");
+      expect(cascadedValue(cell, ["padding", "padding-right"], [], PHONE_VIEWPORT)).toBe("0.5rem");
       const page = strip.closest(".psl-admin-page") as HTMLElement;
       expect(page.classList.contains("psl-portal-page")).toBe(true);
       expect(cascadedValue(page, "line-height")).toBe("normal");

@@ -2876,11 +2876,6 @@ button.psl-season-seat {
   color: var(--psl-warning-text);
 }
 
-/* The Admin mockup's figures stay on one line (.strip b). */
-.psl-stat-strip.is-nowrap dd {
-  white-space: nowrap;
-}
-
 /* .misslist: what is done, what is missing with a way to it, and what is only good to know. */
 .psl-commissioner-content .psl-commissioner-checks {
   display: flex;
@@ -7595,6 +7590,8 @@ button.psl-season-seat {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  /* A length, not 100%: it also bounds the width a long chip asks of the Members table's column. */
+  max-width: 12rem;
   min-height: 1.5rem;
   padding: 0 0.5625rem;
   border: 1px solid var(--border-color-strong);
@@ -7603,6 +7600,14 @@ button.psl-season-seat {
   color: var(--psl-text);
   font-size: 0.78125rem;
   white-space: nowrap;
+}
+
+/* A role's name can be 120 characters: a long one wraps inside its chip, beside the X. break-word, not anywhere,
+   so a normal name still asks the table for its whole width. */
+.psl-admin-chip-name {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .psl-admin-chip.is-admin {
@@ -7616,6 +7621,7 @@ button.psl-season-seat {
 }
 
 .psl-admin-chip.is-removable svg {
+  flex: none;
   color: var(--psl-text-muted);
 }
 
@@ -7694,6 +7700,8 @@ button.psl-season-seat {
   box-shadow: 0 18px 40px var(--shadow-color);
   text-align: left;
   white-space: normal;
+  /* A role's name or an invite's email can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .psl-admin-popover h5 {
@@ -7813,6 +7821,13 @@ button.psl-season-seat {
   cursor: pointer;
   font: inherit;
   text-align: left;
+  /* A role's name (120 characters) and slug (80) can be one long word. */
+  overflow-wrap: anywhere;
+}
+
+/* A long name stays clear of the card's delete button. */
+.psl-admin-role-card:has(.psl-admin-role-delete) .psl-admin-role-select {
+  padding-right: 2.25rem;
 }
 
 .psl-admin-role-select b {
@@ -7847,6 +7862,12 @@ button.psl-season-seat {
 .psl-admin-role-head {
   align-items: flex-start;
   gap: 6px 12px;
+}
+
+/* The role's name and description: a long one wraps beside the state chip. */
+.psl-admin-role-head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .psl-admin-role-description {
@@ -15164,6 +15185,11 @@ html:has(.psl-viewer-window.has-own-header) {
 
   .psl-admin-role-picker select {
     width: 100%;
+  }
+
+  /* A role's figures wrap a long slug; half the right padding keeps "commissioner" on one line at 390px. */
+  .psl-admin-role-detail .psl-stat-strip > div {
+    padding-right: 0.5rem;
   }
 
   /* Edit roles and New role open as sheets from the bottom (#713). */

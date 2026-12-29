@@ -237,6 +237,17 @@ export function AdminRolesSection({ canWrite, onHint }: { canWrite: boolean; onH
       {isPhone ? <Plus aria-hidden="true" size={16} /> : "+ New role"}
     </button>
   );
+  const roleList = (
+    <RoleList
+      hasLoaded={hasLoaded}
+      newRoleButton={newRoleButton}
+      onDelete={deleteRole}
+      onSelect={setSelectedRoleSlug}
+      readOnlyProps={readOnlyProps}
+      roles={roles}
+      selectedRoleSlug={selectedRole?.slug ?? ""}
+    />
+  );
 
   return (
     <div className="psl-admin-section-stack">
@@ -257,17 +268,7 @@ export function AdminRolesSection({ canWrite, onHint }: { canWrite: boolean; onH
         <div className="psl-admin-roles">
           {isPhone && !isCreateOpen ? null : (
             <div className="psl-admin-column">
-              {isPhone ? null : (
-                <RoleList
-                  hasLoaded={hasLoaded}
-                  newRoleButton={newRoleButton}
-                  onDelete={deleteRole}
-                  onSelect={setSelectedRoleSlug}
-                  readOnlyProps={readOnlyProps}
-                  roles={roles}
-                  selectedRoleSlug={selectedRole?.slug ?? ""}
-                />
-              )}
+              {isPhone ? null : roleList}
               {isCreateOpen ? (
                 <article className="box psl-season-panel psl-admin-sheet">
                   <div className="psl-season-panel-head">
@@ -307,7 +308,10 @@ export function AdminRolesSection({ canWrite, onHint }: { canWrite: boolean; onH
             </div>
           )}
           {selectedRole === null ? (
-            hasLoaded ? (
+            // A phone keeps New role in the detail's head; with no role to show, the list holds it.
+            isPhone && !isCreateOpen ? (
+              roleList
+            ) : hasLoaded ? (
               <article className="box psl-season-panel">
                 <p className="psl-season-empty">
                   {roles.length === 0 ? "No roles returned." : "Select or create a role to manage permissions."}
@@ -448,20 +452,18 @@ function RoleDetail({
   const held = new Set(role.permissions);
   const modules = useMemo(() => groupPermissionsByModule(permissions), [permissions]);
   const query = permissionQuery.trim().toLowerCase();
-  const isFiltered = query !== "" || moduleFilter !== "" || grantedOnly;
   const holdsAny = (modulePermissions: AdminPermission[]) =>
     modulePermissions.some((permission) => held.has(permission.permissionKey));
   // Modules only the Admin role can hold go on one line, unless this role holds one of them.
   const isAdminOnly = (modulePermissions: AdminPermission[]) =>
     modulePermissions.every((permission) => permission.isAdminOnly) && !holdsAny(modulePermissions);
-  const rows = modules.filter(
-    ([moduleName, modulePermissions]) =>
-      !isAdminOnly(modulePermissions) &&
-      (!moduleFilter || moduleName === moduleFilter) &&
-      (!grantedOnly || holdsAny(modulePermissions)) &&
-      (!query || modulePermissions.some((permission) => permissionMatches(permission, query)))
-  );
-  const adminOnlyModules = modules.filter(([, modulePermissions]) => isAdminOnly(modulePermissions));
+  const isShown = ([moduleName, modulePermissions]: [string, AdminPermission[]]) =>
+    (!moduleFilter || moduleName === moduleFilter) &&
+    (!grantedOnly || holdsAny(modulePermissions)) &&
+    (!query || modulePermissions.some((permission) => permissionMatches(permission, query)));
+  const rows = modules.filter((entry) => !isAdminOnly(entry[1]) && isShown(entry));
+  // The same filters pick the admin-only line's modules, so a filter that finds one says why it can't be granted.
+  const adminOnlyModules = modules.filter((entry) => isAdminOnly(entry[1]) && isShown(entry));
   const roleState = role.deletedAt !== null ? "Deleted" : roleIsLocked ? "Protected" : "Editable";
   const canChange = !roleIsLocked && !readOnlyProps.disabled && !isMutating;
   const boxReason = lockedReason ? lockedReasonId : readOnlyProps["aria-describedby"];
@@ -506,7 +508,7 @@ function RoleDetail({
       </div>
       {lockedReason ? <DisabledReason id={lockedReasonId} reason={lockedReason} /> : null}
 
-      <dl className="psl-stat-strip is-nowrap">
+      <dl className="psl-stat-strip">
         <div>
           <dt>Slug</dt>
           <dd>{role.slug}</dd>
@@ -561,10 +563,10 @@ function RoleDetail({
       </div>
 
       {/* No modules at all means the permissions never loaded, not that the filters hide them. */}
-      {modules.length > 0 && rows.length === 0 && (isFiltered || adminOnlyModules.length === 0) ? (
+      {modules.length > 0 && rows.length === 0 && adminOnlyModules.length === 0 ? (
         <p className="psl-season-empty">No permissions match the current filters.</p>
       ) : null}
-      {rows.length > 0 || (!isFiltered && adminOnlyModules.length > 0) ? (
+      {rows.length > 0 || adminOnlyModules.length > 0 ? (
         <table className="psl-admin-grid">
           <thead>
             <tr>
@@ -605,10 +607,11 @@ function RoleDetail({
                       </td>
                     );
                   }
-                  if (isIncluded(held, moduleName, column.action)) {
+                  const source = includedBy(held, moduleName, column.action);
+                  if (source) {
                     return (
                       <td key={column.action}>
-                        <span aria-label={`${name}: included by Write`} className="psl-admin-grid-box is-included" role="img">
+                        <span aria-label={`${name}: included by ${source}`} className="psl-admin-grid-box is-included" role="img">
                           <span aria-hidden="true">✓</span>
                         </span>
                       </td>
@@ -642,7 +645,7 @@ function RoleDetail({
                 })}
               </tr>
             ))}
-            {!isFiltered && adminOnlyModules.length > 0 ? (
+            {adminOnlyModules.length > 0 ? (
               <tr>
                 <td className="is-left psl-admin-grid-note" colSpan={4}>
                   <b>Admin only:</b>{" "}
@@ -657,7 +660,7 @@ function RoleDetail({
         <span className="psl-admin-grid-box is-on">✓</span>
         <span>granted</span>
         <span className="psl-admin-grid-box is-included">✓</span>
-        <span>included by Write</span>
+        <span>included by Write or All</span>
         <span className="psl-admin-grid-box" />
         <span>not granted: click to grant</span>
         <span className="psl-admin-grid-box is-none">—</span>
@@ -686,12 +689,13 @@ function RoleFlagList({ role }: { role: AdminRole }) {
   );
 }
 
-// Write includes Read, and a module's wildcard includes both, as the server counts them.
-function isIncluded(held: Set<string>, moduleName: string, action: string): boolean {
-  return (
-    (action === "read" && held.has(`${moduleName}.write`)) ||
-    (action !== "*" && held.has(`${moduleName}.*`))
-  );
+// What includes a box the role doesn't hold itself: a module's wildcard (All) includes Read and Write, and Write
+// includes Read, as the server counts them.
+function includedBy(held: Set<string>, moduleName: string, action: string): "All" | "Write" | null {
+  if (action !== "*" && held.has(`${moduleName}.*`)) {
+    return "All";
+  }
+  return action === "read" && held.has(`${moduleName}.write`) ? "Write" : null;
 }
 
 function permissionMatches(permission: AdminPermission, query: string): boolean {
