@@ -1307,6 +1307,30 @@ function renderAt(path: string, onPathChange?: PathChangeHandler) {
   );
 }
 
+// renderAt with a stand-in for a link or a history entry: goTo(path) navigates in place, so a page that stays on
+// the route stays mounted.
+function renderWithNavigation(path: string, onPathChange?: PathChangeHandler): (nextPath: string) => void {
+  let navigateTo: (nextPath: string) => void = () => undefined;
+  function NavigationHandle() {
+    const navigate = useNavigate();
+    navigateTo = (nextPath) => void navigate(nextPath);
+    return null;
+  }
+  render(
+    <MemoryDataRouter initialEntries={[path]}>
+      <NavigationHandle />
+      {onPathChange ? <PathRecorder onPathChange={onPathChange} /> : null}
+      <AppRoutes />
+    </MemoryDataRouter>
+  );
+  return (nextPath) => act(() => navigateTo(nextPath));
+}
+
+// The same fixture for season-2, with its own card or deck name, so one season's data can't pass for the other's.
+function forSeasonTwo(envelope: unknown, name: string, seasonTwoName: string): unknown {
+  return JSON.parse(JSON.stringify(envelope).replaceAll("season-1", "season-2").replaceAll(name, seasonTwoName));
+}
+
 type PathChangeHandler = (path: string, navigationType: NavigationType) => void;
 
 function PathRecorder({ onPathChange }: { onPathChange: PathChangeHandler }) {
@@ -3142,28 +3166,10 @@ describe("season routes", () => {
     expect(screen.queryByRole("region", { name: "Season decks" })).toBeNull();
   });
 
-  // Renders the season workspace with a stand-in for a link to it or a history entry: goTo(path) navigates
-  // in place, so the workspace stays mounted.
-  function renderWorkspace(path: string): (nextPath: string) => void {
-    let navigateTo: (nextPath: string) => void = () => undefined;
-    function NavigationHandle() {
-      const navigate = useNavigate();
-      navigateTo = (nextPath) => void navigate(nextPath);
-      return null;
-    }
-    render(
-      <MemoryDataRouter initialEntries={[path]}>
-        <NavigationHandle />
-        <AppRoutes />
-      </MemoryDataRouter>
-    );
-    return (nextPath) => act(() => navigateTo(nextPath));
-  }
-
   it("opens the module a link asks for while the workspace stays open", async () => {
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
 
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=pool");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=pool");
     const leftPane = await findWorkspacePane("left");
     await expectPaneShows(leftPane, "Season pool");
     goTo("/seasons/season-1/season-vault-deck-builder?open=decks");
@@ -3203,7 +3209,7 @@ describe("season routes", () => {
     const user = userEvent.setup();
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
 
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=pool");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=pool");
     const leftPane = await findWorkspacePane("left");
     await expectPaneShows(leftPane, "Season pool");
     // The player switches the pool's pane to the decks by its tab and opens one; the address still says ?open=pool.
@@ -3221,7 +3227,7 @@ describe("season routes", () => {
     const user = userEvent.setup();
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
 
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=decks");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=decks");
     const leftPane = await findWorkspacePane("left");
     await expectPaneShows(leftPane, "Season decks");
     // The player switches the left pane to the pool by its tab and shows it as a table.
@@ -3241,7 +3247,7 @@ describe("season routes", () => {
     const user = userEvent.setup();
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
 
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=pool");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=pool");
     const leftPane = await findWorkspacePane("left");
     await expectPaneShows(leftPane, "Season pool");
     // The player switches the left pane to the decks and opens one there.
@@ -3259,7 +3265,7 @@ describe("season routes", () => {
     const user = userEvent.setup();
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
 
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=decks");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=decks");
     const leftPane = await findWorkspacePane("left");
     await user.click(await within(leftPane).findByRole("button", { name: /^Week One Tempo.*cards/ }));
     await within(leftPane).findByRole("region", { name: "Week One Tempo" });
@@ -3280,7 +3286,7 @@ describe("season routes", () => {
   it("expands a collapsed pane when a link asks for the module already open in it", async () => {
     const user = userEvent.setup();
     globalThis.fetch = seasonWorkspaceFetch("active") as unknown as typeof fetch;
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=pool");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=pool");
     const leftPane = await findWorkspacePane("left");
     await expectPaneShows(leftPane, "Season pool");
     await user.click(screen.getByRole("button", { name: "Open right Season decks" }));
@@ -3294,11 +3300,6 @@ describe("season routes", () => {
     expect(leftPane.getAttribute("aria-label")).toBe("Season pool");
     expect(screen.getByRole("region", { name: "Season decks" })).toBeTruthy();
   });
-
-  // The same fixture for season-2, with its own card or deck name, so one season's data can't pass for the other's.
-  function forSeasonTwo(envelope: unknown, name: string, seasonTwoName: string): unknown {
-    return JSON.parse(JSON.stringify(envelope).replaceAll("season-1", "season-2").replaceAll(name, seasonTwoName));
-  }
 
   it("drops one season's pool and decks when a link opens another season's workspace", async () => {
     let answerSeasonOneDecks: (response: Response) => void = () => undefined;
@@ -3341,7 +3342,7 @@ describe("season routes", () => {
     const user = userEvent.setup();
     const requested = (prefix: string) => fetchMock.mock.calls.some(([url]) => String(url).startsWith(prefix));
 
-    const goTo = renderWorkspace("/seasons/season-1/season-vault-deck-builder?open=decks");
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder?open=decks");
     await waitFor(() => expect(requested("/api/v1/seasons/season-1/decks")).toBe(true));
     goTo("/seasons/season-2/season-vault-deck-builder?open=decks");
 
@@ -3360,6 +3361,37 @@ describe("season routes", () => {
     const poolPanel = await screen.findByRole("region", { name: "Season pool" });
     expect(await within(poolPanel).findByRole("article", { name: "Grizzly Bears" })).toBeTruthy();
     expect(within(poolPanel).queryByRole("article", { name: "Helpful Hunter" })).toBeNull();
+  });
+
+  it("starts another season's page afresh: its loading state, then what its own address asks for (#881)", async () => {
+    let answerSeasonTwo: () => void = () => undefined;
+    const seasonTwoHeld = new Promise<void>((resolve) => {
+      answerSeasonTwo = resolve;
+    });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes("/seasons/season-2")) {
+        return seasonPageResponse(url);
+      }
+      await seasonTwoHeld;
+      const seasonOneAnswer = seasonPageResponse(url.replace("/seasons/season-2", "/seasons/season-1"));
+      return jsonResponse(forSeasonTwo(await seasonOneAnswer.json(), "Friday Sealed", "Saturday Sealed"));
+    }) as unknown as typeof fetch;
+    const goTo = renderWithNavigation("/seasons/season-1");
+    expect(await screen.findByRole("button", { name: "Season rules" })).toBeTruthy();
+
+    // A season_rules_updated notification for the other season.
+    goTo("/seasons/season-2?rules=open");
+
+    expect(await screen.findByText("Loading the season…")).toBeTruthy();
+    expect(screen.queryByText("Friday Sealed")).toBeNull();
+    await act(async () => {
+      answerSeasonTwo();
+      await seasonTwoHeld;
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Season rules" })).toBeTruthy();
+    expect(screen.queryByText("Friday Sealed")).toBeNull();
   });
 
   it("renders the dedicated playoff review route for commissioners with approval copy", async () => {
@@ -12731,6 +12763,126 @@ describe("match page redesign (#733)", () => {
     for (const rule of matchRules) {
       expect(rule.body, rule.selector).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     }
+  });
+
+  describe("going straight to another match (#881)", () => {
+    const FIRST_MATCH = "/seasons/season-1/matches/match-1";
+    const SECOND_MATCH = "/seasons/season-1/matches/match-2";
+
+    // From now on, requests with this method wait until the returned call lets them answer.
+    function holdRequests(method: string): () => Promise<void> {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const pageFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") === method) {
+          await held;
+        }
+        return pageFetch(input, init);
+      }) as typeof fetch;
+      // A real wait after letting them go, long enough for their answers to land.
+      return () =>
+        act(async () => {
+          release();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+    }
+
+    async function leaveWithoutSaving(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    }
+
+    it("shows the loading page, and none of the first match's buttons, until the second match loads", async () => {
+      answerMatchPage({ schedule: twoWeekScheduleEnvelope() });
+      const goTo = renderWithNavigation(FIRST_MATCH);
+      expect(await screen.findByRole("button", { name: "Change time" })).toBeTruthy();
+      const letSecondMatchLoad = holdRequests("GET");
+
+      goTo(SECOND_MATCH);
+
+      expect(await screen.findByText("Loading match…")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Planeswalker vs Member" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+      await letSecondMatchLoad();
+      expect(within(await findBand()).getByText(/^Week 2/)).toBeTruthy();
+    });
+
+    it("does the same for a match in another season, and an open step of the first match goes with it", async () => {
+      const fetchMock = answerMatchPage({
+        onRequest: (_, path) =>
+          path === "/seasons/season-2"
+            ? jsonResponse(forSeasonTwo(seasonEnvelope("member", "scheduled"), "Friday Sealed", "Saturday Sealed"))
+            : path.startsWith("/seasons/season-2/schedule?")
+              ? jsonResponse(forSeasonTwo(buildScheduleEnvelope("published"), "Member", "Rival"))
+              : undefined
+      });
+      const user = userEvent.setup();
+      const goTo = renderWithNavigation(FIRST_MATCH);
+      await user.click(await screen.findByRole("button", { name: "Change time" }));
+      typeTime("17:00");
+      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+      await findStepDialog("Save agreed time");
+      const letOtherSeasonLoad = holdRequests("GET");
+
+      // The same match id, in season-2.
+      goTo("/seasons/season-2/matches/match-1");
+      await leaveWithoutSaving(user);
+
+      expect(await screen.findByText("Loading match…")).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Planeswalker vs Member" })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await letOtherSeasonLoad();
+      expect(await findBand("Planeswalker vs Rival")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(sentRequests(fetchMock, "PUT")).toEqual([]);
+    });
+
+    it.each([
+      ["accepted", () => jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))],
+      [
+        "refused",
+        () =>
+          jsonResponse(
+            { error: { code: "agreed_time_fixed", message: "The match time can't change once a result is entered." } },
+            { status: 422 }
+          )
+      ]
+    ])("leaves the second match's picker, error and address alone when the first match's save is %s after the move", async (_, answerSave) => {
+      const fetchMock = answerMatchPage({
+        onRequest: (method) => (method === "PUT" ? answerSave() : undefined),
+        schedule: twoWeekScheduleEnvelope()
+      });
+      const letSaveAnswer = holdRequests("PUT");
+      const paths: string[] = [];
+      const user = userEvent.setup();
+      const goTo = renderWithNavigation(FIRST_MATCH, (path) => paths.push(path));
+      await user.click(await screen.findByRole("button", { name: "Change time" }));
+      typeTime("17:00");
+      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+      await confirmStep(user, "Save agreed time");
+
+      // The save is still out when the player goes to their Week 2 match.
+      goTo(SECOND_MATCH);
+      await leaveWithoutSaving(user);
+      expect(within(await findBand()).getByText(/^Week 2/)).toBeTruthy();
+      const matchTimeShown = screen.getByRole("region", { name: "Match time" }).textContent;
+      // Nothing reloads from here on, so no reload can cover up what the answer changes.
+      holdRequests("GET");
+      await letSaveAnswer();
+
+      // It went out for the first match, and changed nothing here.
+      expect(sentRequests(fetchMock, "PUT")).toEqual([
+        ["/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time", { agreed_match_time_at: "2026-06-07T21:00:00.000Z" }]
+      ]);
+      expect(currentUnsavedChanges()).toBeNull();
+      expect(screen.getByRole("region", { name: "Match time" }).textContent).toBe(matchTimeShown);
+      expect(screen.queryByText("The match time can't change once a result is entered.")).toBeNull();
+      expect(screen.queryByText(/^Agreed time saved/)).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(paths.at(-1)).toBe(SECOND_MATCH);
+    });
   });
 
   describe("as its mockup (#792)", () => {

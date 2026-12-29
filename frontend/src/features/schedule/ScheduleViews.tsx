@@ -130,7 +130,14 @@ const MATCH_STATUS_BY_RESULT: Record<SeasonMatchResultStatus, SeasonMatchStatus>
 const LOAD_ERROR = "We couldn't load this match.";
 const AGREEMENT_CHANGED = "The agreed time changed. Check it before you change it.";
 
+// Another match's or season's address starts a new page (#881): nothing the last match loaded, opened or still runs
+// shows under this one or changes it.
 export function SeasonMatchPage() {
+  const { matchId, seasonId } = useParams();
+  return <MatchPageContent key={`${seasonId ?? ""}/${matchId ?? ""}`} />;
+}
+
+function MatchPageContent() {
   const { matchId, seasonId } = useParams();
   const location = useLocation();
   const setNavbarTitle = useContext(NavbarTitleContext);
