@@ -94,6 +94,8 @@ export interface AdminAuditLog {
   action: string;
   outcome: AdminAuditOutcome;
   actorUserId: string | null;
+  // Null with no actor, or for an invite nobody has accepted yet (D-256).
+  actorUsername: string | null;
   resourceType: string | null;
   resourceId: string | null;
   seasonId: string | null;
@@ -388,6 +390,7 @@ function normalizeAdminAuditLog(value: unknown): AdminAuditLog {
     action: readString(auditLog, "action", INVALID_ADMIN_AUDIT_RESPONSE),
     outcome: readAuditOutcome(auditLog, "outcome"),
     actorUserId: readNullableString(auditLog, "actor_user_id"),
+    actorUsername: readNullableString(auditLog, "actor_username"),
     resourceType: readNullableString(auditLog, "resource_type"),
     resourceId: readNullableString(auditLog, "resource_id"),
     seasonId: readNullableString(auditLog, "season_id"),

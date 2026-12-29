@@ -1,5 +1,5 @@
-import { Plus, Search, Trash2, Users } from "lucide-react";
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Check, Lock, Search, X } from "lucide-react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   deleteAdminAccountInvite,
@@ -13,8 +13,17 @@ import {
 } from "../../api/admin";
 import { countLabel } from "../../app/formatCount";
 import { DisabledReason } from "../../components/DisabledReason";
+import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { useConfirmAction } from "../../components/useConfirmAction";
+import { useDialogFocus } from "../../components/useDialogFocus";
+import { useIsPhone } from "../../components/useIsPhone";
+import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { PlayerPicture } from "../seasons/PlayerPicture";
 import { safeSeasonError } from "../seasons/seasonErrors";
+import { formatAdminDay, formatStatusLabel } from "./adminFormat";
+import type { ReportAdminHint } from "./AdminPortalPage";
+
+export { formatStatusLabel } from "./adminFormat";
 
 type PermissionAction = "read" | "write";
 
@@ -30,51 +39,64 @@ interface PermissionTreeGroup {
   nodes: PermissionTreeNode[];
 }
 
+type RoleChange = { kind: "assign"; role: AdminRole } | { kind: "remove"; roleSlug: string };
+
 export interface AdminMembersSectionProps {
   canWrite: boolean;
+  onHint: ReportAdminHint;
+}
+
+interface ReadOnlyProps {
+  "aria-describedby"?: string;
+  disabled?: boolean;
 }
 
 export const ADMIN_LOAD_ERROR = "We could not load Admin portal data.";
 const ROLE_CHANGE_ERROR = "We could not save this role change. Try again.";
 const MEMBERS_PER_PAGE = 10;
+// In the order the access tree lists them (the mockup's: a season's pages, then its vault, then the profile).
 const PERMISSION_MODULE_DISPLAY: Record<string, { group: string; label: string }> = {
-  audit: { group: "Admin", label: "Website logs" },
-  matches: { group: "Season", label: "Matches" },
-  playoffs: { group: "Season", label: "Playoffs" },
-  profile_decks: { group: "Profile", label: "Decks" },
-  profile_vault: { group: "Vault", label: "Profile vault" },
-  results: { group: "Season", label: "Results" },
-  role_management: { group: "Admin", label: "Roles" },
-  schedule: { group: "Season", label: "Schedule" },
-  scryfall_sync: { group: "Admin", label: "Scryfall sync" },
-  season_decks: { group: "Season", label: "Season decks" },
-  season_invites: { group: "Commissioner", label: "Invites" },
-  season_lifecycle: { group: "Commissioner", label: "Lifecycle" },
   season_overview: { group: "Season", label: "Overview" },
-  season_settings: { group: "Commissioner", label: "Settings" },
-  season_vault: { group: "Vault", label: "Season vault" },
-  site_health: { group: "Admin", label: "Database health" },
   standings: { group: "Season", label: "Standings" },
+  schedule: { group: "Season", label: "Schedule" },
+  matches: { group: "Season", label: "Matches" },
+  results: { group: "Season", label: "Results" },
+  playoffs: { group: "Season", label: "Playoffs" },
+  season_invites: { group: "Commissioner", label: "Invites" },
+  season_vault: { group: "Vault", label: "Season Vault" },
+  season_decks: { group: "Vault", label: "Season Decks" },
   user_dashboard: { group: "Profile", label: "Dashboard" },
+  profile_vault: { group: "Profile", label: "Profile Vault" },
+  profile_decks: { group: "Profile", label: "Profile Decks" },
+  season_lifecycle: { group: "Commissioner", label: "Lifecycle" },
+  season_settings: { group: "Commissioner", label: "Settings" },
+  audit: { group: "Admin", label: "Website logs" },
+  role_management: { group: "Admin", label: "Roles" },
+  scryfall_sync: { group: "Admin", label: "Scryfall sync" },
+  site_health: { group: "Admin", label: "Database health" },
   user_management: { group: "Admin", label: "Members" }
 };
+const MODULE_ORDER = Object.keys(PERMISSION_MODULE_DISPLAY);
 // Per-action overrides of PERMISSION_MODULE_DISPLAY: every member reads their own season invites,
 // only sending them is a commissioner power (#689).
 const PERMISSION_ACTION_DISPLAY: Record<string, { group: string; label: string }> = {
   "season_invites.read": { group: "Season", label: "Invites" }
 };
-const PERMISSION_GROUP_ORDER = ["Admin", "Commissioner", "Profile", "Season", "Vault", "History"];
+// A player's groups first: Access counts them as one Player tier.
+const PLAYER_GROUPS = ["Season", "Vault", "Profile"];
+const PERMISSION_GROUP_ORDER = [...PLAYER_GROUPS, "Commissioner", "Admin"];
 
-export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
+export function AdminMembersSection({ canWrite, onHint }: AdminMembersSectionProps) {
   const readOnlyReasonId = useId();
   // Spread after a control's own disabled.
-  const readOnlyProps = canWrite ? {} : { "aria-describedby": readOnlyReasonId, disabled: true };
+  const readOnlyProps: ReadOnlyProps = canWrite ? {} : { "aria-describedby": readOnlyReasonId, disabled: true };
+  const isPhone = useIsPhone();
   const [members, setMembers] = useState<AdminMemberSummary[]>([]);
   const [roles, setRoles] = useState<AdminRole[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedRoleByUserId, setSelectedRoleByUserId] = useState<Record<string, string>>({});
-  const [openPermissionTreeByUserId, setOpenPermissionTreeByUserId] = useState<Record<string, boolean>>({});
+  const [openAccessIds, setOpenAccessIds] = useState<Set<string>>(new Set());
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [currentMemberPage, setCurrentMemberPage] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
@@ -87,13 +109,16 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
   // The search whose results are listed. A ref, because it can change while a confirm step is open.
   const listedSearchRef = useRef("");
   const runningSearchRef = useRef<Promise<void> | null>(null);
+  const leaveWarning = useUnsavedChangesWarning(inviteEmail.trim() !== "", "the invite email");
 
   const assignableRoles = useMemo(() => roles.filter(canAssignRole), [roles]);
+  const roleNames = useMemo(() => new Map(roles.map((role) => [role.slug, role.displayName])), [roles]);
   const totalMemberPages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
   const visibleMembers = useMemo(() => {
     const startIndex = (currentMemberPage - 1) * MEMBERS_PER_PAGE;
     return members.slice(startIndex, startIndex + MEMBERS_PER_PAGE);
   }, [currentMemberPage, members]);
+  const inviteCount = members.filter((member) => member.pendingInvite).length;
 
   useEffect(() => {
     let isMounted = true;
@@ -106,8 +131,8 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
         }
         setMembers(allMembers);
         setRoles(roleResponse.roles);
-        setSelectedRoleByUserId(defaultRoleSelections(allMembers));
         setEmptyText("No members yet.");
+        onHint({ members: allMembers.length, roles: roleResponse.roles.length });
       })
       .catch((caught) => {
         if (isMounted) {
@@ -123,7 +148,7 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [onHint]);
 
   useEffect(() => {
     setCurrentMemberPage((current) => Math.min(current, totalMemberPages));
@@ -175,8 +200,10 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
     const allMembers = await loadAllAdminMembers(search);
     listedSearchRef.current = search;
     setMembers(allMembers);
-    setSelectedRoleByUserId(defaultRoleSelections(allMembers));
     setEmptyText(search.trim() ? "No members match this search." : "No members yet.");
+    if (!search.trim()) {
+      onHint({ members: allMembers.length });
+    }
   }
 
   async function reloadMembers() {
@@ -206,37 +233,47 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
     }
   }
 
-  function assignRole(member: AdminMemberSummary) {
-    const roleSlug = selectedRoleByUserId[member.id] || "";
-    const role = assignableRoles.find((item) => item.slug === roleSlug) ?? null;
-    if (!role) {
-      setError({ from: "form", message: "Select a role before assigning access." });
-      return;
+  // Each change from Edit roles gets today's Assign or Remove confirm, one after the other (#696).
+  function confirmRoleChanges(member: AdminMemberSummary, changes: RoleChange[]) {
+    const [change, ...rest] = changes;
+    const next = rest.length > 0 ? () => confirmRoleChanges(member, rest) : undefined;
+    if (change?.kind === "assign") {
+      assignRole(member, change.role, next);
+    } else if (change?.kind === "remove") {
+      removeRole(member, change.roleSlug, next);
     }
+  }
+
+  function assignRole(member: AdminMemberSummary, role: AdminRole, next?: () => void) {
     setError(null);
     confirmAction({
       confirmLabel: "Assign role",
-      message: `Assign ${role.displayName} to ${member.username}? This may immediately change which Admin or Commissioner surfaces this member can access.`,
+      message: `Assign ${role.displayName} to ${memberName(member)}? This may immediately change which Admin or Commissioner surfaces this member can access.`,
       run: () =>
         mutate(ROLE_CHANGE_ERROR, () => grantAdminMemberRole(member.id, role.slug), async () => {
           await reloadMembers();
-          return `Role assigned to ${member.username}.`;
+          next?.();
+          return `Role assigned to ${memberName(member)}.`;
         }),
       title: "Assign member role"
     });
   }
 
-  function removeRole(member: AdminMemberSummary, roleSlug: string) {
+  function removeRole(member: AdminMemberSummary, roleSlug: string, next?: () => void) {
     setError(null);
     confirmAction({
       confirmLabel: "Remove role",
       danger: true,
-      message: `Remove ${roleSlug} from ${member.username}? Their access may change immediately.`,
+      message: `Remove ${roleSlug} from ${memberName(member)}? Their access may change immediately.`,
       run: () =>
         mutate(ROLE_CHANGE_ERROR, () => revokeAdminMemberRole(member.id, roleSlug), async () => {
           await reloadMembers();
-          queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
-          return `Role removed from ${member.username}.`;
+          if (next) {
+            next();
+          } else {
+            queueMicrotask(() => memberDirectoryHeadingRef.current?.focus());
+          }
+          return `Role removed from ${memberName(member)}.`;
         }),
       title: "Remove member role"
     });
@@ -263,9 +300,142 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
     });
   }
 
+  function saveRoles(member: AdminMemberSummary, checked: Set<string>) {
+    setEditingMemberId(null);
+    confirmRoleChanges(member, [
+      ...assignableRoles
+        .filter((role) => checked.has(role.slug) && !member.roles.includes(role.slug))
+        .map((role): RoleChange => ({ kind: "assign", role })),
+      ...member.roles
+        .filter((roleSlug) => canRemoveMemberRole(roleSlug) && !checked.has(roleSlug))
+        .map((roleSlug): RoleChange => ({ kind: "remove", roleSlug }))
+    ]);
+  }
+
+  function toggleAccess(memberId: string) {
+    setOpenAccessIds((current) => {
+      const next = new Set(current);
+      if (!next.delete(memberId)) {
+        next.add(memberId);
+      }
+      return next;
+    });
+  }
+
+  function memberParts(member: AdminMemberSummary) {
+    const isOpen = openAccessIds.has(member.id);
+    const isEditing = editingMemberId === member.id;
+    const name = memberName(member);
+    return {
+      accessToggle: (className: string) => (
+        <button
+          aria-expanded={isOpen}
+          aria-label={`${isOpen ? "Hide" : "Show"} access for ${name}`}
+          className={className}
+          onClick={() => toggleAccess(member.id)}
+          type="button"
+        >
+          Access <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
+        </button>
+      ),
+      // The row reads the name already. An empty display name falls back to the username, as the name beside it does.
+      avatar: (
+        <PlayerPicture
+          isHidden
+          player={
+            member.pendingInvite
+              ? null
+              : { avatarUrl: null, displayName: member.displayName || null, username: member.username }
+          }
+        />
+      ),
+      deleteInvite: (
+        <button
+          aria-label={`Delete signup invite for ${member.inviteEmail ?? member.username}`}
+          className="button is-danger is-outlined"
+          disabled={isMutating}
+          onClick={() => deleteInvite(member)}
+          type="button"
+          {...readOnlyProps}
+        >
+          Delete invite
+        </button>
+      ),
+      editRoles: (
+        <>
+          <button
+            aria-expanded={isEditing}
+            aria-haspopup="dialog"
+            aria-label={`Edit roles for ${name}`}
+            className={`button${isEditing ? " is-primary" : ""}`}
+            disabled={isMutating}
+            onClick={() => setEditingMemberId(isEditing ? null : member.id)}
+            type="button"
+            {...readOnlyProps}
+          >
+            Edit roles
+          </button>
+          {isEditing ? (
+            <EditRolesPopover
+              member={member}
+              name={name}
+              onCancel={() => setEditingMemberId(null)}
+              onSave={(checked) => saveRoles(member, checked)}
+              roles={roles}
+            />
+          ) : null}
+        </>
+      ),
+      isEditing,
+      isOpen,
+      lastSignIn: member.lastLoginAt ? formatAdminDay(member.lastLoginAt, true) : "Never",
+      name,
+      roleChips: (
+        <span className="psl-admin-chips">
+          {member.roles.map((roleSlug) => {
+            const roleName = roleNames.get(roleSlug) ?? roleSlug;
+            return canRemoveMemberRole(roleSlug) ? (
+              <button
+                aria-label={`Remove ${roleName} from ${name}`}
+                className="psl-vault-filter-chip psl-admin-chip is-removable"
+                disabled={isMutating}
+                key={roleSlug}
+                onClick={() => removeRole(member, roleSlug)}
+                type="button"
+                {...readOnlyProps}
+              >
+                <span className="psl-admin-chip-name">{roleName}</span>
+                <X aria-hidden="true" size={11} />
+              </button>
+            ) : (
+              <span className={`psl-admin-chip${roleSlug === "admin" ? " is-admin" : ""}`} key={roleSlug}>
+                {roleName}
+              </span>
+            );
+          })}
+        </span>
+      ),
+      status: member.pendingInvite ? (
+        <span className="psl-season-status is-flat is-wait">
+          <ShortOnPhones short="Pending">Invite pending</ShortOnPhones>
+        </span>
+      ) : (
+        <span className={`psl-season-status is-flat ${memberStatusTone(member.status)}`.trim()}>
+          {formatStatusLabel(member.status)}
+        </span>
+      ),
+      sub: member.pendingInvite
+        ? member.createdAt
+          ? `Invite sent ${formatAdminDay(member.createdAt)}`
+          : null
+        : member.displayName || null
+    };
+  }
+
   return (
     <div className="psl-admin-section-stack">
       {confirmElements}
+      {leaveWarning}
       {error ? <div className="notification is-warning is-light">{error.message}</div> : null}
       {canWrite ? null : (
         <DisabledReason id={readOnlyReasonId} reason="You can view members but not change them." />
@@ -276,189 +446,154 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
         </p>
       ) : null}
 
-      <article className="psl-admin-panel">
-        <div className="psl-admin-panel-header">
-          <div>
-            <h3 className="title is-5">Invite beta member</h3>
-            <p className="subtitle is-6">Send an invite-only signup link that verifies the member email.</p>
-          </div>
-          <Plus aria-hidden="true" size={22} />
+      <article className="box psl-season-panel">
+        <div className="psl-season-panel-head">
+          <h3 className="psl-season-panel-title">Invite a beta member</h3>
+          <p className="psl-season-panel-note">Sends an invite-only signup link that verifies their email</p>
         </div>
-        <form className="psl-admin-member-toolbar" onSubmit={sendInvite}>
-          <label className="field">
-            <span className="label">Invite email</span>
-            <span className="control">
-              <input
-                autoComplete="email"
-                className="input"
-                onChange={(event) => setInviteEmail(event.target.value)}
-                type="email"
-                value={inviteEmail}
-                {...readOnlyProps}
-              />
-            </span>
+        <form className="psl-admin-toolbar is-open" onSubmit={sendInvite}>
+          <label className="psl-admin-toolbar-field is-wide">
+            <span>Invite email</span>
+            <input
+              autoComplete="email"
+              className="input"
+              onChange={(event) => setInviteEmail(event.target.value)}
+              placeholder="name@example.com"
+              type="email"
+              value={inviteEmail}
+              {...readOnlyProps}
+            />
           </label>
-          <button className="button psl-vault-action-button" disabled={isMutating} type="submit" {...readOnlyProps}>
+          <button className="button" disabled={isMutating} type="submit" {...readOnlyProps}>
             Send signup invite
           </button>
         </form>
       </article>
 
-      <article className="psl-admin-panel">
-        <div className="psl-admin-panel-header">
-          <div>
-            <h3 className="title is-5" ref={memberDirectoryHeadingRef} tabIndex={-1}>Member directory</h3>
-            <p className="subtitle is-6">Review roles and effective access before changing assignments.</p>
-          </div>
-          <Users aria-hidden="true" size={22} />
+      <article className="box psl-season-panel psl-admin-members">
+        <div className="psl-season-panel-head">
+          <h3 className="psl-season-panel-title" ref={memberDirectoryHeadingRef} tabIndex={-1}>
+            Member directory
+          </h3>
+          {members.length > 0 ? (
+            <p className="psl-season-panel-note">
+              {countLabel(members.length, "member")}
+              {inviteCount > 0 ? ` · ${countLabel(inviteCount, "pending invite")}` : ""}
+            </p>
+          ) : null}
+          <span className="psl-admin-head-spacer" />
+          <p className="psl-season-panel-note psl-admin-wide-only">Review roles and access before changing them</p>
         </div>
 
         <form
-          className="psl-admin-member-toolbar"
+          className="psl-admin-toolbar"
           onSubmit={(event) => {
             runningSearchRef.current = searchMembers(event);
           }}
         >
-          <label className="field">
-            <span className="label">Search members</span>
-            <span className="control has-icons-left">
-              <input
-                className="input"
-                onChange={(event) => setSearchQuery(event.target.value)}
-                type="search"
-                value={searchQuery}
-              />
-              <span className="icon is-left">
-                <Search aria-hidden="true" size={15} />
-              </span>
+          <span className="control has-icons-left psl-admin-toolbar-search">
+            <input
+              aria-label="Search members"
+              className="input"
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={isPhone ? "Search members" : "Search members by name or email"}
+              type="search"
+              value={searchQuery}
+            />
+            <span className="icon is-left">
+              <Search aria-hidden="true" size={16} />
             </span>
-          </label>
-          <button className="button psl-vault-action-button" disabled={isLoading} type="submit">
-            Search members
+          </span>
+          {/* A phone shows the button's icon only, in the mockup's square icon button. */}
+          <button className={isPhone ? "button psl-button-icon" : "button"} disabled={isLoading} type="submit">
+            <ShortOnPhones short={<Search aria-hidden="true" size={16} />}>Search members</ShortOnPhones>
           </button>
         </form>
 
         {emptyText && members.length === 0 && error?.from !== "load" ? (
-          <p className="psl-admin-empty">{emptyText}</p>
+          <p className="psl-season-empty">{emptyText}</p>
+        ) : null}
+        {members.length > 0 && isPhone ? (
+          <div className="psl-admin-member-cards">
+            {visibleMembers.map((member) => {
+              const parts = memberParts(member);
+              return (
+                <div className="psl-admin-member-card" key={member.id}>
+                  <div className="psl-admin-member-card-top">
+                    {parts.avatar}
+                    <div className="psl-admin-member-name">
+                      <b>{parts.name}</b>
+                      <small>{member.pendingInvite ? parts.sub : parts.lastSignIn}</small>
+                    </div>
+                    <span className="psl-admin-head-spacer" />
+                    {parts.status}
+                  </div>
+                  {parts.roleChips}
+                  <div className="psl-admin-member-card-actions">
+                    {parts.accessToggle("button")}
+                    {parts.editRoles}
+                  </div>
+                  {member.pendingInvite ? parts.deleteInvite : null}
+                  {parts.isOpen ? <AccessTree member={member} /> : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        {members.length > 0 && !isPhone ? (
+          <table className="table is-fullwidth psl-season-table psl-admin-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Status</th>
+                <th>Roles</th>
+                <th>Access</th>
+                <th>Last sign-in</th>
+                <th>
+                  <span className="is-sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleMembers.map((member) => {
+                const parts = memberParts(member);
+                return (
+                  <MemberRows isEditing={parts.isEditing} isOpen={parts.isOpen} key={member.id} member={member}>
+                    <td>
+                      <div className="psl-admin-member-cell">
+                        {parts.avatar}
+                        <div className="psl-admin-member-name">
+                          <b>{parts.name}</b>
+                          {parts.sub ? <small>{parts.sub}</small> : null}
+                        </div>
+                      </div>
+                    </td>
+                    <td>{parts.status}</td>
+                    <td>
+                      {member.roles.length > 0 ? parts.roleChips : <span className="psl-admin-muted">—</span>}
+                    </td>
+                    <td>
+                      <AccessChips member={member} />
+                    </td>
+                    <td className="psl-admin-muted">{parts.lastSignIn}</td>
+                    {/* An invite keeps today's role changes beside Delete invite. */}
+                    <td className="psl-admin-actions-cell">
+                      {parts.accessToggle("psl-match-link psl-admin-access-toggle")}
+                      {parts.editRoles}
+                      {member.pendingInvite ? parts.deleteInvite : null}
+                    </td>
+                  </MemberRows>
+                );
+              })}
+            </tbody>
+          </table>
         ) : null}
         {members.length > 0 ? (
-          <>
-            <div className="psl-admin-member-table-wrap">
-              <table className="table is-fullwidth psl-admin-member-table">
-                <thead>
-                  <tr>
-                    <th>Member</th>
-                    <th>Roles</th>
-                    <th>Effective permissions</th>
-                    <th>Assign role</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleMembers.map((member) => {
-                    const permissionTree = buildMemberPermissionTree(member);
-                    const isPermissionTreeOpen = Boolean(openPermissionTreeByUserId[member.id]);
-                    return (
-                      <tr key={member.id}>
-                        <td>
-                          <div className="psl-admin-member-identity">
-                            <strong>{member.username}</strong>
-                            {/* A pending invite has a random username, so its email is what identifies it. */}
-                            <span>{member.inviteEmail ?? (member.displayName || "No display name")}</span>
-                            <span className={`psl-admin-status-badge ${member.status === "active" ? "is-success" : "is-warning"}`}>
-                              {formatStatusLabel(member.status)}
-                            </span>
-                            {member.pendingInvite ? (
-                              <button
-                                aria-label={`Delete signup invite for ${member.inviteEmail ?? member.username}`}
-                                className="button is-small is-danger is-light"
-                                disabled={isMutating}
-                                onClick={() => deleteInvite(member)}
-                                type="button"
-                                {...readOnlyProps}
-                              >
-                                <Trash2 aria-hidden="true" size={14} />
-                                <span>Delete invite</span>
-                              </button>
-                            ) : null}
-                          </div>
-                        </td>
-                        <td>
-                          <div className="psl-admin-role-pill-list">
-                            {member.roles.map((roleSlug) => (
-                              <span className="psl-admin-status-badge" key={roleSlug}>
-                                {roleSlug}
-                                {canRemoveMemberRole(roleSlug) ? (
-                                  <button
-                                    aria-label={`Remove ${roleSlug} from ${member.username}`}
-                                    disabled={isMutating}
-                                    onClick={() => removeRole(member, roleSlug)}
-                                    type="button"
-                                    {...readOnlyProps}
-                                  >
-                                    <Trash2 aria-hidden="true" size={12} />
-                                  </button>
-                                ) : null}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-                        <td>
-                          <MemberPermissionTree
-                            groups={permissionTree}
-                            isOpen={isPermissionTreeOpen}
-                            memberName={member.username}
-                            onToggle={() =>
-                              setOpenPermissionTreeByUserId((current) => ({
-                                ...current,
-                                [member.id]: !current[member.id]
-                              }))
-                            }
-                          />
-                        </td>
-                        <td>
-                          <div className="psl-admin-member-role-control">
-                            <label className="field">
-                              <span className="label">Role to assign</span>
-                              <span className="select is-fullwidth">
-                                <select
-                                  onChange={(event) =>
-                                    setSelectedRoleByUserId((current) => ({
-                                      ...current,
-                                      [member.id]: event.target.value
-                                    }))
-                                  }
-                                  value={selectedRoleByUserId[member.id] || ""}
-                                  {...readOnlyProps}
-                                >
-                                  <option value="">--</option>
-                                  {assignableRoles
-                                    .filter((role) => !member.roles.includes(role.slug))
-                                    .map((role) => (
-                                      <option key={role.slug} value={role.slug}>
-                                        {role.displayName}
-                                      </option>
-                                    ))}
-                                </select>
-                              </span>
-                            </label>
-                            <button
-                              className="button psl-admin-assign-role-button"
-                              disabled={isMutating || !selectedRoleByUserId[member.id]}
-                              onClick={() => assignRole(member)}
-                              type="button"
-                              {...readOnlyProps}
-                            >
-                              Assign Role
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="psl-admin-member-pagination" aria-label="Member table pagination">
+          <div className="psl-admin-list-foot">
+            <p>
+              Page {currentMemberPage} of {totalMemberPages} · {countLabel(members.length, "member")}
+            </p>
+            <div className="psl-admin-pager">
               <button
                 className="button"
                 disabled={currentMemberPage === 1}
@@ -467,9 +602,6 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
               >
                 Previous
               </button>
-              <span>
-                Page {currentMemberPage} of {totalMemberPages} · {countLabel(members.length, "member")}
-              </span>
               <button
                 className="button"
                 disabled={currentMemberPage === totalMemberPages}
@@ -479,139 +611,190 @@ export function AdminMembersSection({ canWrite }: AdminMembersSectionProps) {
                 Next
               </button>
             </div>
-          </>
+          </div>
         ) : null}
       </article>
     </div>
   );
 }
 
-function applicablePermissionActions(node: PermissionTreeNode): PermissionAction[] {
-  return node.onlyAction ? [node.onlyAction] : ["read", "write"];
-}
-
-function isPermissionNodeChecked(node: PermissionTreeNode): boolean {
-  return applicablePermissionActions(node).every((action) => Boolean(node.actions[action]));
-}
-
-function MemberPermissionTree({
-  groups,
+// A member's row, and under it the access tree while it is open. The row being edited takes the Season table's own-row
+// mark, as the mockup's tr.me.
+function MemberRows({
+  children,
+  isEditing,
   isOpen,
-  memberName,
-  onToggle
+  member
 }: {
-  groups: PermissionTreeGroup[];
+  children: ReactNode;
+  isEditing: boolean;
   isOpen: boolean;
-  memberName: string;
-  onToggle: () => void;
+  member: AdminMemberSummary;
 }) {
-  const visibleGroups = groups.filter((group) => group.nodes.length > 0);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
-  if (visibleGroups.length === 0) {
-    return <p className="psl-admin-empty">No effective permissions.</p>;
-  }
-  const toggleLabel = isOpen ? "Hide access" : "Show access";
+  return (
+    <>
+      <tr className={isEditing ? "is-viewer" : undefined}>{children}</tr>
+      {isOpen ? (
+        <tr className="psl-admin-tree-row">
+          <td colSpan={6}>
+            <AccessTree member={member} />
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+function EditRolesPopover({
+  member,
+  name,
+  onCancel,
+  onSave,
+  roles
+}: {
+  member: AdminMemberSummary;
+  name: string;
+  onCancel: () => void;
+  onSave: (checked: Set<string>) => void;
+  roles: AdminRole[];
+}) {
+  const headingId = useId();
+  const [checked, setChecked] = useState(() => new Set(member.roles));
+  const { dialogRef, handleKeyDown } = useDialogFocus({ isOpen: true, onClose: onCancel });
 
   return (
-    <div className="psl-admin-permission-tree-shell">
-      <div className="psl-admin-permission-tree-summary">
-        {visibleGroups.map((group) => (
-          <span key={group.label}>{group.label}</span>
-        ))}
+    <div
+      aria-labelledby={headingId}
+      className="psl-admin-popover"
+      onKeyDown={handleKeyDown}
+      ref={dialogRef as RefObject<HTMLDivElement>}
+      role="dialog"
+    >
+      <h5 id={headingId}>Roles for {name}</h5>
+      {roles.map((role) => {
+        const isHeld = member.roles.includes(role.slug);
+        const isEditable = canAssignRole(role) || (isHeld && canRemoveMemberRole(role.slug));
+        const description =
+          role.slug === "admin" || role.isAdminRole
+            ? "Protected. Assigned outside this page."
+            : role.slug === "member"
+              ? "Default for every verified account. Can't be removed."
+              : role.description || (role.isSystem ? "System role" : "Custom role");
+        return isEditable ? (
+          <label className="psl-admin-check" key={role.slug}>
+            <input
+              checked={checked.has(role.slug)}
+              className="psl-checkbox"
+              onChange={(event) =>
+                setChecked((current) => {
+                  const next = new Set(current);
+                  if (event.target.checked) {
+                    next.add(role.slug);
+                  } else {
+                    next.delete(role.slug);
+                  }
+                  return next;
+                })
+              }
+              type="checkbox"
+            />
+            <span>
+              {role.displayName}
+              <small>{description}</small>
+            </span>
+          </label>
+        ) : (
+          <div className="psl-admin-check is-locked" key={role.slug}>
+            <span aria-hidden="true" className="psl-admin-check-lock">
+              {isHeld ? <Check size={11} /> : <Lock size={10} />}
+            </span>
+            <span>
+              {role.displayName}
+              {isHeld ? <span className="is-sr-only"> (has this role)</span> : null}
+              <small>{description}</small>
+            </span>
+          </div>
+        );
+      })}
+      <div className="psl-admin-popover-actions">
+        <button className="button is-ghost" onClick={onCancel} type="button">
+          Cancel
+        </button>
+        <button className="button is-primary" onClick={() => onSave(checked)} type="button">
+          Save
+        </button>
       </div>
-      <button
-        aria-expanded={isOpen}
-        aria-label={`${toggleLabel} for ${memberName}`}
-        className="button is-small psl-button-wrap psl-admin-permission-tree-toggle"
-        onClick={onToggle}
-        type="button"
-      >
-        {toggleLabel}
-      </button>
-      {isOpen ? (
-        <div className="psl-admin-permission-tree-menu">
-          {visibleGroups.map((group) => {
-            const groupChecked = group.nodes.every(isPermissionNodeChecked);
-            const groupCollapsed = Boolean(collapsedGroups[group.label]);
-            return (
-              <div className="psl-admin-permission-tree-group" key={group.label}>
-                <div className="psl-admin-permission-tree-row psl-admin-permission-tree-row-main">
-                  <button
-                    aria-expanded={!groupCollapsed}
-                    aria-label={`${groupCollapsed ? "Expand" : "Collapse"} ${group.label}`}
-                    className="psl-admin-permission-tree-expander"
-                    onClick={() =>
-                      setCollapsedGroups((current) => ({
-                        ...current,
-                        [group.label]: !current[group.label]
-                      }))
-                    }
-                    type="button"
-                  >
-                    {groupCollapsed ? "+" : "-"}
-                  </button>
-                  <label>
-                    <input checked={groupChecked} readOnly type="checkbox" />
-                    <strong>{group.label}</strong>
-                  </label>
-                </div>
-                {!groupCollapsed ? (
-                  <div className="psl-admin-permission-tree-children">
-                    {group.nodes.map((node) => {
-                      const nodeChecked = isPermissionNodeChecked(node);
-                      const nodeKey = `${group.label}-${node.label}`;
-                      const nodeCollapsed = Boolean(collapsedNodes[nodeKey]);
-                      return (
-                        <div className="psl-admin-permission-tree-node" key={nodeKey}>
-                          <div className="psl-admin-permission-tree-row psl-admin-permission-tree-row-sub">
-                            <button
-                              aria-expanded={!nodeCollapsed}
-                              aria-label={`${nodeCollapsed ? "Expand" : "Collapse"} ${node.label}`}
-                              className="psl-admin-permission-tree-expander"
-                              onClick={() =>
-                                setCollapsedNodes((current) => ({
-                                  ...current,
-                                  [nodeKey]: !current[nodeKey]
-                                }))
-                              }
-                              type="button"
-                            >
-                              {nodeCollapsed ? "+" : "-"}
-                            </button>
-                            <label>
-                              <input checked={nodeChecked} readOnly type="checkbox" />
-                              <span>{node.label}</span>
-                            </label>
-                          </div>
-                          {!nodeCollapsed ? (
-                            <div className="psl-admin-permission-tree-actions">
-                              {applicablePermissionActions(node).map((action) => (
-                                <label key={action}>
-                                  <input checked={Boolean(node.actions[action])} readOnly type="checkbox" />
-                                  <span>{action === "read" ? "Read" : "Write"}</span>
-                                </label>
-                              ))}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+    </div>
+  );
+}
+
+function AccessChips({ member }: { member: AdminMemberSummary }) {
+  const tiers = accessTiers(buildMemberPermissionTree(member));
+  return tiers.length === 0 ? (
+    <span className="psl-admin-muted">None</span>
+  ) : (
+    <span className="psl-admin-chips psl-admin-access-chips">
+      {tiers.map((tier) => (
+        <span className="psl-admin-chip" key={tier}>
+          {tier}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+// The open Access tree: a tile per group with each module's Read / Write; empty staff groups share one "None" tile.
+function AccessTree({ member }: { member: AdminMemberSummary }) {
+  const groups = buildMemberPermissionTree(member);
+  const tiles = groups
+    .filter((group) => group.nodes.length > 0)
+    .map((group) => ({
+      label: PLAYER_GROUPS.includes(group.label) ? `Player · ${group.label}` : group.label,
+      text: group.nodes.map(describeNode).join(" · ")
+    }));
+  const emptyStaff = groups
+    .filter((group) => !PLAYER_GROUPS.includes(group.label) && group.nodes.length === 0)
+    .map((group) => group.label);
+  return (
+    <div className="psl-admin-tree">
+      {tiles.map((tile) => (
+        <div key={tile.label}>
+          <b>{tile.label}</b>
+          {tile.text}
+        </div>
+      ))}
+      {emptyStaff.length > 0 ? (
+        <div>
+          <b>{emptyStaff.join(" · ")}</b>
+          <span className="psl-admin-muted">None</span>
         </div>
       ) : null}
     </div>
   );
 }
 
+function describeNode(node: PermissionTreeNode): string {
+  const actions = (node.onlyAction ? [node.onlyAction] : (["read", "write"] as const)).filter(
+    (action) => node.actions[action]
+  );
+  return `${node.label}: ${actions.map((action) => (action === "read" ? "Read" : "Write")).join(", ")}`;
+}
+
+// Access's tiers, highest first: Admin, Commissioner, then Player for the season, vault and profile groups.
+function accessTiers(groups: PermissionTreeGroup[]): string[] {
+  const has = (label: string) => groups.some((group) => group.label === label && group.nodes.length > 0);
+  return [
+    has("Admin") ? "Admin" : null,
+    has("Commissioner") ? "Commissioner" : null,
+    PLAYER_GROUPS.some(has) ? "Player" : null
+  ].filter((tier): tier is string => tier !== null);
+}
+
 export function buildMemberPermissionTree(
   member: Pick<AdminMemberSummary, "effectivePermissions">
 ): PermissionTreeGroup[] {
   const groupsByLabel = new Map<string, Map<string, PermissionTreeNode>>();
+  const nodeOrder = new Map<PermissionTreeNode, number>();
 
   sortedUnique(member.effectivePermissions).forEach((permission) => {
     const [moduleName, action] = permission.split(".");
@@ -624,7 +807,7 @@ export function buildMemberPermissionTree(
       const display = PERMISSION_ACTION_DISPLAY[`${moduleName}.${nodeAction}`] ??
         PERMISSION_MODULE_DISPLAY[moduleName] ?? {
           group: "Admin",
-          label: formatModuleName(moduleName)
+          label: formatStatusLabel(moduleName)
         };
       const groupNodes = groupsByLabel.get(display.group) ?? new Map<string, PermissionTreeNode>();
       const node: PermissionTreeNode = groupNodes.get(display.label) ?? { actions: {}, label: display.label };
@@ -632,6 +815,8 @@ export function buildMemberPermissionTree(
         node.onlyAction = nodeAction;
       }
       node.actions[nodeAction] = permission;
+      // Unknown modules go after the known ones.
+      nodeOrder.set(node, MODULE_ORDER.includes(moduleName) ? MODULE_ORDER.indexOf(moduleName) : MODULE_ORDER.length);
       groupNodes.set(display.label, node);
       groupsByLabel.set(display.group, groupNodes);
     });
@@ -639,14 +824,23 @@ export function buildMemberPermissionTree(
 
   return PERMISSION_GROUP_ORDER.map((label) => ({
     label,
-    nodes: Array.from(groupsByLabel.get(label)?.values() ?? []).sort((first, second) =>
-      first.label.localeCompare(second.label)
+    nodes: Array.from(groupsByLabel.get(label)?.values() ?? []).sort(
+      (first, second) =>
+        (nodeOrder.get(first) ?? 0) - (nodeOrder.get(second) ?? 0) || first.label.localeCompare(second.label)
     )
   }));
 }
 
-function defaultRoleSelections(members: AdminMemberSummary[]): Record<string, string> {
-  return Object.fromEntries(members.map((member) => [member.id, ""]));
+// A pending invite has a random username, so its email is what identifies it.
+function memberName(member: AdminMemberSummary): string {
+  return member.pendingInvite ? member.inviteEmail ?? member.username : member.username;
+}
+
+function memberStatusTone(status: string): string {
+  if (status === "active") {
+    return "is-done";
+  }
+  return status === "disabled" ? "is-bad" : "is-wait";
 }
 
 function canAssignRole(role: AdminRole): boolean {
@@ -661,20 +855,6 @@ function canAssignRole(role: AdminRole): boolean {
 
 function canRemoveMemberRole(roleSlug: string): boolean {
   return roleSlug !== "admin" && roleSlug !== "member";
-}
-
-export function formatStatusLabel(value: string): string {
-  return value
-    .split("_")
-    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
-}
-
-function formatModuleName(moduleName: string): string {
-  return moduleName
-    .split("_")
-    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
-    .join(" ");
 }
 
 function sortedUnique(values: string[]): string[] {

@@ -20,11 +20,11 @@ test.describe("authorization", () => {
 
     await page.goto("/commissioner");
     await expect(page.getByRole("heading", { name: "Commissioner portal" })).toBeVisible();
-    await expectGridLayout(page, ".psl-commissioner-workspace");
+    await expectGridLayout(page, ".psl-portal-workspace");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/commissioner");
-    await expectGridLayout(page, ".psl-commissioner-workspace");
+    await expectGridLayout(page, ".psl-portal-workspace");
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/admin");

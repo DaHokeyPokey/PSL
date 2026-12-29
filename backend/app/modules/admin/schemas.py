@@ -207,6 +207,7 @@ class AdminAuditLogResponse(BaseModel):
     action: str
     outcome: str
     actor_user_id: uuid.UUID | None
+    actor_username: str | None
     resource_type: str | None
     resource_id: uuid.UUID | None
     season_id: uuid.UUID | None
@@ -215,7 +216,7 @@ class AdminAuditLogResponse(BaseModel):
     created_at: datetime
 
     @classmethod
-    def from_audit_log(cls, audit_log: AuditLog) -> Self:
+    def from_audit_log(cls, audit_log: AuditLog, *, actor_username: str | None) -> Self:
         return cls(
             id=audit_log.id,
             action=audit_log.action,
@@ -225,6 +226,7 @@ class AdminAuditLogResponse(BaseModel):
                 else str(audit_log.outcome)
             ),
             actor_user_id=audit_log.actor_user_id,
+            actor_username=actor_username,
             resource_type=audit_log.resource_type,
             resource_id=audit_log.resource_id,
             season_id=audit_log.season_id,

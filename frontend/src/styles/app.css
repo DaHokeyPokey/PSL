@@ -141,6 +141,10 @@
   --psl-emblem-text: #dfbd79;
   --psl-row-line: color-mix(in srgb, var(--accent-gold) 8%, transparent);
   --psl-row-own-bg: color-mix(in srgb, var(--accent-gold) 9%, transparent);
+  /* The Admin mockup's amber dot, Edit roles popover and the ink on its gold boxes (#712). */
+  --psl-dot-warn: #d9a441;
+  --psl-popover-bg: #1c1511;
+  --psl-on-gold-text: #1a120b;
   --bulma-primary-h: 39deg;
   --bulma-primary-s: 48%;
   --bulma-primary-l: 58%;
@@ -220,6 +224,10 @@
   --psl-seed-error-text: #873b2c;
   --psl-off-reason-text: #873b2c;
   --psl-warning-text: #704f18;
+  /* The popover and the boxes' ink keep the light theme's look from before #712. */
+  --psl-dot-warn: #704f18;
+  --psl-popover-bg: var(--bg-secondary);
+  --psl-on-gold-text: var(--interactive-text);
 }
 
 html {
@@ -318,8 +326,7 @@ h3,
 .psl-brand,
 .league-navbar strong,
 .psl-eyebrow,
-.psl-profile-sidebar-item,
-.psl-admin-sidebar-item {
+.psl-profile-sidebar-item {
   font-family: var(--psl-font-display);
   letter-spacing: 0;
 }
@@ -1135,14 +1142,6 @@ textarea,
 .psl-result-item .title,
 .psl-result-item .subtitle {
   margin-bottom: 0.35rem;
-}
-
-.psl-sync-metrics {
-  display: grid;
-  min-width: 12rem;
-  gap: 0.35rem;
-  color: var(--psl-text-muted);
-  font-size: 0.9rem;
 }
 
 .psl-action-column {
@@ -2239,6 +2238,15 @@ a.button:where(:hover, :focus-visible) {
   min-block-size: 1.875rem;
 }
 
+/* The Admin mockup's 32px panel-head buttons: + New role and the health refresh (#712). */
+.button.psl-button-head {
+  min-block-size: 2rem;
+}
+
+.button.psl-button-icon.psl-button-head {
+  width: 2rem;
+}
+
 /* The mockups' .btn.primary keeps .btn's 1px border, which Bulma's primary drops (#791). */
 .button.is-primary {
   border-width: 1px;
@@ -2323,13 +2331,14 @@ a.button:where(:hover, :focus-visible) {
 }
 
 /* Commissioner portal (#722). The panel, band, table, chips, toggle and match rows are the Season page's; these are the
-   portal mockup's own pieces, under its names for them. */
-.psl-commissioner-page {
+   portal mockup's own pieces, under its names for them. The page, its workspace, the rail's items and the stat strip
+   (.psl-portal-*, .psl-rail-item, .psl-stat-strip) are the Admin portal's too (AID-899). */
+.psl-portal-page {
   min-width: 0;
   line-height: normal;
 }
 
-.psl-commissioner-workspace {
+.psl-portal-workspace {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 1rem;
@@ -2353,7 +2362,8 @@ a.button:where(:hover, :focus-visible) {
   background: var(--psl-panel-bg);
 }
 
-.psl-commissioner-sidebar-item {
+/* A rail item: its icon, its name and a hint at its end. */
+.psl-rail-item {
   display: flex;
   align-items: center;
   gap: 0.625rem;
@@ -2370,26 +2380,26 @@ a.button:where(:hover, :focus-visible) {
   text-align: left;
 }
 
-.psl-commissioner-sidebar-item svg {
+.psl-rail-item svg {
   flex: none;
 }
 
-.psl-commissioner-sidebar-item:hover:not(:disabled) {
+.psl-rail-item:hover:not(:disabled) {
   background: var(--psl-row-own-bg);
 }
 
-.psl-commissioner-sidebar-item.is-active {
+.psl-rail-item.is-active {
   background: var(--psl-gold-soft);
   box-shadow: inset 3px 0 0 var(--psl-gold);
   color: var(--accent-gold-hover);
 }
 
-.psl-commissioner-sidebar-item:disabled {
+.psl-rail-item:disabled {
   color: var(--psl-text-disabled);
   cursor: not-allowed;
 }
 
-.psl-commissioner-sidebar-item small {
+.psl-rail-item small {
   margin-left: auto;
   color: var(--psl-text-muted);
   font-size: 0.71875rem;
@@ -2397,7 +2407,7 @@ a.button:where(:hover, :focus-visible) {
 }
 
 /* A season's own pages, under its name (.sub, #724). */
-.psl-commissioner-sidebar-item.is-sub {
+.psl-rail-item.is-sub {
   padding-left: 2.125rem;
   font-size: 0.84375rem;
 }
@@ -2829,15 +2839,15 @@ button.psl-season-seat {
   margin: 0;
 }
 
-/* .strip: a panel's own figures, side by side. */
-.psl-commissioner-strip {
+/* .strip: a panel's own figures, side by side, in both portals. */
+.psl-stat-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
   border-bottom: 1px solid var(--border-color);
 }
 
-.psl-commissioner-strip > div {
+.psl-stat-strip > div {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2845,16 +2855,16 @@ button.psl-season-seat {
   padding: 0.75rem 1rem;
 }
 
-.psl-commissioner-strip > div + div {
+.psl-stat-strip > div + div {
   border-left: 1px solid var(--psl-row-line);
 }
 
-.psl-commissioner-strip dt {
+.psl-stat-strip dt {
   color: var(--psl-text-muted);
   font-size: 0.75rem;
 }
 
-.psl-commissioner-strip dd {
+.psl-stat-strip dd {
   margin: 0;
   color: var(--psl-text);
   font-size: 0.9375rem;
@@ -2862,7 +2872,7 @@ button.psl-season-seat {
   overflow-wrap: anywhere;
 }
 
-.psl-commissioner-strip dd.is-warning {
+.psl-stat-strip dd.is-warning {
   color: var(--psl-warning-text);
 }
 
@@ -3714,7 +3724,7 @@ button.psl-season-seat {
     flex-basis: 100%;
   }
 
-  .psl-commissioner-workspace {
+  .psl-portal-workspace {
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
   }
@@ -3737,17 +3747,17 @@ button.psl-season-seat {
   }
 
   .psl-commissioner-sidebar-heading,
-  .psl-commissioner-sidebar-item svg,
-  .psl-commissioner-sidebar-item small,
+  .psl-rail-item svg,
+  .psl-rail-item small,
   .psl-commissioner-sidebar-item:disabled {
     display: none;
   }
 
-  .psl-commissioner-sidebar-item,
-  .psl-commissioner-sidebar-item.is-sub {
+  /* Both portals' rail items as chips. */
+  .psl-rail-item,
+  .psl-rail-item.is-sub {
     flex: none;
     width: auto;
-    min-height: 0;
     padding: 0.375rem 0.625rem;
     border: 1px solid var(--border-color);
     border-radius: 999px;
@@ -3755,7 +3765,11 @@ button.psl-season-seat {
     white-space: nowrap;
   }
 
-  .psl-commissioner-sidebar-item.is-active {
+  .psl-commissioner-sidebar-item {
+    min-height: 0;
+  }
+
+  .psl-rail-item.is-active {
     border-color: var(--psl-gold);
     box-shadow: none;
   }
@@ -7435,854 +7449,759 @@ button.psl-season-seat {
   white-space: nowrap;
 }
 
-.psl-admin-page {
-  min-width: 0;
-}
+/* Admin portal (#712, the Admin mockup): the panels, heads, tables, toggle, checkbox, status and removable chips are the
+   Season and Vault pages' own, and the page, workspace (.adm), rail items and stat strip the Commissioner portal's
+   (AID-899); these are the mockup's admin pieces, under its names for them. */
 
-.psl-admin-header,
-.psl-admin-focus {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.psl-admin-header h1,
-.psl-admin-focus h2 {
-  margin-bottom: 0;
-  color: var(--psl-text-strong);
-}
-
-.psl-admin-workspace {
-  display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr);
-  gap: 1.25rem;
-  align-items: start;
-}
-
+/* .rail */
 .psl-admin-sidebar {
   position: sticky;
   top: 1rem;
-  display: grid;
-  gap: 0.25rem;
-  padding: 0.4rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-}
-
-.psl-admin-sidebar-item {
   display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  width: 100%;
-  min-height: 2.5rem;
-  padding: 0.5rem 0.6rem;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--psl-text);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 700;
-  text-align: left;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.5rem;
 }
 
-.psl-admin-sidebar-item:hover,
-.psl-admin-sidebar-item:focus-visible,
-.psl-admin-sidebar-item.is-active {
-  background: var(--psl-surface-soft);
-  color: var(--psl-cream);
+.psl-admin-sidebar-item > .psl-admin-dot {
+  margin-left: auto;
 }
 
-.psl-admin-sidebar-item:disabled {
-  color: var(--psl-text-muted);
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-
-/* Why a section is off, lined up under its name past the 18px icon. */
+/* Why a section is off, lined up under its name past the 16px icon. */
 .psl-admin-sidebar-locked .psl-admin-sync-help {
   margin: 0;
-  padding: 0 0.6rem 0.35rem 2.3rem;
+  padding: 0 0.625rem 0.375rem 2.25rem;
   font-size: var(--psl-label-size);
+}
+
+/* .dot.ok / .warn / .bad: a status in color beside its words. */
+.psl-admin-dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--psl-gold);
+}
+
+.psl-admin-dot.is-ok {
+  background: var(--psl-dot-good);
+}
+
+.psl-admin-dot.is-warn {
+  background: var(--psl-dot-warn);
+}
+
+.psl-admin-dot.is-bad {
+  background: var(--psl-dot-bad);
 }
 
 .psl-admin-content,
 .psl-admin-section-stack,
-.psl-admin-role-list,
-.psl-admin-permission-modules {
+.psl-admin-column {
   display: grid;
   gap: 1rem;
   min-width: 0;
 }
 
-.psl-admin-panel,
-.psl-admin-focus {
-  min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-}
-
-.psl-admin-panel .title,
-.psl-admin-panel .subtitle,
-.psl-admin-focus .title {
-  margin-bottom: 0.35rem;
-}
-
-.psl-admin-panel p {
+.psl-admin-status {
   margin: 0;
   color: var(--psl-text-muted);
 }
 
-.psl-admin-panel-header,
-.psl-admin-role-item {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
+/* A muted cell too: the shared .table td text color is more specific than a class alone. */
+.psl-admin-muted,
+.psl-admin-table td.psl-admin-muted {
+  color: var(--psl-text-muted);
 }
 
-.psl-admin-role-item,
-.psl-admin-permission-module {
-  padding: 0.85rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
+/* A panel head's notes sit after its title (.phead small); the spacer pushes what follows to the end. */
+.psl-admin-page .psl-season-panel-head > .psl-season-panel-note {
+  margin-left: 0;
 }
 
-.psl-admin-role-item {
-  display: grid;
+.psl-admin-head-spacer {
+  flex: 1 1 0;
 }
 
-.psl-admin-role-item h4,
-.psl-admin-permission-module h4 {
-  margin: 0;
-  color: var(--psl-text-strong);
-  font-size: 1rem;
-}
-
-.psl-admin-role-tags,
-.psl-admin-role-permissions,
-.psl-admin-permission-module .tags {
-  margin-bottom: 0;
-}
-
-.psl-admin-role-tags {
+/* .toolbar */
+.psl-admin-toolbar {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.35rem;
+  align-items: flex-end;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-color);
 }
 
-.psl-admin-status,
-.psl-admin-empty {
+.psl-admin-toolbar.is-open {
+  border-bottom: 0;
+}
+
+.psl-admin-toolbar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+}
+
+.psl-admin-toolbar-field.is-wide,
+.psl-admin-toolbar-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+/* The mockup's search .field: a 16px icon in the text color 10px in, and the text 8px after it. */
+.psl-admin-page .control.has-icons-left .icon {
+  width: 2.375rem;
+  height: var(--control-size);
+  color: var(--psl-text);
+}
+
+.psl-admin-page .control.has-icons-left .input {
+  padding-left: 2.125rem;
+}
+
+.psl-admin-module-field {
+  width: 200px;
+}
+
+.psl-admin-outcome-field {
+  width: 180px;
+}
+
+.psl-admin-module-field select,
+.psl-admin-outcome-field .select,
+.psl-admin-outcome-field select {
+  width: 100%;
+}
+
+/* .rchips / .rchip2: role, access and role-flag chips; a removable one is the Vault's filter chip, whole-chip button. */
+.psl-admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.psl-admin-chip,
+.psl-admin-chip.is-removable {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  /* A length, not 100%: it also bounds the width a long chip asks of the Members table's column. */
+  max-width: 12rem;
+  min-height: 1.5rem;
+  padding: 0 0.5625rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--psl-text);
+  font-size: 0.78125rem;
+  white-space: nowrap;
+}
+
+/* A role's name can be 120 characters: a long one wraps inside its chip, beside the X. break-word, not anywhere,
+   so a normal name still asks the table for its whole width. */
+.psl-admin-chip-name {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.psl-admin-chip.is-admin {
+  border-color: var(--danger-border);
+  color: var(--psl-field-reason-text);
+}
+
+.psl-admin-chip.is-removable {
+  border-color: color-mix(in srgb, var(--accent-gold) 70%, transparent);
+  color: var(--accent-gold-hover);
+}
+
+.psl-admin-chip.is-removable svg {
+  flex: none;
   color: var(--psl-text-muted);
 }
 
-.psl-admin-rbac-table-wrap {
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  overflow: auto;
+.psl-admin-chip.is-small {
+  min-height: 1.25rem;
+  padding: 0 0.4375rem;
+  font-size: 0.6875rem;
 }
 
-.psl-admin-rbac-table {
-  margin-bottom: 0;
+/* .stchip's waiting and refused tones, on #722's flat status chip. */
+.psl-season-status.is-flat.is-wait {
+  background: color-mix(in srgb, var(--psl-warning-text) 22%, transparent);
+  color: var(--psl-warning-text);
 }
 
-.psl-admin-rbac-table th {
-  font-family: var(--psl-font-display);
-  font-weight: 600;
-  text-transform: uppercase;
+.psl-season-status.is-flat.is-bad {
+  background: var(--psl-chip-red-bg);
+  color: var(--psl-error-text);
 }
 
-.psl-admin-rbac-table td {
-  vertical-align: top;
+/* table.st with the admin rows: text left, actions at the end. */
+.psl-admin-table th,
+.psl-admin-table td {
+  text-align: left;
 }
 
-.psl-admin-rbac-table td:first-child,
-.psl-admin-rbac-table td:nth-child(2) {
-  min-width: 10rem;
+.psl-admin-member-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
 }
 
-.psl-admin-rbac-table strong,
-.psl-admin-rbac-table span {
+.psl-admin-member-name b,
+.psl-admin-member-name small {
   display: block;
 }
 
-.psl-admin-rbac-table span {
-  margin-top: 0.2rem;
+.psl-admin-member-name b {
+  color: var(--psl-text);
+  font-size: 0.90625rem;
+  font-weight: 600;
+}
+
+.psl-admin-member-name small {
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+}
+
+.psl-admin-table td.psl-admin-actions-cell {
+  position: relative;
+  text-align: right;
+}
+
+.psl-admin-access-toggle {
+  margin-right: 0.875rem;
+}
+
+.psl-admin-actions-cell .button + .button {
+  margin-left: 0.5rem;
+}
+
+/* .popover: Edit roles' checklist, under its button. */
+.psl-admin-popover {
+  position: absolute;
+  top: 44px;
+  right: 12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 300px;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 12px;
+  background: var(--psl-popover-bg);
+  box-shadow: 0 18px 40px var(--shadow-color);
+  text-align: left;
+  white-space: normal;
+  /* A role's name or an invite's email can be one long word. */
+  overflow-wrap: anywhere;
+}
+
+.psl-admin-popover h5 {
+  margin: 0;
+  color: var(--psl-gold);
+  font-family: var(--psl-font-display);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* .chk */
+.psl-admin-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  color: var(--psl-text);
+  font-size: 0.84375rem;
+}
+
+.psl-admin-check .psl-checkbox {
+  margin-top: -0.125rem;
+}
+
+.psl-admin-check small {
+  display: block;
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-admin-check-lock {
+  display: grid;
+  flex: 0 0 16px;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 4px;
+  background: var(--surface-overlay);
   color: var(--psl-text-muted);
 }
 
-.psl-admin-rbac-create-panel,
-.psl-admin-role-detail-panel,
-.psl-admin-role-list-panel,
-.psl-admin-operational-placeholder,
-.psl-admin-sync-run,
-.psl-admin-sync-empty {
-  background:
-    linear-gradient(180deg, rgba(255, 248, 230, 0.035), transparent 38%),
-    var(--psl-surface);
+.psl-admin-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
 }
 
-.psl-admin-role-create-form {
+/* .tree: what opens under a row, in tiles. */
+.psl-admin-table tr.psl-admin-tree-row td {
+  height: auto;
+  padding: 0.625rem 0.75rem 0.75rem 3.625rem;
+  background: color-mix(in srgb, var(--bg-primary) 50%, transparent);
+  text-align: left;
+  white-space: normal;
+}
+
+.psl-admin-tree {
   display: grid;
-  grid-template-columns: minmax(8rem, 0.8fr) minmax(10rem, 1fr) minmax(12rem, 1.2fr) auto;
-  gap: 0.75rem;
-  align-items: end;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 18px;
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
 }
 
-.psl-admin-role-create-form .field,
-.psl-admin-permission-toolbar .field {
-  margin-bottom: 0;
+.psl-admin-logs .psl-admin-tree {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.psl-admin-rbac-workbench {
+.psl-admin-tree b {
+  display: block;
+  color: var(--psl-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* Roles & Permissions: the role list beside the selected role's grid. */
+.psl-admin-roles {
   display: grid;
-  grid-template-columns: minmax(15rem, 0.72fr) minmax(0, 1.8fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
 }
 
-.psl-admin-role-list-panel {
-  position: sticky;
-  top: 1rem;
+.psl-admin-role-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
 }
 
-.psl-admin-role-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.4rem;
-  align-items: stretch;
+/* .rolecard */
+.psl-admin-role-card {
+  position: relative;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.psl-admin-role-card.is-active {
+  border-color: var(--psl-gold);
+  background: color-mix(in srgb, var(--accent-gold) 8%, transparent);
 }
 
 .psl-admin-role-select {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   width: 100%;
-  min-width: 0;
-  gap: 0.45rem;
-  padding: 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
+  padding: 0.625rem 0.75rem;
+  border: 0;
+  background: transparent;
   color: var(--psl-text);
   cursor: pointer;
   font: inherit;
   text-align: left;
-}
-
-.psl-admin-role-select:hover,
-.psl-admin-role-select:focus-visible,
-.psl-admin-role-select.is-active {
-  border-color: var(--psl-gold);
-  background: var(--psl-surface-soft);
-}
-
-.psl-admin-role-select strong,
-.psl-admin-role-select small {
-  display: block;
-}
-
-.psl-admin-role-select small {
-  color: var(--psl-text-muted);
-  font-size: 0.82rem;
-}
-
-.psl-admin-role-flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-}
-
-.psl-admin-role-flags small,
-.psl-admin-status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  width: fit-content;
-  min-height: 1.55rem;
-  padding: 0.18rem 0.48rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 999px;
-  background: var(--psl-surface-raised);
-  color: var(--psl-text-muted);
-  font-family: var(--psl-font-display);
-  font-size: 0.72rem;
-  font-weight: 400;
-  line-height: 1;
-}
-
-.psl-admin-status-badge.is-success {
-  border-color: var(--psl-green);
-  background: var(--psl-green-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-status-badge.is-warning {
-  border-color: var(--psl-gold);
-  background: var(--psl-gold-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-status-badge.is-danger {
-  border-color: var(--psl-red);
-  background: var(--psl-red-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-status-badge.is-info {
-  border-color: var(--psl-blue);
-  background: var(--psl-blue-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-role-delete-affordance {
-  display: inline-grid;
-  width: 2.35rem;
-  min-width: 2.35rem;
-  place-items: center;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-  color: var(--psl-text-muted);
-  cursor: pointer;
-}
-
-.psl-admin-role-delete-affordance:hover:not(:disabled),
-.psl-admin-role-delete-affordance:focus-visible {
-  border-color: var(--psl-red);
-  background: var(--psl-red-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-role-detail-header,
-.psl-admin-permission-module-heading,
-.psl-admin-permission-row,
-.psl-admin-placeholder-state-grid,
-.psl-admin-sync-run-title {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.psl-admin-role-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.65rem;
-  margin: 1rem 0;
-}
-
-.psl-admin-role-summary div {
-  padding: 0.7rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-admin-role-summary dt,
-.psl-admin-role-summary dd {
-  margin: 0;
-}
-
-.psl-admin-role-summary dt {
-  color: var(--psl-text-muted);
-  font-family: var(--psl-font-display);
-  font-size: var(--psl-label-size);
-  font-weight: 400;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-admin-role-summary dd {
-  color: var(--psl-text-strong);
-  font-weight: 600;
-}
-
-.psl-admin-permission-toolbar {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) minmax(10rem, 0.45fr);
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.psl-admin-permission-module-heading {
-  align-items: center;
-  margin-bottom: 0.75rem;
-}
-
-.psl-admin-permission-module-heading span {
-  color: var(--psl-text-muted);
-  font-weight: 700;
-}
-
-.psl-admin-permission-list {
-  display: grid;
-  gap: 0.45rem;
-}
-
-.psl-admin-permission-row {
-  align-items: center;
-  padding: 0.65rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-}
-
-.psl-admin-permission-row strong,
-.psl-admin-permission-row span {
-  display: block;
-}
-
-.psl-admin-permission-row span {
-  color: var(--psl-text-muted);
-}
-
-.psl-admin-permission-row-actions {
-  display: flex;
-  justify-content: flex-end;
-  min-width: 8rem;
-}
-
-.psl-admin-operational-placeholder {
-  min-height: 11rem;
-}
-
-.psl-admin-placeholder-state-grid {
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  margin-top: 1rem;
-}
-
-.psl-admin-sync-command {
-  align-items: center;
-  gap: 1rem;
-}
-
-.psl-admin-sync-help {
-  margin-top: 0.2rem;
-  color: var(--psl-text-muted);
-}
-
-.psl-admin-sync-empty,
-.psl-admin-sync-run {
-  gap: 1rem;
-}
-
-.psl-admin-sync-run-title {
-  justify-content: flex-start;
-  align-items: center;
-  margin-bottom: 0.2rem;
-}
-
-.psl-admin-sync-run-title .title {
-  margin-bottom: 0;
-}
-
-.psl-admin-member-toolbar,
-.psl-admin-audit-toolbar {
-  display: grid;
-  grid-template-columns: minmax(14rem, 1fr) auto;
-  gap: 0.75rem;
-  align-items: end;
-  margin: 1rem 0;
-}
-
-.psl-admin-audit-toolbar {
-  grid-template-columns: minmax(14rem, 1fr) minmax(10rem, 0.35fr) auto;
-}
-
-.psl-admin-member-toolbar .field,
-.psl-admin-audit-toolbar .field {
-  margin-bottom: 0;
-}
-
-.psl-admin-audit-list {
-  display: grid;
-  gap: 0.65rem;
-}
-
-.psl-admin-member-table-wrap {
-  max-width: 100%;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-  overflow: auto;
-}
-
-.psl-admin-member-table {
-  width: 100%;
-  min-width: 0;
-  margin-bottom: 0;
-  table-layout: fixed;
-}
-
-.psl-admin-member-table th {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-weight: 600;
-  font-size: 0.78rem;
-  text-transform: uppercase;
-}
-
-.psl-admin-member-table th,
-.psl-admin-member-table td {
-  border-color: var(--psl-border-soft);
-  vertical-align: top;
-}
-
-.psl-admin-member-table th:nth-child(1),
-.psl-admin-member-table td:nth-child(1) {
-  width: 22%;
-}
-
-.psl-admin-member-table th:nth-child(2),
-.psl-admin-member-table td:nth-child(2) {
-  width: 18%;
-}
-
-.psl-admin-member-table th:nth-child(3),
-.psl-admin-member-table td:nth-child(3) {
-  width: 34%;
-}
-
-.psl-admin-member-table th:nth-child(4),
-.psl-admin-member-table td:nth-child(4) {
-  width: 26%;
-}
-
-.psl-admin-member-identity {
-  display: grid;
-  gap: 0.35rem;
-  min-width: 0;
-}
-
-.psl-admin-member-identity strong {
-  color: var(--psl-text-strong);
-}
-
-.psl-admin-member-identity span:not(.psl-admin-status-badge) {
-  color: var(--psl-text-muted);
-}
-
-.psl-admin-member-identity .psl-admin-status-badge {
-  min-height: 1.55rem;
-  padding: 0.18rem 0.45rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 6px;
-  background: var(--psl-surface);
-  color: var(--psl-text-muted);
-  font-family: var(--psl-font-ui);
-  font-size: 0.78rem;
-  font-weight: 400;
-  line-height: 1.2;
-}
-
-.psl-admin-member-identity .psl-admin-status-badge.is-success {
-  border-color: var(--psl-green);
-  background: var(--psl-green-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-member-identity .psl-admin-status-badge.is-warning {
-  border-color: var(--psl-gold);
-  background: var(--psl-gold-soft);
-  color: var(--psl-text);
-}
-
-.psl-admin-role-pill-list,
-.psl-admin-permission-chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  min-width: 0;
-}
-
-.psl-admin-role-pill-list .psl-admin-status-badge {
-  max-width: 100%;
-  min-height: 1.55rem;
-  padding: 0.18rem 0.45rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 6px;
-  background: var(--psl-surface);
-  color: var(--psl-text-muted);
-  font-family: var(--psl-font-ui);
-  font-size: 0.78rem;
-  font-weight: 400;
-  line-height: 1.2;
+  /* A role's name (120 characters) and slug (80) can be one long word. */
   overflow-wrap: anywhere;
 }
 
-.psl-admin-role-pill-list button {
-  display: inline-grid;
-  width: 1.25rem;
-  height: 1.25rem;
+/* A long name stays clear of the card's delete button. */
+.psl-admin-role-card:has(.psl-admin-role-delete) .psl-admin-role-select {
+  padding-right: 2.25rem;
+}
+
+.psl-admin-role-select b {
+  font-weight: 600;
+}
+
+.psl-admin-role-select small {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-admin-role-delete {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  display: grid;
   place-items: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  padding: 0;
   border: 0;
-  border-radius: 999px;
   background: transparent;
-  color: inherit;
+  color: var(--danger-text);
   cursor: pointer;
 }
 
-.psl-admin-role-pill-list button:hover:not(:disabled),
-.psl-admin-role-pill-list button:focus-visible {
-  background: var(--psl-red-soft);
-}
-
-.psl-admin-role-delete-affordance:disabled,
-.psl-admin-role-pill-list button:disabled {
+.psl-admin-role-delete:disabled {
   color: var(--text-disabled);
   cursor: not-allowed;
 }
 
-.psl-admin-permission-chip-list span,
-.psl-admin-audit-metadata span {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  min-height: 1.55rem;
-  padding: 0.18rem 0.45rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 6px;
-  background: var(--psl-surface);
-  color: var(--psl-text-muted);
-  font-family: var(--psl-font-ui);
-  font-size: 0.78rem;
-  line-height: 1.2;
+.psl-admin-role-head {
+  align-items: flex-start;
+  gap: 6px 12px;
+}
+
+/* The role's name and description: a long one wraps beside the state chip. */
+.psl-admin-role-head > div {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.psl-admin-permission-tree-shell {
-  position: relative;
-  display: grid;
-  gap: 0.45rem;
-  min-width: 0;
+.psl-admin-role-description {
+  margin: 3px 0 0;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
 }
 
-.psl-admin-permission-tree-summary {
+/* .form: the New role panel. */
+.psl-admin-form {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem 1rem;
 }
 
-.psl-admin-permission-tree-summary span,
-.psl-admin-permission-tree-menu label {
+.psl-admin-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   color: var(--psl-text-muted);
-  font-family: var(--psl-font-ui);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
 }
 
-.psl-admin-permission-tree-summary span {
-  display: inline-flex;
-  min-height: 1.55rem;
-  align-items: center;
-  padding: 0.18rem 0.45rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 6px;
-  background: var(--psl-surface);
+.psl-admin-form-actions {
+  display: flex;
+  gap: 0.5rem;
 }
 
-.button.psl-admin-permission-tree-toggle {
-  justify-self: start;
-}
-
-.psl-admin-permission-tree-menu {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 0.35rem);
-  left: 0;
-  display: grid;
-  box-sizing: border-box;
+/* .grid3: a role's modules down the side, Read / Write / All across (#695). */
+.psl-admin-grid {
   width: 100%;
-  max-height: 18rem;
-  gap: 0.55rem;
-  padding: 0.65rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
-  overflow: auto;
+  border-collapse: collapse;
+  font-size: 0.84375rem;
 }
 
-.psl-admin-permission-tree-group,
-.psl-admin-permission-tree-node {
-  position: relative;
-  display: grid;
-  gap: 0.35rem;
-}
-
-.psl-admin-permission-tree-row,
-.psl-admin-permission-tree-row label,
-.psl-admin-permission-tree-actions label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-}
-
-.psl-admin-permission-tree-row {
-  min-width: 0;
-}
-
-.psl-admin-permission-tree-expander {
-  display: inline-grid;
-  width: 1.2rem;
-  height: 1.2rem;
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 4px;
-  background: var(--psl-surface-raised);
+/* table. outweighs Bulma's table th:not([align]), which would put the columns, and so the boxes, at the start. */
+table.psl-admin-grid th {
+  padding: 0.5rem 0.375rem;
+  border-bottom: 1px solid var(--border-color);
   color: var(--psl-text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+table.psl-admin-grid td {
+  height: 2.25rem;
+  padding: 0 0.375rem;
+  border-bottom: 1px solid var(--psl-row-line);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.psl-admin-grid th.is-left,
+.psl-admin-grid td.is-left {
+  padding-left: 1rem;
+  text-align: left;
+}
+
+.psl-admin-grid td.is-left b {
+  font-weight: 600;
+}
+
+.psl-admin-grid td.is-left small {
+  margin-left: 6px;
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-admin-grid td.psl-admin-grid-note,
+.psl-admin-grid td.psl-admin-grid-note b {
+  color: var(--psl-text-muted);
+}
+
+/* .gb: on (granted), included (by Write), empty (click to grant) and none (can't be granted). */
+.psl-admin-grid-box {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--psl-text);
+  font: inherit;
+  font-size: 0.75rem;
+  vertical-align: middle;
+}
+
+/* A clickable box's button: a 24px target around the 22px box (WCAG 2.2 AA), not the 36px control minimum. Its -1px
+   margin lays it out as the box, so the columns keep their drawn widths. */
+.psl-admin-grid-target {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.5rem;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
   font: inherit;
-  font-size: 0.72rem;
-  line-height: 1;
+  vertical-align: middle;
 }
 
-.psl-admin-permission-tree-expander:hover,
-.psl-admin-permission-tree-expander:focus-visible {
-  border-color: rgba(184, 134, 47, 0.58);
-  color: var(--psl-cream);
+.psl-admin-grid-target:disabled {
+  cursor: default;
 }
 
-.psl-admin-permission-tree-children,
-.psl-admin-permission-tree-actions {
-  position: relative;
-  display: grid;
-  gap: 0.3rem;
-  margin-left: 0.6rem;
-  padding-left: 1rem;
+.psl-admin-grid-box.is-on {
+  border-color: var(--psl-gold);
+  background: var(--psl-gold);
+  color: var(--psl-on-gold-text);
+  font-weight: 700;
 }
 
-.psl-admin-permission-tree-children::before,
-.psl-admin-permission-tree-actions::before {
-  position: absolute;
-  top: 0;
-  bottom: 0.65rem;
-  left: 0.25rem;
-  width: 1px;
-  background: var(--psl-border-soft);
-  content: "";
+.psl-admin-grid-box.is-included {
+  border-color: color-mix(in srgb, var(--accent-gold) 45%, transparent);
+  background: color-mix(in srgb, var(--accent-gold) 18%, transparent);
+  color: var(--accent-gold-hover);
 }
 
-.psl-admin-permission-tree-node::before,
-.psl-admin-permission-tree-actions label::before {
-  position: absolute;
-  left: -0.75rem;
-  width: 0.7rem;
-  height: 1px;
-  background: var(--psl-border-soft);
-  content: "";
-}
-
-.psl-admin-permission-tree-node::before {
-  top: 0.78rem;
-}
-
-.psl-admin-permission-tree-actions label {
-  position: relative;
-}
-
-.psl-admin-permission-tree-actions label::before {
-  top: 0.72rem;
-}
-
-.psl-admin-permission-tree-actions {
-  grid-template-columns: 1fr;
-}
-
-.psl-admin-member-role-control {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.5rem;
-  align-items: stretch;
-  min-width: 0;
-}
-
-.psl-admin-member-role-control .field {
-  margin-bottom: 0;
-}
-
-.psl-admin-member-role-control .select,
-.psl-admin-member-role-control select {
-  width: 100%;
-}
-
-.button.psl-admin-assign-role-button {
-  width: 100%;
-  white-space: nowrap;
-}
-
-.psl-admin-member-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.75rem;
-  margin-top: 0.8rem;
+.psl-admin-grid-box.is-none {
+  border-style: dashed;
   color: var(--psl-text-muted);
-  font-family: var(--psl-font-display);
-  font-size: 0.82rem;
-  font-weight: 400;
+  opacity: 0.7;
 }
 
-.psl-admin-health-grid {
+/* The mockup's .tfoot: 14px between each box and its words. */
+.psl-admin-grid-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.psl-admin-grid-legend .psl-admin-grid-box {
+  width: 18px;
+  height: 18px;
+}
+
+/* .sum / .tile: a panel's figures. */
+.psl-admin-tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-  margin-top: 1rem;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
 }
 
-.psl-admin-health-card {
-  display: grid;
-  gap: 0.45rem;
-  min-height: 5.25rem;
-  padding: 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
+.psl-admin-tiles.is-flush {
+  padding: 0;
 }
 
-.psl-admin-health-card > span {
+.psl-admin-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
+.psl-admin-tile small {
   color: var(--psl-text-muted);
-  font-family: var(--psl-font-display);
   font-size: var(--psl-label-size);
-  font-weight: 400;
+}
+
+.psl-admin-tile b {
+  color: var(--psl-text);
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+.psl-admin-tile b.is-small {
+  font-size: 0.9375rem;
+}
+
+.psl-admin-tile .psl-admin-dot {
+  margin: 0 6px 2px 0;
+}
+
+.psl-admin-tile-link {
+  color: var(--accent-gold-hover);
+  font-size: 0.78125rem;
+}
+
+/* Scryfall sync: the head says the state once; its muted mode line (.phead small) keeps the mode's own label in the
+   text color (owner, #712). */
+.psl-admin-sync-mode strong {
+  color: var(--psl-text);
+  font-weight: inherit;
+}
+
+.psl-admin-sync > .psl-admin-sync-help,
+.psl-admin-sync > .psl-admin-status {
+  margin: 0;
+  padding: 0.5rem 1rem 0;
+}
+
+.psl-admin-sync > .psl-admin-sync-help {
+  text-align: right;
+}
+
+/* .blk */
+.psl-admin-block {
+  padding: 0.75rem 1rem;
+}
+
+.psl-admin-block + .psl-admin-block {
+  border-top: 1px solid var(--border-color);
+}
+
+.psl-admin-cap {
+  margin: 0 0 0.5rem;
+  color: var(--psl-gold);
+  font-family: var(--psl-font-display);
+  font-size: var(--psl-section-cap-size);
+  font-weight: 600;
   letter-spacing: var(--psl-label-tracking);
   text-transform: uppercase;
 }
 
-.psl-admin-audit-row {
-  display: grid;
-  grid-template-columns: minmax(12rem, 1fr) auto minmax(14rem, 1.2fr);
-  gap: 0.75rem;
-  align-items: start;
-  padding: 0.75rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-admin-audit-row strong,
-.psl-admin-audit-row span {
-  display: block;
-}
-
-.psl-admin-audit-row > div:first-child span {
-  margin-top: 0.25rem;
-  color: var(--psl-text-muted);
-  font-size: 0.82rem;
-}
-
-.psl-admin-audit-metadata {
+.psl-admin-run-line {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0 0 0.625rem;
+  color: var(--psl-text-muted);
+  font-size: 0.84375rem;
+}
+
+.psl-admin-block > .notification {
+  margin-bottom: 0.625rem;
+}
+
+/* Website logs: .logrow, with the action's code under its name and short details on one line (.kvline). */
+.psl-admin-table .psl-admin-log-row td {
+  height: auto;
+  padding-block: 0.5625rem;
+  vertical-align: top;
+}
+
+.psl-admin-log-row b {
+  display: block;
+  font-weight: 700;
+}
+
+/* .mono: the action's code and the IDs. */
+.psl-admin-logs code {
+  padding: 0;
+  background: transparent;
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-mono);
+  font-size: 0.75rem;
+}
+
+.psl-admin-kvline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+  white-space: nowrap;
+}
+
+.psl-admin-kvline b {
+  display: inline;
+  color: var(--psl-text);
+  font-weight: 500;
+}
+
+.psl-admin-logs .psl-admin-kvline code {
+  color: var(--psl-text);
+  font-weight: 500;
+}
+
+.psl-admin-pager {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* .mcard2: a member on a phone (#713). */
+.psl-admin-member-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem;
+}
+
+.psl-admin-member-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+}
+
+.psl-admin-member-card-top,
+.psl-admin-member-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.psl-admin-member-card-actions {
+  gap: 0.5rem;
+}
+
+.psl-admin-member-card-actions > .button,
+.psl-admin-member-card > .button {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+.psl-admin-member-card .psl-admin-tree {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The mockup's .mcard2 name is a plain b: 16px bold. */
+.psl-admin-member-card .psl-admin-member-name b {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* DisabledReason's look (#720): why a control is off. */
+.psl-admin-sync-help {
+  margin-top: 0.2rem;
+  color: var(--psl-text-muted);
 }
 
 /* The Admin mockup's list foot (.tfoot, #714): the count at the left, Load more at the right. */
@@ -15141,10 +15060,6 @@ html:has(.psl-viewer-window.has-own-header) {
     display: block;
   }
 
-  .psl-sync-metrics {
-    margin-top: 1rem;
-  }
-
   .psl-action-column {
     align-items: stretch;
     margin-top: 1rem;
@@ -15200,45 +15115,94 @@ html:has(.psl-viewer-window.has-own-header) {
     margin-top: 0.35rem;
   }
 
-  .psl-admin-header,
-  .psl-admin-focus,
-  .psl-admin-panel-header,
-  .psl-admin-role-item {
-    display: grid;
-  }
-
-  .psl-admin-workspace {
-    grid-template-columns: 1fr;
-  }
-
+  /* .railphone: the rail is a row of short chips that scrolls on its own (#713). It holds its hidden long names, which
+     are absolutely placed, so they scroll with it instead of widening the page. */
   .psl-admin-sidebar {
-    position: static;
+    position: relative;
+    top: auto;
+    flex-direction: row;
+    gap: 6px;
+    padding: 0.5rem 0.625rem;
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    overflow-x: auto;
+  }
+
+  /* Full width under the header, out over the page's 12px sides and top; the section follows 12px below (the workspace
+     gap), without Bulma's .box:not(:last-child) 24px. */
+  .psl-admin-workspace > .psl-admin-sidebar {
+    margin: -0.75rem -0.75rem 0;
+  }
+
+  .psl-admin-sidebar-item > .psl-admin-dot {
+    display: none;
+  }
+
+  .psl-admin-sidebar-item.is-active {
+    background: color-mix(in srgb, var(--accent-gold) 10%, transparent);
+  }
+
+  /* A section that is off keeps its reason in sight, under its chip (#719). */
+  .psl-admin-sidebar-locked {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .psl-admin-sidebar-locked .psl-admin-sync-help {
+    padding: 0 0.625rem;
+    white-space: nowrap;
+  }
+
+  .psl-admin-roles,
+  .psl-admin-tree,
+  .psl-admin-logs .psl-admin-tree {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .psl-admin-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .psl-admin-sidebar-locked {
-    grid-column: 1 / -1;
+  .psl-admin-wide-only,
+  .psl-admin-grid td.is-left small {
+    display: none;
   }
 
-  .psl-admin-sidebar-item {
-    min-height: 2.75rem;
+  .psl-admin-grid th.is-left,
+  .psl-admin-grid td.is-left {
+    padding-left: 0.75rem;
   }
 
-  .psl-admin-role-tags {
-    justify-content: flex-start;
+  .psl-admin-role-picker {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
-  .psl-admin-member-toolbar,
-  .psl-admin-audit-toolbar,
-  .psl-admin-member-row,
-  .psl-admin-member-role-control,
-  .psl-admin-health-grid,
-  .psl-admin-audit-row {
-    grid-template-columns: 1fr;
+  .psl-admin-role-picker select {
+    width: 100%;
   }
 
-  .psl-admin-audit-metadata {
-    justify-content: flex-start;
+  /* A role's figures wrap a long slug; half the right padding keeps "commissioner" on one line at 390px. */
+  .psl-admin-role-detail .psl-stat-strip > div {
+    padding-right: 0.5rem;
+  }
+
+  /* Edit roles and New role open as sheets from the bottom (#713). */
+  .psl-admin-popover,
+  .psl-admin-sheet {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 30;
+    width: auto;
+    max-height: 80vh;
+    overflow-y: auto;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -12px 32px var(--shadow-color);
   }
 
   .psl-schedule-action-row,
@@ -15306,8 +15270,6 @@ input.input.is-small,
   padding-block: 0;
 }
 
-.psl-admin-permission-tree-menu label,
-.psl-admin-permission-tree-expander,
 .psl-vault-inline-select,
 .psl-vault-mana-choice,
 .psl-folder-tab {
@@ -15315,13 +15277,12 @@ input.input.is-small,
   font-size: 0.875rem;
 }
 
-/* Checkboxes and small icon buttons reach 24×24px; in lists, the Main table checkbox and role-remove button 36px (#684). */
+/* Checkboxes reach 24×24px; a row checkbox's label makes it a 36px target (#684). */
 input[type="checkbox"] {
   min-inline-size: 1.5rem;
   min-block-size: 1.5rem;
 }
 
-.psl-admin-role-pill-list button,
 .psl-row-checkbox {
   display: inline-grid;
   min-inline-size: var(--control-size);
@@ -15332,11 +15293,6 @@ input[type="checkbox"] {
 /* The label is the row checkbox's padding, so its cell keeps rows that are already 36px from growing. */
 td:has(> .psl-row-checkbox) {
   padding-block: 0;
-}
-
-/* The control-size list above already gives it its height; the label beside it doesn't open it. */
-.psl-admin-permission-tree-expander {
-  min-inline-size: var(--control-size);
 }
 
 /* A checkbox's label in a list is its tap target (#684); align-content centers the column chooser's block labels. */

@@ -78,6 +78,17 @@
             ],
             "title": "Actor User Id"
           },
+          "actor_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Username"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -149,6 +160,7 @@
           "action",
           "outcome",
           "actor_user_id",
+          "actor_username",
           "resource_type",
           "resource_id",
           "season_id",

@@ -2163,6 +2163,8 @@ export interface components {
             action: string;
             /** Actor User Id */
             actor_user_id: string | null;
+            /** Actor Username */
+            actor_username: string | null;
             /**
              * Created At
              * Format: date-time

@@ -3421,8 +3421,6 @@ describe("AppShell", () => {
     // Its eyebrow is the mockup's gold, 6.4:1 on the blue glow's peak, the same in both themes (#791).
     expect(cssRule(".psl-home-band-eyebrow")).toContain("color: var(--accent-gold);");
     expect(cssRule('input[type="checkbox"]')).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
-    // The permission tree's expander is 36px wide too: the label beside it doesn't open it.
-    expect(cssRule(".psl-admin-permission-tree-expander")).toContain("min-inline-size: var(--control-size);");
     // A checkbox's label in a list is its 36px target; the menus holding them scroll past 18rem.
     expect(cssRule(".psl-filter-option,\n.psl-deck-library-columns-menu .checkbox")).toContain(
       "min-block-size: var(--control-size);"
@@ -3431,13 +3429,15 @@ describe("AppShell", () => {
     expect(cssRule(".psl-filter-dropdown-menu")).toContain("max-height: 18rem;\n  padding: 0.5rem;\n  overflow: auto;");
     expect(cssRule(".psl-deck-library-columns-menu")).toContain("max-height: 18rem;\n  overflow: auto;");
     // A row checkbox with no label text gets a 36px label around its 24px box; its cell drops its vertical padding.
-    expect(cssRule(".psl-admin-role-pill-list button,\n.psl-row-checkbox")).toContain(
+    expect(cssRule(".psl-row-checkbox")).toContain(
       "min-inline-size: var(--control-size);\n  min-block-size: var(--control-size);"
     );
-    // The icon-only role buttons look off when disabled, without write access (#720).
-    expect(
-      cssRule(".psl-admin-role-delete-affordance:disabled,\n.psl-admin-role-pill-list button:disabled")
-    ).toContain("color: var(--text-disabled);\n  cursor: not-allowed;");
+    // The icon-only role delete looks off when disabled, without write access (#720); a role chip's remove is a whole
+    // chip, the shared button disabled look (#712).
+    expect(cssRule(".psl-admin-role-delete:disabled")).toContain("color: var(--text-disabled);\n  cursor: not-allowed;");
+    // A role's delete and the grid's boxes reach 24px (#712).
+    expect(cssRule(".psl-admin-role-delete")).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
+    expect(cssRule(".psl-admin-grid-target")).toContain("min-inline-size: 1.5rem;\n  min-block-size: 1.5rem;");
     expect(cssRule("td:has(> .psl-row-checkbox)")).toContain("padding-block: 0;");
     // The filter menus' Clear button and the set group's expand button are 36px too.
     expect(cssRule(".button.psl-filter-clear-option")).toContain("min-height: var(--control-size);");

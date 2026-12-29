@@ -20,8 +20,7 @@ wordLayout.replaceSync(`
   /* Children of the flex and grid boxes in app.css. */
   :where(
     .navbar-start,
-    .psl-admin-role-create-form,
-    .psl-admin-role-flags,
+    .psl-admin-chips,
     .psl-admin-role-select,
     .psl-admin-sidebar,
     .psl-auth-actions,
@@ -62,8 +61,7 @@ wordLayout.replaceSync(`
     .label,
     .select,
     .textarea,
-    .psl-admin-role-select strong,
-    .psl-admin-role-select small,
+    .psl-admin-check small,
     .psl-import-sheets > label
   ),
   /* Inline in the browser too, but Testing Library trims the space its text starts with ("Instants · 2"). */
