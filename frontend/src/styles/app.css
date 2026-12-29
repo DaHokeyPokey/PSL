@@ -8174,10 +8174,12 @@ table.psl-admin-grid td {
   font-weight: 700;
 }
 
+/* .mono: the action's code and the IDs. */
 .psl-admin-logs code {
   padding: 0;
   background: transparent;
   color: var(--psl-text-muted);
+  font-family: var(--psl-font-mono);
   font-size: 0.75rem;
 }
 
@@ -15344,7 +15346,7 @@ input.input.is-small,
   font-size: 0.875rem;
 }
 
-/* Checkboxes and small icon buttons reach 24×24px; in lists, the Main table checkbox and role-remove button 36px (#684). */
+/* Checkboxes reach 24×24px; a row checkbox's label makes it a 36px target (#684). */
 input[type="checkbox"] {
   min-inline-size: 1.5rem;
   min-block-size: 1.5rem;

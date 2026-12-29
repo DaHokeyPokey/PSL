@@ -590,7 +590,10 @@ describe("Admin portal redesign (#712)", () => {
       throw new Error("The details did not open.");
     }
     expect(within(details).getByText(/entry type player_add/)).toBeTruthy();
-    expect(within(details).getByText(/card_pool_entry c41d7e88…/)).toBeTruthy();
+    // The opened IDs are monospace too, as the mockup draws them.
+    const ids = within(details).getByText(/card_pool_entry c41d7e88…/);
+    expect(ids.tagName).toBe("CODE");
+    expect(cascadedValue(ids, "font-family")).toBe("var(--psl-font-mono)");
     expect(within(details).getByText(/request 7f3c9a00…/)).toBeTruthy();
     expect(within(intake).getByRole("button", { name: "Hide details" })).toBeTruthy();
     expect(screen.getByText("Showing 5 entries, newest first")).toBeTruthy();
@@ -777,6 +780,9 @@ describe("Admin portal redesign (#712)", () => {
       const line = row.querySelector(".psl-admin-kvline") as HTMLElement;
       expect(cascadedValue(line, "white-space")).toBe("nowrap");
       expect(cascadedValue(line.querySelector("code") as HTMLElement, "font-weight")).toBe("500");
+      // The mockup's .mono: the action's code and the inline IDs in #722's monospace stack.
+      expect(cascadedValue(within(row).getByText("auth.login"), "font-family")).toBe("var(--psl-font-mono)");
+      expect(cascadedValue(line.querySelector("code") as HTMLElement, "font-family")).toBe("var(--psl-font-mono)");
       const icon = document.querySelector(".psl-admin-logs .icon.is-left") as HTMLElement;
       expect(browserCascadedValue(icon, "color")).toBe("var(--psl-text)");
       expect(browserCascadedValue(icon, "height")).toBe("var(--control-size)");

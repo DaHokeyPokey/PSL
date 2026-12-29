@@ -330,12 +330,15 @@ export function AdminLogsSection() {
                                 { label: "IDs", items: details.filter((detail) => detail.isId) }
                               ]
                                 .filter((group) => group.items.length > 0)
-                                .map((group) => (
-                                  <div key={group.label}>
-                                    <b>{group.label}</b>
-                                    {group.items.map((detail) => `${detail.label} ${detail.value}`).join(" · ")}
-                                  </div>
-                                ))}
+                                .map((group) => {
+                                  const text = group.items.map((detail) => `${detail.label} ${detail.value}`).join(" · ");
+                                  return (
+                                    <div key={group.label}>
+                                      <b>{group.label}</b>
+                                      {group.label === "IDs" ? <code>{text}</code> : text}
+                                    </div>
+                                  );
+                                })}
                             </div>
                           </td>
                         </tr>
