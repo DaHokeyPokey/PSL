@@ -1,5 +1,4 @@
-import { Save } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 
 import {
@@ -23,6 +22,7 @@ import {
   ViewerWindowFrame,
   WindowBlockedNote
 } from "../../app/viewerWindows";
+import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -51,6 +51,7 @@ export function SeasonRulesSection({
   const [rulesText, setRulesText] = useState("");
   // Null until the history first loads.
   const [versions, setVersions] = useState<SeasonRulesVersion[] | null>(null);
+  const historyHeadingId = useId();
   const [viewedVersion, setViewedVersion] = useState<ViewedVersion | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +68,7 @@ export function SeasonRulesSection({
   const canEdit = season !== null && canEditSeasonRules(season, session);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
-  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  const { confirmAction, confirmElements, showSuccess } = useConfirmAction({ hasQuietCancel: true });
   const leaveWarning = useUnsavedChangesWarning(savedRules !== null && !isArchived && !isUnchanged, "the season rules");
 
   useEffect(() => {
@@ -83,7 +84,7 @@ export function SeasonRulesSection({
       })
       .catch((caught) => {
         if (isMounted) {
-          setError(safeSeasonError(caught, "We could not load this season's rules."));
+          setError(safeSeasonError(caught, "The season's rules couldn't be loaded."));
         }
       });
 
@@ -196,7 +197,7 @@ export function SeasonRulesSection({
         windowBlocked: outcome === "blocked"
       });
     } catch (caught) {
-      setError(safeSeasonError(caught, "We could not load that version."));
+      setError(safeSeasonError(caught, "The version couldn't be loaded."));
     }
   }
 
@@ -219,126 +220,151 @@ export function SeasonRulesSection({
     }
   }
 
+  const renderHead = (copyRulesFrom: ReactNode) => (
+    <div className="psl-season-panel-head">
+      <div>
+        <h2 className="psl-season-panel-title">{season ? `${season.name} rules` : "Season rules"}</h2>
+        {savedRules?.rulesUpdatedAt ? (
+          <p className="psl-commissioner-rules-updated">
+            {`Last updated ${formatLocalDate(savedRules.rulesUpdatedAt)} by ${
+              savedRules.rulesUpdatedByName ?? "a commissioner"
+            }`}
+          </p>
+        ) : null}
+      </div>
+      {canEdit && !isArchived ? (
+        <div className="psl-season-panel-action psl-commissioner-head-actions">
+          {copyRulesFrom}
+          <button
+            className="button is-primary"
+            disabled={isSaving || isUnchanged}
+            onClick={handleSave}
+            type="button"
+          >
+            {isSaving ? "Saving" : "Save rules"}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+  const history = canManage ? (
+    <section aria-labelledby={historyHeadingId}>
+      <div className="psl-season-panel-head">
+        <h3 className="psl-season-panel-title" id={historyHeadingId}>
+          Version history
+        </h3>
+        {versions ? <p className="psl-season-panel-note">{versions.length}</p> : null}
+      </div>
+      {historyError ? <p className="psl-match-inline is-error">{historyError}</p> : null}
+      {versions === null ? (
+        historyError ? null : (
+          <p className="psl-commissioner-state" role="status">
+            Loading version history…
+          </p>
+        )
+      ) : versions.length === 0 ? (
+        <p className="psl-commissioner-state">No saved versions yet.</p>
+      ) : (
+        <ul className="psl-commissioner-rows">
+          {versions.map((version) => (
+            <li className="psl-commissioner-row" key={version.id}>
+              <div>
+                {formatLogTime(version.createdAt)}
+                <small>{`by ${version.createdByName ?? "a commissioner"}`}</small>
+              </div>
+              <button className="button is-small" onClick={() => void viewVersion(version)} type="button">
+                View
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  ) : null;
+  const readOnlyReason = !canManage
+    ? "Only this season's commissioners or an admin can edit its rules."
+    : isArchived
+      ? "Archived season rules are read-only."
+      : !canEdit
+        ? "You don't have permission to edit this season's rules."
+        : null;
+
   return (
-    <div className="psl-commissioner-panel">
+    <div className="box psl-season-panel">
       {success ? (
         <ToastNotification onDismiss={() => setSuccess(null)} tone="success">
           {success}
         </ToastNotification>
       ) : null}
-      <p className="heading">Season rules</p>
-      <h2 className="title is-4">{season ? `${season.name} rules` : "Season rules"}</h2>
-      {savedRules?.rulesUpdatedAt ? (
-        <p>
-          {`Last updated ${formatLocalDate(savedRules.rulesUpdatedAt)} by ${
-            savedRules.rulesUpdatedByName ?? "a commissioner"
-          }`}
+      {error ? (
+        <p className="psl-match-inline is-error" role="alert">
+          {error}
         </p>
       ) : null}
-      {error ? (
-        <div className="notification is-danger is-light" role="alert">
-          {error}
-        </div>
-      ) : null}
       {season === null ? (
-        error ? null : <p role="status">Loading season rules…</p>
+        <>
+          {renderHead(null)}
+          {error ? null : (
+            <p className="psl-commissioner-state" role="status">
+              Loading season rules…
+            </p>
+          )}
+        </>
       ) : (
         <>
-          {!canManage ? (
-            <p className="help">Only this season's commissioners or an admin can edit its rules.</p>
-          ) : isArchived ? (
-            <p>Archived season rules are read-only.</p>
-          ) : !canEdit ? (
-            <p className="help">You don't have permission to edit this season's rules.</p>
-          ) : (
-            <div className="buttons">
-              <button
-                className="button psl-vault-action-button"
-                disabled={isSaving || isUnchanged}
-                onClick={handleSave}
-                type="button"
-              >
-                <Save aria-hidden="true" size={16} />
-                <span>{isSaving ? "Saving" : "Save rules"}</span>
-              </button>
-            </div>
-          )}
           {canEdit ? (
             <SeasonRulesEditor
               excludeSeasonId={seasonId}
               onChange={setRulesText}
               readOnly={isArchived}
-              value={rulesText}
-            />
-          ) : (
-            <RulesText empty="No rules written yet." rulesText={rulesText} />
-          )}
-          {canManage ? (
-            <section aria-label="Version history">
-              <h3 className="title is-6">Version history</h3>
-              {historyError ? <p className="help is-danger">{historyError}</p> : null}
-              {versions === null ? (
-                historyError ? null : <p role="status">Loading version history…</p>
-              ) : versions.length === 0 ? (
-                <p>No saved versions yet.</p>
-              ) : (
-                <ul>
-                  {versions.map((version) => (
-                    <li key={version.id}>
-                      <span>{`${formatLogTime(version.createdAt)} by ${
-                        version.createdByName ?? "a commissioner"
-                      }`}</span>{" "}
-                      <button
-                        className="button is-small psl-vault-action-button"
-                        onClick={() => void viewVersion(version)}
-                        type="button"
-                      >
-                        View
-                      </button>
-                    </li>
-                  ))}
-                </ul>
+              renderHead={(copyRulesFrom) => (
+                <>
+                  {renderHead(copyRulesFrom)}
+                  {readOnlyReason ? <p className="psl-match-inline is-info">{readOnlyReason}</p> : null}
+                </>
               )}
-            </section>
-          ) : null}
+              value={rulesText}
+            >
+              {history}
+            </SeasonRulesEditor>
+          ) : (
+            <>
+              {renderHead(null)}
+              <p className="psl-match-inline is-info">{readOnlyReason}</p>
+              <div className={`psl-commissioner-rules is-reading${history ? " has-aside" : ""}`}>
+                <RulesText empty="No rules written yet." rulesText={rulesText} />
+                {history}
+              </div>
+            </>
+          )}
         </>
       )}
-      {viewedVersion ? (
-        <div className="modal is-active">
-          <button
-            aria-label="Close rules version"
-            className="modal-background psl-modal-background-button"
-            onClick={() => setViewedVersion(null)}
-            type="button"
-          />
-          <div
-            aria-labelledby="season-rules-version-heading"
-            aria-modal="true"
-            className="modal-card psl-playoff-rules-modal"
-            role="dialog"
-          >
-            <header className="modal-card-head psl-card-modal-head">
-              <h2 className="modal-card-title" id="season-rules-version-heading">
-                {`Version from ${formatLogTime(viewedVersion.version.createdAt)}`}
-              </h2>
-            </header>
-            <section className="modal-card-body psl-playoff-rules-content">
-              {viewedVersion.windowBlocked ? <WindowBlockedNote /> : null}
-              <RulesText rulesText={viewedVersion.rulesText} />
-            </section>
-            <footer className="modal-card-foot buttons">
-              {isArchived || !canEdit ? null : (
-                <button className="button psl-vault-action-button" onClick={restoreViewedVersion} type="button">
-                  Restore
-                </button>
-              )}
-              <button className="button psl-vault-action-button" onClick={() => setViewedVersion(null)} type="button">
-                Close
+      <ConfirmationDialog
+        actions={
+          <>
+            {isArchived || !canEdit ? null : (
+              <button className="button" onClick={restoreViewedVersion} type="button">
+                Restore
               </button>
-            </footer>
+            )}
+            <button className="button" onClick={() => setViewedVersion(null)} type="button">
+              Close
+            </button>
+          </>
+        }
+        closeAriaLabel="Close rules version"
+        headingId="season-rules-version-heading"
+        isOpen={viewedVersion !== null}
+        onClose={() => setViewedVersion(null)}
+        title={viewedVersion ? `Version from ${formatLogTime(viewedVersion.version.createdAt)}` : null}
+      >
+        {viewedVersion ? (
+          <div className="psl-playoff-rules-content">
+            {viewedVersion.windowBlocked ? <WindowBlockedNote /> : null}
+            <RulesText rulesText={viewedVersion.rulesText} />
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </ConfirmationDialog>
       {/* After the version pop-up, so the Restore step opens over it. */}
       {confirmElements}
       {/* Last, so Back or a link opens it over the version pop-up or a confirm step (#361). */}
@@ -373,7 +399,7 @@ export function SeasonRulesVersionWindow() {
   const [error, setError] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [isAsking, setIsAsking] = useState(false);
-  const { confirmAction, confirmElements } = useConfirmAction();
+  const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
 
   useEffect(() => {
     if (!seasonId || !versionId) {
@@ -387,13 +413,13 @@ export function SeasonRulesVersionWindow() {
           if (version) {
             setViewed({ rulesText, season, version });
           } else {
-            setError("We could not load that version.");
+            setError("The version couldn't be loaded.");
           }
         }
       })
       .catch((caught: unknown) => {
         if (isMounted) {
-          setError(safeSeasonWindowError(caught, "We could not load that version."));
+          setError(safeSeasonWindowError(caught, "The version couldn't be loaded."));
         }
       });
     return () => {

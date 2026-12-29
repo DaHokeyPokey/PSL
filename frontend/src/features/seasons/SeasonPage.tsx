@@ -25,17 +25,16 @@ import { countLabel, ordinal } from "../../app/formatCount";
 import { todayDateString } from "../../app/sandboxClock";
 import { openViewerWindow, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import {
-  addDays,
   formatAgreedMatchTime,
   formatDateRange,
   formatLocalDate,
   formatNearbyDate,
   formatShortDate,
-  formatShortRange
+  formatShortRange,
+  formatWeekDates
 } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
-import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { SeasonBand, SeasonBandPlaceholder } from "../../components/SeasonBand";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { useIsPhone } from "../../components/useIsPhone";
@@ -52,6 +51,8 @@ import {
 import { findCurrentWeek } from "../schedule/currentWeek";
 import { buildScheduleWeeks, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import { CatchUpBanner } from "./CatchUpBanner";
+import { PlayerPicture } from "./PlayerPicture";
+import { SeasonInfoList, type SeasonInfoRow } from "./SeasonInfoList";
 import { safeSeasonError, safeSeasonWindowError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
 import { formatLifecyclePhase } from "./seasonSettings";
@@ -644,7 +645,7 @@ export function SeasonPage() {
               </h2>
               {week ? (
                 <small className="psl-season-panel-note">
-                  <ShortOnPhones short={playedSummary(week)}>{`${weekDates(week)} · ${playedSummary(week)}`}</ShortOnPhones>
+                  <ShortOnPhones short={playedSummary(week)}>{`${formatWeekDates(week.roundStartDate)} · ${playedSummary(week)}`}</ShortOnPhones>
                 </small>
               ) : null}
             </div>
@@ -724,7 +725,11 @@ function SeasonHeader({
         <WeekPicker
           onChange={onWeekChange}
           weekId={week.id}
-          weeks={weeks.map((option) => ({ dates: weekDates(option), id: option.id, label: weekLabel(option) }))}
+          weeks={weeks.map((option) => ({
+            dates: formatWeekDates(option.roundStartDate),
+            id: option.id,
+            label: weekLabel(option)
+          }))}
         />
       ) : null}
       <button className="button" onClick={onOpenRules} type="button">
@@ -887,23 +892,6 @@ function SeasonCard({
       </h3>
       {children}
     </article>
-  );
-}
-
-// A player's round picture, or a "?" for a seat nobody holds yet.
-function PlayerPicture({ player }: { player: Pick<SchedulePlayer, "avatarUrl" | "displayName" | "username"> | null }) {
-  if (!player) {
-    return (
-      <span aria-hidden="true" className="psl-season-player-avatar is-empty">
-        ?
-      </span>
-    );
-  }
-  const name = playerName(player);
-  return (
-    <div aria-label={`${name} profile picture`} className="psl-season-player-avatar" role="img">
-      <PlayerAvatar name={name} src={player.avatarUrl} />
-    </div>
   );
 }
 
@@ -1186,27 +1174,6 @@ function DraftSchedulePanel({
         </div>
       )}
     </section>
-  );
-}
-
-interface SeasonInfoRow {
-  label: string;
-  value: string;
-  // A second line under the value.
-  detail?: string;
-}
-
-function SeasonInfoList({ className = "psl-season-info-grid", rows }: { className?: string; rows: SeasonInfoRow[] }) {
-  return (
-    <dl className={className}>
-      {rows.map((row) => (
-        <div className="psl-season-info-item" key={row.label}>
-          <dt>{row.label}</dt>
-          <dd>{row.value}</dd>
-          {row.detail ? <dd>{row.detail}</dd> : null}
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -2035,12 +2002,6 @@ function displayMatchTime(match: ScheduleMatch): string {
   }
   // A date agreed without a time reads as the date alone (D-155).
   return formatAgreedMatchTime(match, " · ") ?? "Time TBD";
-}
-
-function weekDates(week: MatchWeekView): string {
-  return week.roundStartDate
-    ? `${formatShortDate(week.roundStartDate)} – ${formatShortDate(addDays(week.roundStartDate, 6))}`
-    : "Date TBD";
 }
 
 // How many of the week's matches have a final result: "2 of 4 played".

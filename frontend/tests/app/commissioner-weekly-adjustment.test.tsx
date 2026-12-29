@@ -306,17 +306,6 @@ function renderManagePage() {
   );
 }
 
-// What a sighted user reads: the text without the screen-reader-only parts.
-function visibleText(element: HTMLElement | undefined): string {
-  const copy = element?.cloneNode(true) as HTMLElement | undefined;
-  copy?.querySelectorAll(".is-sr-only").forEach((hidden) => hidden.remove());
-  return copy?.textContent?.trim() ?? "";
-}
-
-function visibleLabel(name: string): string {
-  return visibleText((screen.getByLabelText(name) as HTMLInputElement | HTMLSelectElement).labels?.[0]);
-}
-
 function modeButton(name: "Correct the pool" | "Adjust a Weekly Add" | "Reopen a Weekly Add"): HTMLElement {
   return within(screen.getByRole("group", { name: "Card pool corrections view" })).getByRole("button", { name });
 }
@@ -343,8 +332,7 @@ function reopenedRows(): string[] {
     .getAllByRole("row")
     .slice(1)
     .map((row) =>
-      within(row)
-        .getAllByRole("cell")
+      [...row.children]
         .slice(0, 3)
         .map((cell) => cell.textContent)
         .join(" | ")
@@ -572,7 +560,7 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     ]);
   });
 
-  // A result card is narrow, so its rows show short words; the card's name stays in each accessible name (round 1).
+  // The mockup's rows have no labels to see, so each control's accessible name says what it is, and of which card (#722).
   it("shows each row's short words and keeps the card's name in every accessible name", async () => {
     globalThis.fetch = fetchMock() as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -582,14 +570,14 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     await user.click(screen.getByRole("button", { name: "Browse set" }));
     expect(await screen.findByRole("heading", { name: "Helpful Hunter" })).toBeTruthy();
 
-    expect(visibleText(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }))).toBe("Save");
-    expect(visibleLabel("Finish for Helpful Hunter")).toBe("Finish");
-    expect(visibleLabel("Quantity for Helpful Hunter")).toBe("Quantity");
+    expect(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }).textContent).toBe("Save");
+    expect(screen.getByRole("combobox", { name: "Finish for Helpful Hunter" })).toBeTruthy();
+    expect(screen.getByRole("spinbutton", { name: "Quantity for Helpful Hunter" })).toBeTruthy();
 
     await openAdjustFor(user);
-    expect(visibleText(screen.getByRole("button", { name: "Adjust Helpful Hunter" }))).toBe("Adjust");
-    expect(visibleLabel("Finish for Helpful Hunter")).toBe("Finish");
-    expect(visibleLabel("Quantity change for Helpful Hunter")).toBe("Quantity change");
+    expect(screen.getByRole("button", { name: "Adjust Helpful Hunter" }).textContent).toBe("Adjust");
+    const change = screen.getByRole("spinbutton", { name: "Quantity change for Helpful Hunter" }) as HTMLInputElement;
+    expect(change.placeholder).toBe("Change");
   });
 
   it("gives no Adjust control for the manager's own pool", async () => {
@@ -928,7 +916,7 @@ describe("Commissioner Reopen a Weekly Add (#871)", () => {
     expect(reopenedRows()).toEqual(["Co-Commissioner | Pre-Week 1 | Jun 19, 2026, 12:00 PM EDT"]);
     const week = screen.getByLabelText("Closed week") as HTMLSelectElement;
     expect(Array.from(week.options).map((option) => option.value)).toEqual(["1", "2"]);
-    expect(screen.queryByText("We could not load the closed and reopened weeks.")).toBeNull();
+    expect(screen.queryByText("The closed and reopened weeks couldn't be loaded.")).toBeNull();
   });
 
   it.each(["completed", "archived"])("offers nothing to reopen once the season is %s", async (status) => {
@@ -955,13 +943,13 @@ describe("Commissioner Reopen a Weekly Add (#871)", () => {
 
     renderManagePage();
     await openReopenFor(user);
-    expect(await screen.findByText("We could not load the closed and reopened weeks.")).toBeTruthy();
+    expect(await screen.findByText("The closed and reopened weeks couldn't be loaded.")).toBeTruthy();
     expect(screen.queryByText("No week is reopened in this season.")).toBeNull();
     fails = false;
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByRole("button", { name: "Reopen week" })).toBeTruthy();
-    expect(screen.queryByText("We could not load the closed and reopened weeks.")).toBeNull();
+    expect(screen.queryByText("The closed and reopened weeks couldn't be loaded.")).toBeNull();
   });
 
   it("never offers one player's closed weeks while another's load", async () => {

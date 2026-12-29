@@ -166,11 +166,6 @@ export interface SeasonRulesCopySource {
   updatedAt: string;
 }
 
-export interface CommissionerSeasonFocusResponse {
-  focus: CommissionerSeasonFocusKind;
-  season: SeasonDetail | null;
-}
-
 export interface CommissionerDashboardMember {
   user: SeasonUserSummary;
   position: number;
@@ -617,23 +612,6 @@ export interface RegularSeasonSnapshot {
   participants: SeasonUserSummary[];
 }
 
-export interface ScheduleDraftMatchPayload {
-  roundNumber: number;
-  playerOneUserId: string;
-  playerTwoUserId: string;
-}
-
-export interface ScheduleDraftByePayload {
-  roundNumber: number;
-  userId: string;
-}
-
-export interface ReplaceDraftSchedulePayload {
-  byes: ScheduleDraftByePayload[];
-  matches: ScheduleDraftMatchPayload[];
-  replaceExisting: boolean;
-}
-
 export interface EditPublishedMatchPayload {
   roundNumber: number;
   playerOneUserId: string;
@@ -647,19 +625,6 @@ export interface PagedRequest {
 
 export interface NotificationListRequest extends PagedRequest {
   status?: NotificationStatus | "all";
-}
-
-export async function loadCommissionerSeasonFocus(): Promise<CommissionerSeasonFocusResponse> {
-  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/commissioner-focus", "get">>("/seasons/commissioner-focus");
-  const body = requireRecord(response, "Invalid commissioner season focus response.");
-  return {
-    focus: readString(
-      body,
-      "focus",
-      "Invalid commissioner season focus response."
-    ) as CommissionerSeasonFocusKind,
-    season: body.season === null ? null : normalizeSeasonDetail(body.season)
-  };
 }
 
 export async function loadCommissionerDashboard(): Promise<CommissionerDashboardResponse> {
@@ -916,10 +881,6 @@ export async function cancelSeason(seasonId: string): Promise<void> {
   });
 }
 
-export async function cancelUpcomingSeason(seasonId: string): Promise<void> {
-  await cancelSeason(seasonId);
-}
-
 export async function loadSeasonSchedule(
   seasonId: string,
   view: SeasonScheduleView = "published"
@@ -927,28 +888,6 @@ export async function loadSeasonSchedule(
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule", "get">>(
     `/seasons/${encodeURIComponent(seasonId)}/schedule?view=${encodeURIComponent(view)}`
   );
-  return normalizeScheduleEnvelope(response);
-}
-
-export async function replaceDraftSchedule(
-  seasonId: string,
-  payload: ReplaceDraftSchedulePayload
-): Promise<SeasonSchedule> {
-  const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/schedule/draft", "put">>(`/seasons/${encodeURIComponent(seasonId)}/schedule/draft`, {
-    body: {
-      byes: payload.byes.map((bye) => ({
-        round_number: bye.roundNumber,
-        user_id: bye.userId
-      })),
-      matches: payload.matches.map((match) => ({
-        player_one_user_id: match.playerOneUserId,
-        player_two_user_id: match.playerTwoUserId,
-        round_number: match.roundNumber
-      })),
-      replace_existing: payload.replaceExisting
-    } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/schedule/draft", "put">,
-    method: "PUT"
-  });
   return normalizeScheduleEnvelope(response);
 }
 

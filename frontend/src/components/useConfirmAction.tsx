@@ -21,7 +21,14 @@ export interface ConfirmActionRequest {
 
 // The shared confirm step and success message for every action that changes data (#361). fallbackFocus takes
 // focus when the step closes and the button that opened it is gone (#738).
-export function useConfirmAction({ fallbackFocus }: { fallbackFocus?: () => HTMLElement | null } = {}) {
+export function useConfirmAction({
+  fallbackFocus,
+  hasQuietCancel = false
+}: {
+  fallbackFocus?: () => HTMLElement | null;
+  // Cancel as the Commissioner portal mockup's plain .btn.ghost (#722); the other pages' mockups frame it.
+  hasQuietCancel?: boolean;
+} = {}) {
   const headingId = useId();
   const [request, setRequest] = useState<ConfirmActionRequest | null>(null);
   // Per request, so an action still running never disables or closes a newer confirm step.
@@ -72,7 +79,12 @@ export function useConfirmAction({ fallbackFocus }: { fallbackFocus?: () => HTML
       <ConfirmationDialog
         actions={
           <>
-            <button className="button" disabled={isPending} onClick={cancel} type="button">
+            <button
+              className={hasQuietCancel ? "button is-ghost" : "button"}
+              disabled={isPending}
+              onClick={cancel}
+              type="button"
+            >
               {request?.cancelLabel ?? "Cancel"}
             </button>
             {request?.alternative ? (
