@@ -710,9 +710,11 @@ describe("Commissioner portal redesign (#722): other Dashboard states", () => {
   });
 
   it("names the matches that block the bracket once the last week starts, and why Generate is off", async () => {
+    const bracketCheck = lateAnswer();
     const { path, user } = renderPortal(
       "/commissioner",
       {
+        [PLAYOFFS]: bracketCheck.request,
         [SCHEDULE]: () =>
           schedule([
             match(1, ["Riker", "Data"], result("Riker", 2, 1)),
@@ -738,8 +740,10 @@ describe("Commissioner portal redesign (#722): other Dashboard states", () => {
     ]);
     const generate = within(prep).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement;
     expect(generate.disabled).toBe(true);
-    const reason = document.getElementById(generate.getAttribute("aria-describedby")!)!;
-    expect(reason.textContent).toBe("Generate needs a result for the 2 matches above.");
+    await waitFor(() => expect(bracketCheck.isAsked()).toBe(true));
+    bracketCheck.answer(() => notFound("playoff_not_found"));
+    // "Checking bracket…" is the reason until the bracket's answer comes (AID-905).
+    await waitFor(() => expect(reasonOf(generate)).toBe("Generate needs a result for the 2 matches above."));
     expect(await within(prep).findByRole("table", { name: "Seed preview" })).toBeTruthy();
 
     await user.click(within(prep).getByRole("button", { name: "Open match Data vs Wesley" }));
@@ -1321,13 +1325,14 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
   });
 
   it("says why Include me as a member can't change once a schedule is published", async () => {
-    open();
+    const published = lateAnswer();
+    open({}, { [SCHEDULE]: published.request });
 
     const include = (await screen.findByLabelText("Include me as a member")) as HTMLSelectElement;
-    await waitFor(() => expect(include.disabled).toBe(true));
-    expect(document.getElementById(include.getAttribute("aria-describedby")!)?.textContent).toBe(
-      "Can't change once a schedule is published."
-    );
+    await waitFor(() => expect(published.isAsked()).toBe(true));
+    published.answer(() => schedule());
+    // The season-started reason turns the field off first; the schedule's answer replaces it (AID-905).
+    await waitFor(() => expect([include.disabled, reasonOf(include)]).toEqual([true, NOT_AFTER_SCHEDULE]));
   });
 
   it("keeps the fields a published schedule fixes off until its answer comes, and on when it can't be read (AID-882)", async () => {
