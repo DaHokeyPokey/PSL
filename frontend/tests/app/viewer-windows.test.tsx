@@ -344,6 +344,19 @@ describe("announcements", () => {
     otherPage.close();
   });
 
+  it("reach the page that sent them too when asked, for a newer view there of what changed (#881)", async () => {
+    const received = vi.fn();
+    render(<Listener onAnnouncement={received} />);
+
+    announce({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" }, { alsoThisPage: true });
+
+    await waitFor(() => {
+      expect(received).toHaveBeenCalledWith(
+        expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" })
+      );
+    });
+  });
+
   it("go through the storage event without BroadcastChannel, leaving nothing stored", () => {
     vi.stubGlobal("BroadcastChannel", undefined);
     const setItem = vi.spyOn(Storage.prototype, "setItem");

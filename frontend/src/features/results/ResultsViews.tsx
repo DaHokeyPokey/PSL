@@ -226,6 +226,14 @@ export function MatchResultPanel({
   // Counts the times this panel's result actions replaced the result, so a reload begun before one never shows an
   // older result. A failed action replaces nothing, so a reload under way still lands and shows what changed.
   const ownActions = useRef(0);
+  // False once the panel is gone: an action answering after that has nothing here to show it on.
+  const isShownRef = useRef(false);
+  useEffect(() => {
+    isShownRef.current = true;
+    return () => {
+      isShownRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -451,8 +459,12 @@ export function MatchResultPanel({
           setResultRequestedAt(requestedAt);
           onSaved?.();
           onResultChanged?.(saved);
-          // This match's other open pages reload it; one that misses this reloads on its next focus (#735).
-          announce({ matchId: match.id, seasonId: season.id, type: "match-result-changed" });
+          // This match's other open pages reload it; one that misses this reloads on its next focus (#735). Once this
+          // panel is gone, a newer page for the match in this tab hears it too (#881).
+          announce(
+            { matchId: match.id, seasonId: season.id, type: "match-result-changed" },
+            { alsoThisPage: !isShownRef.current }
+          );
           return typeof message === "string" ? message : message(saved);
         } catch (caught) {
           const reloadMessage = caught instanceof ApiClientError ? RELOAD_MESSAGES[caught.code ?? ""] : undefined;

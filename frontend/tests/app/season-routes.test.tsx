@@ -226,8 +226,10 @@ function scheduleEnvelope(): unknown {
   return buildScheduleEnvelope("published");
 }
 
-function twoWeekScheduleEnvelope(): unknown {
-  const envelope = buildScheduleEnvelope("published") as { schedule: Record<string, unknown> };
+function twoWeekScheduleEnvelope(firstMatchAgreedAt?: string): unknown {
+  const envelope = buildScheduleEnvelope("published", undefined, undefined, firstMatchAgreedAt) as {
+    schedule: Record<string, unknown>;
+  };
   return {
     schedule: {
       ...envelope.schedule,
@@ -3361,6 +3363,69 @@ describe("season routes", () => {
     const poolPanel = await screen.findByRole("region", { name: "Season pool" });
     expect(await within(poolPanel).findByRole("article", { name: "Grizzly Bears" })).toBeTruthy();
     expect(within(poolPanel).queryByRole("article", { name: "Helpful Hunter" })).toBeNull();
+  });
+
+  it("drops one season's title and the card details open in its Weekly Add when a link opens another season's workspace (#881)", async () => {
+    let answerSeasonTwo: () => void = () => undefined;
+    const seasonTwoHeld = new Promise<void>((resolve) => {
+      answerSeasonTwo = resolve;
+    });
+    const [poolItem] = (cardPoolEnvelope() as { pool: { items: Array<{ card: Record<string, unknown> }> } }).pool.items;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/auth/me") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me") {
+        return menuProfileResponse();
+      }
+      if (url === "/api/v1/seasons/season-1") {
+        return jsonResponse(seasonEnvelope("member", "scheduled"));
+      }
+      if (url === "/api/v1/seasons/season-2") {
+        await seasonTwoHeld;
+        return jsonResponse(forSeasonTwo(seasonEnvelope("member", "scheduled"), "Friday Sealed", "Saturday Sealed"));
+      }
+      if (url.includes("/card-pool/weekly-submission")) {
+        return jsonResponse(weeklyAddStatusEnvelope());
+      }
+      if (url.includes("/cards/search")) {
+        return jsonResponse({
+          items: [{ ...poolItem.card, finishes: ["nonfoil", "foil"] }],
+          pagination: { limit: 100, offset: 0, has_more: false, total_count: 1 }
+        });
+      }
+      if (url.includes("/card-pools/user-1")) {
+        return jsonResponse(cardPoolEnvelope());
+      }
+      if (url.includes("/decks")) {
+        return jsonResponse(seasonDecksEnvelope());
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const navbarTitle = () =>
+      within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { level: 1 }).textContent;
+    const cardDetails = () => screen.queryByRole("dialog", { name: /Helpful Hunter/ });
+
+    const goTo = renderWithNavigation("/seasons/season-1/season-vault-deck-builder");
+    await waitFor(() => expect(navbarTitle()).toBe("Friday Sealed"));
+    // The browser blocks the window, so the Weekly Add opens here; a card's details open without picking it.
+    await user.click(await screen.findByRole("button", { name: "Weekly Add" }));
+    const weeklyAdd = await screen.findByRole("dialog", { name: "Weekly Add" });
+    await user.click(await within(weeklyAdd).findByRole("button", { name: "View details for Helpful Hunter" }));
+    expect(await screen.findByRole("dialog", { name: /Helpful Hunter/ })).toBeTruthy();
+
+    goTo("/seasons/season-2/season-vault-deck-builder");
+
+    expect(navbarTitle()).not.toBe("Friday Sealed");
+    expect(cardDetails()).toBeNull();
+    await act(async () => {
+      answerSeasonTwo();
+      await seasonTwoHeld;
+    });
+    await waitFor(() => expect(navbarTitle()).toBe("Saturday Sealed"));
+    expect(cardDetails()).toBeNull();
   });
 
   it("starts another season's page afresh: its loading state, then what its own address asks for (#881)", async () => {
@@ -12769,29 +12834,67 @@ describe("match page redesign (#733)", () => {
     const FIRST_MATCH = "/seasons/season-1/matches/match-1";
     const SECOND_MATCH = "/seasons/season-1/matches/match-2";
 
-    // From now on, requests with this method wait until the returned call lets them answer.
+    // The first match's save answers, once each way.
+    const SAVE_ANSWERS: Array<[string, () => Response]> = [
+      ["accepted", () => jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))],
+      [
+        "refused",
+        () =>
+          jsonResponse(
+            { error: { code: "agreed_time_fixed", message: "The match time can't change once a result is entered." } },
+            { status: 422 }
+          )
+      ]
+    ];
+
+    // From now on, requests with this method wait. The returned call lets them answer and, inside act, waits for their
+    // answers and for the page to read them.
     function holdRequests(method: string): () => Promise<void> {
       let release: () => void = () => undefined;
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
+      const answers: Promise<Response>[] = [];
       const pageFetch = globalThis.fetch;
-      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-        if ((init?.method ?? "GET") === method) {
-          await held;
+      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method ?? "GET") !== method) {
+          return pageFetch(input, init);
         }
-        return pageFetch(input, init);
+        const answer = held.then(() => pageFetch(input, init));
+        answers.push(answer);
+        return answer;
       }) as typeof fetch;
-      // A real wait after letting them go, long enough for their answers to land.
       return () =>
         act(async () => {
           release();
-          await new Promise((resolve) => setTimeout(resolve, 50));
+          await Promise.all(answers);
+          // The page reads each answer's body in the microtasks after it: one task more lets them all run.
+          await new Promise((resolve) => setTimeout(resolve, 0));
         });
     }
 
     async function leaveWithoutSaving(user: ReturnType<typeof userEvent.setup>) {
       await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    }
+
+    // Sends a 5:00 PM agreed time for the first match.
+    async function saveTimeOnFirstMatch(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(await screen.findByRole("button", { name: "Change time" }));
+      typeTime("17:00");
+      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
+      await confirmStep(user, "Save agreed time");
+    }
+
+    async function findWeek(week: string) {
+      expect(within(await findBand()).getByText(new RegExp(`^${week}`))).toBeTruthy();
+    }
+
+    function matchTimeShown(): string | null {
+      return screen.getByRole("region", { name: "Match time" }).textContent;
+    }
+
+    function scheduleReads(fetchMock: ReturnType<typeof answerMatchPage>): number {
+      return sentRequests(fetchMock, "GET").filter(([url]) => url.includes("/schedule?")).length;
     }
 
     it("shows the loading page, and none of the first match's buttons, until the second match loads", async () => {
@@ -12839,17 +12942,7 @@ describe("match page redesign (#733)", () => {
       expect(sentRequests(fetchMock, "PUT")).toEqual([]);
     });
 
-    it.each([
-      ["accepted", () => jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))],
-      [
-        "refused",
-        () =>
-          jsonResponse(
-            { error: { code: "agreed_time_fixed", message: "The match time can't change once a result is entered." } },
-            { status: 422 }
-          )
-      ]
-    ])("leaves the second match's picker, error and address alone when the first match's save is %s after the move", async (_, answerSave) => {
+    it.each(SAVE_ANSWERS)("leaves the second match's picker, error and address alone when the first match's save is %s after the move", async (_, answerSave) => {
       const fetchMock = answerMatchPage({
         onRequest: (method) => (method === "PUT" ? answerSave() : undefined),
         schedule: twoWeekScheduleEnvelope()
@@ -12858,30 +12951,154 @@ describe("match page redesign (#733)", () => {
       const paths: string[] = [];
       const user = userEvent.setup();
       const goTo = renderWithNavigation(FIRST_MATCH, (path) => paths.push(path));
-      await user.click(await screen.findByRole("button", { name: "Change time" }));
-      typeTime("17:00");
-      await user.click(screen.getByRole("button", { name: "Save agreed time" }));
-      await confirmStep(user, "Save agreed time");
+      await saveTimeOnFirstMatch(user);
 
       // The save is still out when the player goes to their Week 2 match.
       goTo(SECOND_MATCH);
       await leaveWithoutSaving(user);
-      expect(within(await findBand()).getByText(/^Week 2/)).toBeTruthy();
-      const matchTimeShown = screen.getByRole("region", { name: "Match time" }).textContent;
-      // Nothing reloads from here on, so no reload can cover up what the answer changes.
-      holdRequests("GET");
+      await findWeek("Week 2");
+      const shownBefore = matchTimeShown();
+      const readsBefore = scheduleReads(fetchMock);
       await letSaveAnswer();
 
-      // It went out for the first match, and changed nothing here.
+      // It went out for the first match, and changed nothing here, not even with a reload.
       expect(sentRequests(fetchMock, "PUT")).toEqual([
         ["/api/v1/seasons/season-1/schedule/matches/match-1/agreed-time", { agreed_match_time_at: "2026-06-07T21:00:00.000Z" }]
       ]);
+      expect(scheduleReads(fetchMock)).toBe(readsBefore);
       expect(currentUnsavedChanges()).toBeNull();
-      expect(screen.getByRole("region", { name: "Match time" }).textContent).toBe(matchTimeShown);
+      expect(matchTimeShown()).toBe(shownBefore);
       expect(screen.queryByText("The match time can't change once a result is entered.")).toBeNull();
       expect(screen.queryByText(/^Agreed time saved/)).toBeNull();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(paths.at(-1)).toBe(SECOND_MATCH);
+    });
+
+    it.each(SAVE_ANSWERS)("keeps a time being typed on the second match when the first match's save is %s after the move", async (_, answerSave) => {
+      answerMatchPage({
+        onRequest: (method) => (method === "PUT" ? answerSave() : undefined),
+        schedule: twoWeekScheduleEnvelope()
+      });
+      const letSaveAnswer = holdRequests("PUT");
+      const user = userEvent.setup();
+      const goTo = renderWithNavigation(FIRST_MATCH);
+      await saveTimeOnFirstMatch(user);
+      goTo(SECOND_MATCH);
+      await leaveWithoutSaving(user);
+      await findWeek("Week 2");
+      await user.click(screen.getByRole("button", { name: "Change time" }));
+      typeTime("19:15");
+      const typed = pickedTime();
+
+      await letSaveAnswer();
+
+      expect(pickedTime()).toEqual(typed);
+      expect(screen.queryByText("The match time can't change once a result is entered.")).toBeNull();
+      // Week 2's own warning still guards the typed time.
+      goTo(FIRST_MATCH);
+      expect(within(await findLeaveDialog()).getByText("You have an unsaved agreed time. Leave without saving?")).toBeTruthy();
+    });
+
+    it("shows the saved time on the first match when the player came back to it before its save answered", async () => {
+      let firstMatchAgreedAt = "2026-06-07T20:00:00Z";
+      answerMatchPage({
+        onRequest: (method, path) =>
+          method === "PUT"
+            ? jsonResponse(matchEnvelope("2026-06-07T21:00:00Z"))
+            : path.startsWith("/seasons/season-1/schedule?")
+              ? jsonResponse(twoWeekScheduleEnvelope(firstMatchAgreedAt))
+              : undefined
+      });
+      const letSaveAnswer = holdRequests("PUT");
+      const user = userEvent.setup();
+      const goTo = renderWithNavigation(FIRST_MATCH);
+      await saveTimeOnFirstMatch(user);
+      goTo(SECOND_MATCH);
+      await leaveWithoutSaving(user);
+      await findWeek("Week 2");
+
+      // Back on the first match, whose read answers before the save went through.
+      goTo(FIRST_MATCH);
+      await findWeek("Week 1");
+      expect(within(screen.getByRole("region", { name: "Match time" })).getByText("Sun, Jun 7, 4:00 PM EDT")).toBeTruthy();
+      firstMatchAgreedAt = "2026-06-07T21:00:00Z";
+      await letSaveAnswer();
+
+      // With no focus or visibility event, the save itself brings the time it set.
+      expect(
+        await within(screen.getByRole("region", { name: "Match time" })).findByText("Sun, Jun 7, 5:00 PM EDT")
+      ).toBeTruthy();
+    });
+
+    describe("a result confirmed on the first match", () => {
+      // The first match's result reads answer firstMatchResult, so a test can say when the confirm went through.
+      let firstMatchResult: unknown;
+
+      function answerWithPendingEntry() {
+        firstMatchResult = withResult(matchResultEnvelope("pending", [memberEntry()]));
+        return answerMatchPage({
+          onRequest: (method, path) =>
+            method === "POST" && path.endsWith("/matches/match-1/result/confirm")
+              ? jsonResponse(matchResultEnvelope("confirmed", [memberEntry()]))
+              : method === "GET" && path.endsWith("/matches/match-1/result")
+                ? jsonResponse(firstMatchResult)
+                : undefined,
+          schedule: twoWeekScheduleEnvelope()
+        });
+      }
+
+      async function confirmOnFirstMatch(user: ReturnType<typeof userEvent.setup>) {
+        await user.click(await screen.findByRole("button", { name: "Confirm result" }));
+        await confirmStep(user, "Confirm result");
+      }
+
+      function secondMatchReads(fetchMock: ReturnType<typeof answerMatchPage>): number {
+        return sentRequests(fetchMock, "GET").filter(([url]) => url.includes("/matches/match-2/result") || url.includes("/schedule?"))
+          .length;
+      }
+
+      it("leaves the second match alone, with no reload, when the confirm answers after the move", async () => {
+        const fetchMock = answerWithPendingEntry();
+        const letConfirmAnswer = holdRequests("POST");
+        const user = userEvent.setup();
+        const goTo = renderWithNavigation(FIRST_MATCH);
+        await confirmOnFirstMatch(user);
+
+        goTo(SECOND_MATCH);
+        await findWeek("Week 2");
+        expect(await screen.findByText("Not entered")).toBeTruthy();
+        const shownBefore = screen.getByRole("main").textContent;
+        const readsBefore = secondMatchReads(fetchMock);
+        await letConfirmAnswer();
+
+        expect(sentRequests(fetchMock, "POST").map(([url]) => url)).toEqual([
+          "/api/v1/seasons/season-1/matches/match-1/result/confirm"
+        ]);
+        expect(secondMatchReads(fetchMock)).toBe(readsBefore);
+        expect(screen.getByRole("main").textContent).toBe(shownBefore);
+        expect(screen.queryByText("Result confirmed.")).toBeNull();
+      });
+
+      it("shows the confirmed result on the first match when the player came back to it before the confirm answered", async () => {
+        answerWithPendingEntry();
+        const letConfirmAnswer = holdRequests("POST");
+        const user = userEvent.setup();
+        const goTo = renderWithNavigation(FIRST_MATCH);
+        await confirmOnFirstMatch(user);
+        goTo(SECOND_MATCH);
+        await findWeek("Week 2");
+
+        // Back on the first match, whose read answers before the confirm went through.
+        goTo(FIRST_MATCH);
+        await findWeek("Week 1");
+        expect(await screen.findByRole("heading", { level: 2, name: "Member entered the result" })).toBeTruthy();
+        firstMatchResult = withResult(matchResultEnvelope("confirmed", [memberEntry()]));
+        await letConfirmAnswer();
+
+        // With no focus or visibility event, the confirm itself brings the result it saved.
+        expect(await screen.findByRole("heading", { level: 2, name: "How it was decided" })).toBeTruthy();
+        expect(screen.queryByRole("heading", { level: 2, name: "Member entered the result" })).toBeNull();
+      });
     });
   });
 
