@@ -9306,9 +9306,11 @@ html.psl-document-vault {
   font-size: 0.9375rem;
 }
 
+/* A long name with no spaces wraps; the card would cut it off. */
 .psl-invite-top > div:last-child {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .psl-invite-top span {
@@ -9331,7 +9333,6 @@ html.psl-document-vault {
   font-weight: 700;
   letter-spacing: 0.03em;
   line-height: normal;
-  overflow-wrap: anywhere;
 }
 
 .psl-invite-facts {

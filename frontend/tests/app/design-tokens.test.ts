@@ -14,6 +14,7 @@ import {
   cssRules,
   declarations,
   DESKTOP_VIEWPORT,
+  inheritedValue,
   mediaMatches,
   PHONE_VIEWPORT,
   type Viewport
@@ -1402,5 +1403,12 @@ describe("season invite page (#751)", () => {
         ["actions", "align-items", "stretch"]
       ])
     ).toEqual([]);
+  });
+
+  it("wraps a long name with no spaces, which the card would cut off", () => {
+    document.body.innerHTML = invite;
+    for (const id of ["season", "inviter", "sentence-season"]) {
+      expect(inheritedValue(document.getElementById(id)!, "overflow-wrap", PHONE_VIEWPORT), id).toBe("anywhere");
+    }
   });
 });

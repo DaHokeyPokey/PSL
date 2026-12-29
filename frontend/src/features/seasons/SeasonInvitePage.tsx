@@ -9,7 +9,7 @@ import {
   lookupSeasonInvite,
   type SeasonInviteLookup
 } from "../../api/seasons";
-import { formatMatchMoment, formatShortRange } from "../../app/formatTime";
+import { formatMatchMoment, formatShortDate, formatShortRange } from "../../app/formatTime";
 import { useAuthSessionActions } from "../../app/AuthSessionContext";
 import { LoadError } from "../../components/LoadError";
 import { SeasonEmblem } from "../../components/SeasonBand";
@@ -99,8 +99,8 @@ export function SeasonInvitePage() {
     });
   }
 
-  // A refused answer shows the invite as it is now, or why it can't be shown; one that can still be answered keeps the
-  // server's reason in the confirm step. Either way the step closes unless the answers stay (#843).
+  // A refused answer shows the invite as it is now, or why it can't be shown; one that can still be answered also keeps
+  // the server's reason in the confirm step. Either way the step closes unless the answers stay (#843).
   async function showRefusal(caught: unknown, fallback: string, answer: "accept" | "decline"): Promise<void> {
     const next = await lookUpInvite(token);
     if (next.kind === "loadError") {
@@ -112,6 +112,7 @@ export function SeasonInvitePage() {
       return;
     }
     if (next.invite && isAnswerable(next.invite)) {
+      setView(next);
       throw new Error(linkProblem(caught, fallback));
     }
     // An Accept whose answer was lost may have joined the season after all.
@@ -131,7 +132,12 @@ export function SeasonInvitePage() {
         try {
           const accepted = await acceptSeasonInvite(token);
           refreshMenuProfile();
-          setView({ kind: "accepted", seasonId: accepted.seasonId, seasonName: invite.season.name });
+          // After a refused try in this same step, the page has a newer invite than the step.
+          setView((current) => ({
+            kind: "accepted",
+            seasonId: accepted.seasonId,
+            seasonName: (current.kind === "invite" && current.invite ? current.invite : invite).season.name
+          }));
         } catch (caught) {
           await showRefusal(caught, "We could not accept this invite.", "accept");
         }
@@ -194,8 +200,8 @@ function InviteCard({
   const season = invite?.season;
   const expiry = invite ? formatMatchMoment(invite.expiresAt, "date") : "";
   const facts = [
-    ["Regular season", season && (formatShortRange(season.seasonStartDate, season.seasonEndDate) ?? "Not set")],
-    ["Playoffs", season && (formatShortRange(season.playoffStartDate, season.playoffEndDate) ?? "Not set")],
+    ["Regular season", season && inviteDates(season.seasonStartDate, season.seasonEndDate)],
+    ["Playoffs", season && inviteDates(season.playoffStartDate, season.playoffEndDate)],
     ["Players", season && `${season.activePlayerCount} of ${season.participantLimit}`],
     ["Starting packs", season?.initialPackCount]
   ] as const;
@@ -257,6 +263,11 @@ function InviteCard({
       </section>
     </>
   );
+}
+
+// The shared short range, or the end alone, which a draft season can have (AID-879).
+function inviteDates(start: string | null, end: string | null): string {
+  return formatShortRange(start, end) ?? (end ? `Ends ${formatShortDate(end)}` : "Not set");
 }
 
 // Only a pending invite to this account, in a season still open and not full, offers Accept and Decline (#754).
