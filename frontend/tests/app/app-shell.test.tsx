@@ -4681,7 +4681,7 @@ describe("Season link and the user menu's Season entry", () => {
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
   });
 
-  it("names the season invite page once, in the navbar (#699)", async () => {
+  it("names the season invite page in the navbar, and the invite's season in its card (#699, #751)", async () => {
     const baseFetch = createProfileRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input) === "/api/v1/seasons/invites/lookup" ? pendingInviteLookupResponse() : baseFetch(input, init)
@@ -4694,9 +4694,9 @@ describe("Season link and the user menu's Season entry", () => {
     );
 
     expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1, name: "Season Invite" })).toBeTruthy();
-    expect(screen.getAllByText(/^season invite$/i)).toHaveLength(1);
-    expect(screen.getByText("Review the invite from your email link, then accept or decline it.")).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 }).map((heading) => heading.textContent)).toEqual(["Season Invite"]);
+    expect(screen.getByRole("heading", { level: 2, name: "Friday Sealed" })).toBeTruthy();
+    expect(screen.queryByText("Review the invite from your email link, then accept or decline it.")).toBeNull();
   });
 
   it("shows the Season link once the player accepts an invite from their notifications", async () => {

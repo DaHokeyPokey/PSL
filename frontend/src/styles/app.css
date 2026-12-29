@@ -9267,6 +9267,174 @@ html.psl-document-vault {
   }
 }
 
+/* The invite to answer on the season invite page (#751), the sign-in mockup's .iv-card (frames 4 and 6), 34px under the
+   header; its outcomes are .psl-auth-card. Lines keep the font's own height, as the mockup's do. A failed load keeps the
+   card's place and width (AID-875). */
+.psl-auth-page:has(> .psl-invite-card),
+.psl-auth-page:has(> .psl-invite-load-error) {
+  justify-content: flex-start;
+  padding: 2.125rem 0 2.5rem;
+}
+
+.psl-invite-card,
+.psl-invite-load-error {
+  width: 100%;
+  max-width: 38.75rem;
+}
+
+.psl-invite-card {
+  overflow: hidden;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 16px;
+  background: var(--psl-panel-bg);
+  line-height: normal;
+}
+
+.psl-invite-top {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.125rem 1.25rem;
+  border-bottom: 1px solid var(--border-color);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent-gold) 12%, transparent), transparent 70%);
+}
+
+/* Full size on phones too, as drawn, unlike the season band's. */
+.psl-invite-top .psl-season-emblem {
+  width: 52px;
+  height: 52px;
+  font-size: 0.9375rem;
+}
+
+/* A long name with no spaces wraps; the card would cut it off. */
+.psl-invite-top > div:last-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.psl-invite-top span {
+  color: var(--psl-text-muted);
+  font-size: 0.875rem;
+}
+
+.psl-invite-top .psl-invite-kicker {
+  color: var(--accent-gold);
+  font-family: var(--psl-font-display);
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.psl-invite-card h2 {
+  margin: 0.125rem 0 0.1875rem;
+  color: var(--psl-text-strong);
+  font-size: 1.375rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: normal;
+}
+
+.psl-invite-facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-invite-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  padding: 0.75rem 1rem;
+  border-right: 1px solid var(--border-color);
+}
+
+.psl-invite-facts > div:last-child {
+  border-right: 0;
+}
+
+.psl-invite-facts dt {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-invite-facts dd {
+  margin: 0;
+  color: var(--psl-text);
+  font-size: 0.90625rem;
+  font-weight: 600;
+}
+
+.psl-invite-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem 1.125rem;
+}
+
+.psl-invite-body p {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.psl-invite-body p b {
+  color: var(--psl-text);
+  font-weight: 600;
+}
+
+.psl-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+/* The large .btn with the invite card's 13.5px text. */
+.button.psl-button-invite {
+  font-size: 0.84375rem;
+}
+
+/* While the invite loads (AID-875): a line in each value's place, and the answers' room. */
+.psl-invite-card .psl-skeleton {
+  display: inline-block;
+  height: 0.7em;
+}
+
+.psl-invite-card.is-loading .psl-invite-body {
+  visibility: hidden;
+}
+
+@media screen and (max-width: 768px) {
+  .psl-auth-page:has(> .psl-invite-card),
+  .psl-auth-page:has(> .psl-invite-load-error) {
+    padding: 0.75rem 0;
+  }
+
+  .psl-invite-card h2 {
+    font-size: 1.1875rem;
+  }
+
+  .psl-invite-facts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .psl-invite-facts > div:nth-child(2) {
+    border-right: 0;
+  }
+
+  .psl-invite-facts > div:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .psl-invite-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 /* Home is a start page for the week (#742, mockup #741): the header, the season band, Your week and the tiles
    fit 1440×900 without scrolling, under the 72rem cap the mockups assume (D-225). Lines keep the font's own height
    wherever the mockup sets none (#791). */
