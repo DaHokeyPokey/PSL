@@ -1306,3 +1306,101 @@ describe("app header, phone menu and shared pieces (#790)", () => {
     }
   });
 });
+
+// The invite card, the sign-in mockup's frames 4 and 6 (.iv-card, #749).
+describe("season invite page (#751)", () => {
+  const invite = `
+      <section class="psl-auth-page" id="page">
+        <section class="psl-invite-card" id="card">
+          <div class="psl-invite-top" id="top">
+            <div class="psl-season-emblem" id="emblem"></div>
+            <div><span class="psl-invite-kicker" id="kicker"></span><h2 id="season"></h2><span id="inviter"></span></div>
+          </div>
+          <dl class="psl-invite-facts" id="facts">
+            <div><dt></dt><dd></dd></div>
+            <div id="playoffs"><dt></dt><dd></dd></div>
+            <div id="players"><dt id="label"></dt><dd id="value"></dd></div>
+            <div id="packs"><dt></dt><dd></dd></div>
+          </dl>
+          <div class="psl-invite-body" id="body">
+            <p id="sentence"><b id="sentence-season"></b></p>
+            <div class="psl-invite-actions" id="actions">
+              <button class="button is-primary is-medium psl-button-invite" id="accept"></button>
+            </div>
+          </div>
+        </section>
+      </section>
+      <section class="psl-auth-page" id="failed-page">
+        <div class="psl-invite-load-error" id="load-error"></div>
+      </section>`;
+
+  function differences(viewport: Viewport, expected: Array<[string, string | string[], string | undefined]>): string[] {
+    document.body.innerHTML = invite;
+    return expected.flatMap(([id, property, want]) => {
+      const actual = browserCascadedValue(document.getElementById(id)!, property, [], viewport);
+      return actual === want ? [] : [`${id} ${String(property)}: ${actual}, wants ${want}`];
+    });
+  }
+
+  it("draws the card as the mockup's .iv-card", () => {
+    expect(
+      differences(DESKTOP_VIEWPORT, [
+        ["page", ["padding"], "2.125rem 0 2.5rem"],
+        ["page", "justify-content", "flex-start"],
+        ["card", "max-width", "38.75rem"],
+        ["card", "border", "1px solid var(--border-color-strong)"],
+        ["card", "border-radius", "16px"],
+        ["top", "padding", "1.125rem 1.25rem"],
+        ["top", "gap", "1rem"],
+        ["emblem", "width", "52px"],
+        ["kicker", "font-size", "0.75rem"],
+        ["kicker", "letter-spacing", "0.1em"],
+        ["kicker", "color", "var(--accent-gold)"],
+        ["season", "font-size", "1.375rem"],
+        ["season", "font-weight", "700"],
+        ["season", "letter-spacing", "0.03em"],
+        ["season", "margin", "0.125rem 0 0.1875rem"],
+        ["inviter", "font-size", "0.875rem"],
+        ["facts", "grid-template-columns", "repeat(4, 1fr)"],
+        ["players", "padding", "0.75rem 1rem"],
+        ["players", ["border-right"], "1px solid var(--border-color)"],
+        ["packs", ["border-right"], "0"],
+        ["label", "font-size", "0.75rem"],
+        ["value", "font-size", "0.90625rem"],
+        ["value", "font-weight", "600"],
+        ["body", "padding", "1rem 1.25rem 1.125rem"],
+        ["sentence", "font-size", "0.875rem"],
+        ["sentence-season", "font-weight", "600"],
+        ["actions", "gap", "0.625rem"],
+        ["accept", "min-block-size", "2.5rem"],
+        ["accept", "padding", "0 1.125rem"],
+        ["accept", "font-size", "0.84375rem"],
+        // A failed load keeps the card's place and width (AID-875).
+        ["failed-page", ["padding"], "2.125rem 0 2.5rem"],
+        ["failed-page", "justify-content", "flex-start"],
+        ["load-error", "max-width", "38.75rem"]
+      ])
+    ).toEqual([]);
+  });
+
+  it("stacks the card on a phone: two facts a row, and the answers under each other, full width", () => {
+    expect(
+      differences(PHONE_VIEWPORT, [
+        ["page", ["padding"], "0.75rem 0"],
+        ["failed-page", ["padding"], "0.75rem 0"],
+        // Not the season band's smaller phone emblem.
+        ["emblem", "width", "52px"],
+        ["emblem", "height", "52px"],
+        ["emblem", "font-size", "0.9375rem"],
+        ["season", "font-size", "1.1875rem"],
+        ["facts", "grid-template-columns", "repeat(2, 1fr)"],
+        ["playoffs", ["border-right"], "0"],
+        ["playoffs", ["border-bottom"], "1px solid var(--border-color)"],
+        ["players", ["border-right"], "1px solid var(--border-color)"],
+        ["players", ["border-bottom"], undefined],
+        ["actions", "flex-direction", "column"],
+        ["actions", "align-items", "stretch"]
+      ])
+    ).toEqual([]);
+  });
+});

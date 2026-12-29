@@ -23,9 +23,7 @@ export function SeasonBand({
 }) {
   return (
     <section aria-labelledby="season-band-heading" className={`box psl-season-band${className}`}>
-      <div aria-label={`${season.name} season symbol`} className="psl-season-emblem" role="img">
-        {seasonEmblem(season)}
-      </div>
+      <SeasonEmblem name={season.name} setCode={season.selectedSet?.code} />
       <div className="psl-season-band-title">
         <h2 className="psl-season-band-name" id="season-band-heading">
           {season.name}
@@ -53,16 +51,17 @@ export function SeasonBandPlaceholder() {
   );
 }
 
-// The season's symbol: its set's code, else its name's initials.
-function seasonEmblem(season: Pick<SeasonDetail, "name" | "selectedSet">): string {
-  if (season.selectedSet) {
-    return season.selectedSet.code.toUpperCase();
-  }
-  return season.name
+// The season's symbol: its set's code, else its name's initials. Also on the season invite card (#751).
+export function SeasonEmblem({ name, setCode }: { name: string; setCode: string | null | undefined }) {
+  const initials = name
     .split(/\s+/)
     .filter(Boolean)
     .map((word) => word[0])
     .join("")
-    .slice(0, 3)
-    .toUpperCase();
+    .slice(0, 3);
+  return (
+    <div aria-label={`${name} season symbol`} className="psl-season-emblem" role="img">
+      {(setCode ?? initials).toUpperCase()}
+    </div>
+  );
 }

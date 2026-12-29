@@ -273,8 +273,14 @@ export interface SeasonInviteLookup {
   season: {
     id: string;
     name: string;
+    setCode: string | null;
+    seasonStartDate: string | null;
+    seasonEndDate: string | null;
+    playoffStartDate: string | null;
+    playoffEndDate: string | null;
     activePlayerCount: number;
     participantLimit: number;
+    initialPackCount: number;
     joiningOpen: boolean;
     isFull: boolean;
   };
@@ -1398,8 +1404,14 @@ export async function lookupSeasonInvite(token: string): Promise<SeasonInviteLoo
     season: {
       id: readString(season, "id", "Invalid season invite response."),
       name: readString(season, "name", "Invalid season invite response."),
+      setCode: readNullableString(season, "set_code"),
+      seasonStartDate: readNullableString(season, "season_start_date"),
+      seasonEndDate: readNullableString(season, "season_end_date"),
+      playoffStartDate: readNullableString(season, "playoff_start_date"),
+      playoffEndDate: readNullableString(season, "playoff_end_date"),
       activePlayerCount: readNumber(season, "active_player_count", "Invalid season invite response."),
       participantLimit: readNumber(season, "participant_limit", "Invalid season invite response."),
+      initialPackCount: readNumber(season, "initial_pack_count", "Invalid season invite response."),
       joiningOpen: readBoolean(season, "joining_open"),
       isFull: readBoolean(season, "is_full")
     }
