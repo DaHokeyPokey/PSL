@@ -11,7 +11,7 @@ import { loadSignInProfile } from "../../src/api/profile";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
 import { useTimerAt } from "../../src/components/useTimerAt";
 import { currentUnsavedChanges } from "../../src/components/useUnsavedChangesWarning";
-import { PlayoffBracketPage, RegularSeasonSnapshotPage } from "../../src/features/playoffs/PlayoffViews";
+import { PlayoffPage } from "../../src/features/playoffs/PlayoffViews";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import {
   browserCascadedValue,
@@ -790,6 +790,62 @@ function playInBracketEnvelope(): unknown {
   };
 }
 
+// The playoff page's reads, answered by address (#746); its actions take their answers in turn.
+function playoffPageFetch({
+  actions = [],
+  brackets,
+  role = "commissioner",
+  snapshot = regularSeasonSnapshotEnvelope(),
+  status = "active"
+}: {
+  actions?: Response[];
+  brackets: Record<string, unknown>;
+  role?: "commissioner" | "member";
+  snapshot?: unknown;
+  status?: string;
+}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if ((init?.method ?? "GET") !== "GET") {
+      const answer = actions.shift();
+      if (answer) {
+        return answer;
+      }
+    }
+    if (url.endsWith("/auth/me")) {
+      return verifiedUserResponse();
+    }
+    if (url.endsWith("/seasons/season-1")) {
+      return jsonResponse(seasonEnvelope(role, status));
+    }
+    if (url.includes("/seasons/season-1/participants")) {
+      return jsonResponse(participantsResponse(role === "commissioner"));
+    }
+    if (url.endsWith("/seasons/season-1/standings")) {
+      return jsonResponse(standingsEnvelope());
+    }
+    if (url.endsWith("/regular-season")) {
+      return jsonResponse(snapshot);
+    }
+    const bracket = brackets[/\/seasons\/season-1\/playoffs\/([^/]+)$/.exec(url)?.[1] ?? ""];
+    if (bracket) {
+      return jsonResponse(bracket);
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+// The addresses and bodies of the actions the page sent, in order.
+function playoffActions(fetchMock: ReturnType<typeof playoffPageFetch>): Array<[string, unknown]> {
+  return fetchMock.mock.calls.flatMap(([input, init]): Array<[string, unknown]> =>
+    (init?.method ?? "GET") === "GET"
+      ? []
+      : [[`${init?.method} ${String(input)}`, typeof init?.body === "string" ? JSON.parse(init.body) : undefined]]
+  );
+}
+
 function regularSeasonSnapshotEnvelope(): unknown {
   return {
     regular_season_snapshot: {
@@ -1327,12 +1383,12 @@ describe("season routes", () => {
   });
 
   it.each([
-    ["/seasons/season-1/playoffs/bracket-1", "member", "published", "Playoffs"],
-    ["/seasons/season-1/playoffs/bracket-1", "commissioner", "draft", "Playoffs"],
-    ["/seasons/season-1/playoffs/bracket-1", "member", "draft", "Playoffs"],
-    ["/seasons/season-1/playoffs/bracket-1/regular-season", "member", "published", "Regular Season"]
+    ["/seasons/season-1/playoffs/bracket-1", "member", "published", "Playoff bracket"],
+    ["/seasons/season-1/playoffs/bracket-1", "commissioner", "draft", "Playoff bracket"],
+    ["/seasons/season-1/playoffs/bracket-1", "member", "draft", "The bracket isn't out yet"],
+    ["/seasons/season-1/playoffs/bracket-1/regular-season", "member", "published", "Final standings"]
   ] as const)(
-    "shows %s's own heading in place while its data loads, and keeps it once loaded, for a %s with a %s bracket (#687)",
+    "shows %s's band and tabs in place while its data loads, and keeps them once loaded, for a %s with a %s bracket (#687)",
     async (path, role, bracketStatus, name) => {
       let answerData: () => void = () => undefined;
       const dataHeld = new Promise<void>((resolve) => {
@@ -1356,67 +1412,35 @@ describe("season routes", () => {
         if (url.endsWith("/playoffs/bracket-1")) {
           return jsonResponse(playoffBracketEnvelope(bracketStatus));
         }
+        if (url.endsWith("/seasons/season-1/standings")) {
+          return jsonResponse(standingsEnvelope());
+        }
         throw new Error(`Unexpected request: ${url}`);
       }) as unknown as typeof fetch;
 
       renderAt(path);
 
-      const heading = await screen.findByRole("heading", { level: 2, name });
+      const tabs = await screen.findByRole("navigation", { name: "Playoffs" });
       expect(headingProblems()).toEqual([]);
-      // The loaded layout's places: the sidebar's box, then the main column that holds the heading.
-      const mainColumn = heading.closest(".psl-playoff-main-column");
-      const sidebar = mainColumn?.previousElementSibling as HTMLElement;
-      expect(sidebar.className).toBe("box psl-playoff-leader-sidebar");
-      // The sidebar already has its loaded rows and controls, so it is as tall as it will be: the route's own buttons
-      // work, and the season's lines and the buttons its data decides hold their places unseen, unheard and unreachable.
-      const rows = Array.from(sidebar.querySelectorAll<HTMLElement>("h2, p, button"));
-      const rowShape = () =>
-        Array.from(sidebar.querySelectorAll("h2, p, button"), (row) =>
-          `${row.tagName} ${row.className.replace(" psl-loading-placeholder", "")} ${row.querySelector("svg")?.getAttribute("class") ?? ""}`
-        );
-      const loadingShape = rowShape();
-      const placeholders = Array.from(sidebar.querySelectorAll<HTMLElement>(".psl-loading-placeholder"));
-      expect(placeholders.map((placeholder) => placeholder.tagName)).toEqual(
-        name === "Playoffs" ? ["H2", "P", "P", "BUTTON"] : ["H2", "P", "P"]
+      // The loaded page's places: the band, the tabs, then what is still loading and its words for screen readers.
+      const page = tabs.parentElement as HTMLElement;
+      const parts = () => Array.from(page.children, (part) => part.className);
+      expect(parts()).toEqual(["box psl-season-band", "psl-playoff-tabs", "psl-playoff-loading", "is-sr-only"]);
+      const isRegularSeason = path.endsWith("/regular-season");
+      const tabNames = () => within(tabs).getAllByRole("link").map((tab) => tab.textContent);
+      expect(tabNames()).toEqual(isRegularSeason ? ["Bracket", "Regular season"] : ["Bracket"]);
+      expect(within(tabs).getByRole("link", { current: "page" }).textContent).toBe(
+        isRegularSeason ? "Regular season" : "Bracket"
       );
-      for (const placeholder of placeholders) {
-        expect(placeholder.getAttribute("aria-hidden")).toBe("true");
-        placeholder.focus();
-        expect(document.activeElement).not.toBe(placeholder);
-      }
-      expect(seasonPageCssRule(".psl-loading-placeholder")).toContain("visibility: hidden;");
-      expect(
-        within(sidebar)
-          .getAllByRole("button")
-          .map((button) => button.textContent)
-      ).toEqual(name === "Playoffs" ? ["Season overview", "Playoffs"] : ["Season overview", "Playoffs", "Regular Season"]);
 
       answerData();
 
-      // The season's lines fill in. A draft has no Regular Season yet: its row keeps its place, unseen, unheard and
-      // unreachable, so the sidebar's height and the heading below it stay put (jsdom has no layout: rows, not pixels).
-      expect(await within(sidebar).findByRole("heading", { level: 2, name: "Friday Sealed" })).toBe(rows[0]);
-      const stillHeld = Array.from(sidebar.querySelectorAll<HTMLElement>(".psl-loading-placeholder"));
-      expect(stillHeld.map((row) => row.textContent)).toEqual(bracketStatus === "draft" ? ["Regular Season"] : []);
-      for (const row of stillHeld) {
-        expect(row.getAttribute("aria-hidden")).toBe("true");
-        row.focus();
-        expect(document.activeElement).not.toBe(row);
-      }
-      expect(rowShape()).toEqual(loadingShape);
-      expect(Array.from(sidebar.querySelectorAll("h2, p, button"))).toSatisfy((loaded: Element[]) =>
-        loaded.every((row, index) => row === rows[index])
-      );
-      expect(
-        within(sidebar)
-          .getAllByRole("button")
-          .map((button) => button.textContent)
-      ).toEqual(
-        bracketStatus === "draft" ? ["Season overview", "Playoffs"] : ["Season overview", "Playoffs", "Regular Season"]
-      );
-      expect(mainColumn?.previousElementSibling).toBe(sidebar);
-      expect(screen.getByRole("heading", { level: 2, name })).toBe(heading);
-      expect(heading.closest(".psl-playoff-main-column")).toBe(mainColumn);
+      expect(await screen.findByRole("heading", { level: 2, name })).toBeTruthy();
+      expect(parts().slice(0, 2)).toEqual(["box psl-season-band", "psl-playoff-tabs"]);
+      expect(within(page.children[0] as HTMLElement).getByRole("heading", { level: 2, name: "Friday Sealed" })).toBeTruthy();
+      // The same tabs, in place. A draft has no Regular season yet.
+      expect(screen.getByRole("navigation", { name: "Playoffs" })).toBe(tabs);
+      expect(tabNames()).toEqual(bracketStatus === "draft" ? ["Bracket"] : ["Bracket", "Regular season"]);
       expect(headingProblems()).toEqual([]);
     }
   );
@@ -3338,40 +3362,26 @@ describe("season routes", () => {
   });
 
   it("renders the dedicated playoff review route for commissioners with approval copy", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({ brackets: { "bracket-1": playoffBracketEnvelope("draft") } });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
-    expect(
-      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
-    ).toBeTruthy();
-    expect(screen.getByText("Draft review")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Regular Season" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Approve playoffs & complete the regular season" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Seed order" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Regular season" })).toBeNull();
   });
 
   it("confirms playoff approval, redirects to the published playoff route, and explains reopen limits", async () => {
     const paths: string[] = [];
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const fetchMock = playoffPageFetch({
+      actions: [jsonResponse(playoffBracketEnvelope("published"))],
+      brackets: { "bracket-1": playoffBracketEnvelope("draft") }
+    });
 
     renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
 
-    await user.click(
-      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
-    );
+    await user.click(await screen.findByRole("button", { name: "Approve playoffs & complete the regular season" }));
 
     expect(screen.getByRole("dialog", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
     expect(screen.getByText(/publishes the playoff bracket/i)).toBeTruthy();
@@ -3387,25 +3397,18 @@ describe("season routes", () => {
     );
 
     expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
-    await waitFor(() => {
-      expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-1");
-      expect(fetchMock).toHaveBeenLastCalledWith(
-        "/api/v1/seasons/season-1/playoffs/publish",
-        expect.objectContaining({ method: "POST" })
-      );
-    });
+    await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-1"));
+    expect(playoffActions(fetchMock)).toEqual([
+      ["POST /api/v1/seasons/season-1/playoffs/publish", { keep_seed_order: false }]
+    ]);
   });
 
   it("asks before saving a changed seed order, and warns before leaving it unsaved (#361)", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const fetchMock = playoffPageFetch({
+      actions: [jsonResponse(playoffBracketEnvelope("draft"))],
+      brackets: { "bracket-1": playoffBracketEnvelope("draft") }
+    });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
@@ -3413,14 +3416,14 @@ describe("season routes", () => {
     await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
     await user.click(screen.getByRole("link", { name: "Go to Profile" }));
     const leaveDialog = await findLeaveDialog();
-    expect(within(leaveDialog).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+    expect(within(leaveDialog).getByText("You have unsaved changes to the seed order. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
 
     await user.click(screen.getByRole("button", { name: "Save seed order" }));
     const saveDialog = await findStepDialog("Save seed order");
     expect(within(saveDialog).getByText("Save the draft seed order?")).toBeTruthy();
     await user.click(within(saveDialog).getByRole("button", { name: "Cancel" }));
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(playoffActions(fetchMock)).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Save seed order" }));
     await confirmStep(user, "Save seed order");
     expect(await screen.findByText("Draft seed order saved.")).toBeTruthy();
@@ -3441,17 +3444,12 @@ describe("season routes", () => {
         }))
       }
     };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(draft))
-      .mockResolvedValueOnce(jsonResponse(saved))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const fetchMock = playoffPageFetch({
+      actions: [jsonResponse(saved), jsonResponse(playoffBracketEnvelope("published"))],
+      brackets: { "bracket-1": draft }
+    });
     const approveButton = () =>
-      screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" }) as HTMLButtonElement;
+      screen.getByRole("button", { name: "Approve playoffs & complete the regular season" }) as HTMLButtonElement;
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
@@ -3459,25 +3457,23 @@ describe("season routes", () => {
     await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
 
     expect(approveButton().disabled).toBe(true);
-    expect(screen.getByText("Save seed order first.")).toBeTruthy();
+    expect(screen.getByText("Save or discard your seed order first.")).toBeTruthy();
     await user.click(approveButton());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(playoffActions(fetchMock)).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: "Save seed order" }));
     await confirmStep(user, "Save seed order");
     expect(await screen.findByText("Draft seed order saved.")).toBeTruthy();
     expect((screen.getByLabelText("Seed 1 player") as HTMLSelectElement).value).toBe("user-2");
     expect(approveButton().disabled).toBe(false);
-    expect(screen.queryByText("Save seed order first.")).toBeNull();
+    expect(screen.queryByText("Save or discard your seed order first.")).toBeNull();
 
     await user.click(approveButton());
     await confirmStep(user, "Approve Playoffs & Complete Regular Season");
     expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      6,
-      "/api/v1/seasons/season-1/playoffs/publish",
-      expect.objectContaining({ method: "POST" })
+    expect(playoffActions(fetchMock).map(([address]) => address).at(-1)).toBe(
+      "POST /api/v1/seasons/season-1/playoffs/publish"
     );
   });
 
@@ -3489,13 +3485,7 @@ describe("season routes", () => {
       ...finalizedEnvelope,
       playoff_bracket: { ...finalizedEnvelope.playoff_bracket, champion_user_id: null, status: "published" }
     };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_lifecycle.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(readyToFinalize));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const fetchMock = playoffPageFetch({ brackets: { "bracket-1": readyToFinalize } });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
@@ -3506,7 +3496,7 @@ describe("season routes", () => {
     expect(within(dialog).getByText("Finalize Friday Sealed? This can't be undone in the app.")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Finalize season" }).className).toContain("is-danger");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(playoffActions(fetchMock)).toEqual([]);
   });
 
   it("shows the server's reopen blocker when playoff activity already started", async () => {
@@ -3514,19 +3504,10 @@ describe("season routes", () => {
     const message =
       "Playoff approval can't be reopened once a playoff result or submission is recorded.";
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["season_lifecycle.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")))
-      .mockResolvedValueOnce(
-        jsonResponse(
-          { error: { code: "playoff_result_activity_started", message } },
-          { status: 422 }
-        )
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({
+      actions: [jsonResponse({ error: { code: "playoff_result_activity_started", message } }, { status: 422 })],
+      brackets: { "bracket-1": playoffBracketEnvelope("published") }
+    });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
@@ -3539,13 +3520,8 @@ describe("season routes", () => {
 
   it("explains that out-of-date seeds block playoff approval", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
-      .mockResolvedValueOnce(
+    playoffPageFetch({
+      actions: [
         jsonResponse(
           {
             error: {
@@ -3556,14 +3532,13 @@ describe("season routes", () => {
           },
           { status: 422 }
         )
-      );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+      ],
+      brackets: { "bracket-1": playoffBracketEnvelope("draft") }
+    });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
-    await user.click(
-      await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
-    );
+    await user.click(await screen.findByRole("button", { name: "Approve playoffs & complete the regular season" }));
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "Approve Playoffs & Complete Regular Season"
@@ -3583,22 +3558,17 @@ describe("season routes", () => {
       jsonResponse({ error: { code: "playoff_seed_order_differs", message: seedOrderMessage } }, { status: 422 });
 
     async function approveIntoSeedOrderChoice(user: ReturnType<typeof userEvent.setup>) {
-      await user.click(await screen.findByRole("button", { name: "Approve Playoffs & Complete Regular Season" }));
+      await user.click(await screen.findByRole("button", { name: "Approve playoffs & complete the regular season" }));
       await confirmStep(user, "Approve Playoffs & Complete Regular Season");
       return findStepDialog("Publish with these seeds");
     }
 
     it("shows the server's message with both choices, and Publish with these seeds keeps the draft's order", async () => {
       const user = userEvent.setup();
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
-        .mockResolvedValueOnce(seedOrderRefusal())
-        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("published")));
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const fetchMock = playoffPageFetch({
+        actions: [seedOrderRefusal(), jsonResponse(playoffBracketEnvelope("published"))],
+        brackets: { "bracket-1": playoffBracketEnvelope("draft") }
+      });
 
       renderAt("/seasons/season-1/playoffs/bracket-1");
 
@@ -3607,20 +3577,16 @@ describe("season routes", () => {
       expect(within(choice).getByRole("button", { name: "Regenerate bracket" })).toBeTruthy();
       expect(screen.queryByText("playoff_seed_order_differs")).toBeNull();
       // The first approval asks the server to check the order.
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        5,
-        "/api/v1/seasons/season-1/playoffs/publish",
-        expect.objectContaining({ body: JSON.stringify({ keep_seed_order: false }), method: "POST" })
-      );
+      expect(playoffActions(fetchMock)).toEqual([
+        ["POST /api/v1/seasons/season-1/playoffs/publish", { keep_seed_order: false }]
+      ]);
 
       await user.click(within(choice).getByRole("button", { name: "Publish with these seeds" }));
 
       expect(await screen.findByText("Playoffs approved and the regular season is complete.")).toBeTruthy();
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
-        "/api/v1/seasons/season-1/playoffs/publish",
-        expect.objectContaining({ body: JSON.stringify({ keep_seed_order: true }), method: "POST" })
-      );
+      expect(playoffActions(fetchMock).slice(1)).toEqual([
+        ["POST /api/v1/seasons/season-1/playoffs/publish", { keep_seed_order: true }]
+      ]);
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
@@ -3629,19 +3595,10 @@ describe("season routes", () => {
       const user = userEvent.setup();
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
       const regenerated = { playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } };
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-        .mockResolvedValueOnce(jsonResponse(draft))
-        .mockResolvedValueOnce(seedOrderRefusal())
-        .mockResolvedValueOnce(jsonResponse(regenerated, { status: 201 }))
-        // The page loads the new draft it moved to.
-        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-        .mockResolvedValueOnce(jsonResponse(regenerated));
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const fetchMock = playoffPageFetch({
+        actions: [seedOrderRefusal(), jsonResponse(regenerated, { status: 201 })],
+        brackets: { "bracket-1": draft, "bracket-2": regenerated }
+      });
 
       renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
 
@@ -3651,15 +3608,13 @@ describe("season routes", () => {
       // The same step as the Dashboard's Generate again.
       const regenerate = await findStepDialog("Generate again");
       expect(within(regenerate).getByText(/replaces the draft bracket with new seeds from the current standings/i)).toBeTruthy();
-      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(playoffActions(fetchMock)).toHaveLength(1);
       await user.click(within(regenerate).getByRole("button", { name: "Generate again" }));
 
       expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
-      expect(fetchMock).toHaveBeenNthCalledWith(
-        6,
-        "/api/v1/seasons/season-1/playoffs/generate",
-        expect.objectContaining({ method: "POST" })
-      );
+      expect(playoffActions(fetchMock).map(([address]) => address).slice(1)).toEqual([
+        "POST /api/v1/seasons/season-1/playoffs/generate"
+      ]);
       await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
     });
 
@@ -3668,18 +3623,10 @@ describe("season routes", () => {
       const user = userEvent.setup();
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
       const regenerated = { playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } };
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-        .mockResolvedValueOnce(jsonResponse(draft))
-        .mockResolvedValueOnce(seedOrderRefusal())
-        .mockResolvedValueOnce(jsonResponse(regenerated, { status: 201 }))
-        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-        .mockResolvedValueOnce(jsonResponse(regenerated));
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const fetchMock = playoffPageFetch({
+        actions: [seedOrderRefusal(), jsonResponse(regenerated, { status: 201 })],
+        brackets: { "bracket-1": draft, "bracket-2": regenerated }
+      });
       const seedOnePlayer = () => (screen.getByLabelText("Seed 1 player") as HTMLSelectElement).value;
 
       renderAt("/seasons/season-1/playoffs/bracket-1", (path) => paths.push(path));
@@ -3695,31 +3642,30 @@ describe("season routes", () => {
       await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-1/playoffs/bracket-2"));
       expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
       expect(seedOnePlayer()).toBe("user-1");
-      expect(fetchMock).toHaveBeenCalledTimes(9);
+      // The page loaded the new draft it moved to.
+      await waitFor(() =>
+        expect(fetchMock).toHaveBeenCalledWith("/api/v1/seasons/season-1/playoffs/bracket-2", expect.anything())
+      );
 
       // New unsaved edits on the new draft still warn before leaving.
       await user.selectOptions(screen.getByLabelText("Seed 1 player"), "user-2");
       await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
       await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to the seed order. Leave without saving?")).toBeTruthy();
     });
 
     it("still warns before leaving new seed edits after Generate again fails", async () => {
       const user = userEvent.setup();
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(verifiedUserResponse(["playoffs.write"]))
-        .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "active")))
-        .mockResolvedValueOnce(jsonResponse(participantsResponse(true)))
-        .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")))
-        .mockResolvedValueOnce(seedOrderRefusal())
-        .mockResolvedValueOnce(
+      playoffPageFetch({
+        actions: [
+          seedOrderRefusal(),
           jsonResponse(
             { error: { code: "regular_season_unresolved_matches", message: "Every regular-season match needs a final result." } },
             { status: 422 }
           )
-        );
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+        ],
+        brackets: { "bracket-1": playoffBracketEnvelope("draft") }
+      });
 
       renderAt("/seasons/season-1/playoffs/bracket-1");
 
@@ -3733,7 +3679,7 @@ describe("season routes", () => {
       await user.selectOptions(screen.getByLabelText("Seed 1 player"), "user-2");
       await user.selectOptions(screen.getByLabelText("Seed 2 player"), "user-1");
       await user.click(screen.getByRole("link", { name: "Go to Profile" }));
-      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to this form. Leave without saving?")).toBeTruthy();
+      expect(within(await findLeaveDialog()).getByText("You have unsaved changes to the seed order. Leave without saving?")).toBeTruthy();
     });
 
     it("never lets a generation that finishes after the page was left drop another page's unsaved changes", async () => {
@@ -3758,6 +3704,9 @@ describe("season routes", () => {
         if (url === "/api/v1/seasons/season-1/playoffs/bracket-1") {
           return jsonResponse(playoffBracketEnvelope("draft"));
         }
+        if (url === "/api/v1/seasons/season-1/standings") {
+          return jsonResponse(standingsEnvelope());
+        }
         if (url === "/api/v1/seasons/season-1/playoffs/publish" && method === "POST") {
           return seedOrderRefusal();
         }
@@ -3775,9 +3724,14 @@ describe("season routes", () => {
       function BrowserBack() {
         const navigate = useNavigate();
         return (
-          <button onClick={() => void navigate(-1)} type="button">
-            Browser Back
-          </button>
+          <>
+            <button onClick={() => void navigate(-1)} type="button">
+              Browser Back
+            </button>
+            <button onClick={() => void navigate("/home")} type="button">
+              Leave Profile
+            </button>
+          </>
         );
       }
       render(
@@ -3796,7 +3750,7 @@ describe("season routes", () => {
       await user.click(screen.getByRole("button", { name: "Browser Back" }));
       await waitFor(() => expect(paths.at(-1)).toBe("/profile"));
 
-      // An unsaved timezone on Profile, then the generation finishes and its page tries to show the new draft.
+      // An unsaved timezone on Profile, then the generation finishes.
       await user.click(await screen.findByRole("button", { name: "Settings" }));
       await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
@@ -3804,7 +3758,12 @@ describe("season routes", () => {
         answerGenerate(jsonResponse({ playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } }, { status: 201 }));
       });
 
+      // It doesn't take the commissioner back to the playoffs (#746).
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(paths.at(-1)).toBe("/profile");
+
       // Profile's own warning still guards its edits: Stay keeps them on Profile.
+      await user.click(screen.getByRole("button", { name: "Leave Profile" }));
       const leaveDialog = await findLeaveDialog();
       expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
       await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
@@ -3814,21 +3773,14 @@ describe("season routes", () => {
   });
 
   it("keeps draft playoff routes private for non-managers", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("draft")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({ brackets: { "bracket-1": playoffBracketEnvelope("draft") }, role: "member" });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
     expect(await screen.findByText("The bracket isn't out yet")).toBeTruthy();
-    expect(screen.queryByText("Draft review")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Approve Playoffs & Complete Regular Season" })
-    ).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Seed order" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Playoff bracket" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve playoffs & complete the regular season" })).toBeNull();
   });
 
   it("renders the frozen regular-season summary route for approved playoffs", async () => {
@@ -3876,38 +3828,36 @@ describe("season routes", () => {
       player_one_game_wins: 0,
       player_two_game_wins: 2
     });
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
-      .mockResolvedValueOnce(jsonResponse(snapshot));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({ brackets: { "bracket-1": playoffBracketEnvelope("published") }, role: "member", snapshot });
 
     renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
 
-    expect(await screen.findByRole("heading", { name: /regular season/i })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Final standings" })).toBeTruthy();
     await waitFor(() => {
       expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     });
-    expect(screen.getByText("Frozen snapshot captured Sep 5, 2026, 8:05 AM EDT")).toBeTruthy();
-    expect(screen.getByText("Finalized").nextElementSibling?.textContent?.replace(/\s/g, " ")).toBe(
-      "Sep 5, 2026, 8:00 AM EDT"
-    );
-    expect(screen.getByText("Sat, Jun 6, 2026 to Sat, Aug 29, 2026")).toBeTruthy();
+    const plain = (element: Element | null | undefined) => element?.textContent?.replace(/\s+/g, " ");
+    const frozen = screen.getByText(/^Frozen /);
+    expect(plain(frozen)).toBe("Frozen Sep 5, 8:05 AM, when the playoffs were approved");
+    expect(plain(screen.getByText("Finalized").nextElementSibling)).toBe("Sep 5, 8:00 AM");
+    expect(plain(screen.getByText("Jun 6 – Aug 29").previousElementSibling)).toBe("Regular season");
     expect(screen.queryByText(/\d{4}-\d{2}-\d{2}/)).toBeNull();
-    expect(screen.getByText("Seed #1")).toBeTruthy();
-    // Singular and plural agree (#686).
-    expect(screen.getByText("15 points")).toBeTruthy();
-    expect(screen.getByText("1 point")).toBeTruthy();
-    expect(screen.getAllByText("Week 1")).toHaveLength(3);
+    // The seed preview's list is now the Seed column (#746).
+    expect(screen.getAllByRole("row").map((row) => Array.from(row.children, plain))).toEqual([
+      ["Rank", "Player", "Record", "Points", "Game wins", "Seed"],
+      ["1", "Commissioner You", "3–0", "15", "6", "1"]
+    ]);
+    expect(within(screen.getByRole("combobox", { name: "Week" })).getByRole("option", { name: "Week 1" })).toBeTruthy();
     expect(screen.queryByText("Round 1")).toBeNull();
-    expect(screen.getByText("commish defeated member 2–1.")).toBeTruthy();
-    expect(screen.getByText("member defeated commish 2–0.")).toBeTruthy();
-    // Past weeks keep the past tense.
-    expect(screen.getByText("draft-fan had a bye.")).toBeTruthy();
-    // One h1, the navbar's; each seed's card heads with an h3 under Seed preview (#684).
+    const results = screen.getByRole("region", { name: "Results by week" });
+    expect(within(results).getAllByRole("listitem").map((row) => Array.from(row.children, plain).join(" "))).toEqual([
+      "commish def. member 2–1",
+      // Past weeks keep the past tense.
+      "draft-fan had a bye",
+      "member def. commish 2–0"
+    ]);
+    // One h1, the navbar's (#684).
     expect(headingProblems()).toEqual([]);
-    expect(screen.getByRole("heading", { level: 3, name: "Seed #1" })).toBeTruthy();
   });
 
   it("names frozen match players by display name, looked up by user id in the snapshot's participants", async () => {
@@ -3961,20 +3911,22 @@ describe("season routes", () => {
       // A player missing from participants keeps the stored username.
       { ...unplayed, id: "match-missing", player_two_user_id: "user-6", player_two_username: "former-member" }
     );
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "active")))
-      .mockResolvedValueOnce(jsonResponse(snapshot));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({ brackets: { "bracket-1": playoffBracketEnvelope("published") }, role: "member", snapshot });
 
     renderAt("/seasons/season-1/playoffs/bracket-1/regular-season");
 
-    expect(await screen.findByText("Commissioner defeated member 2–1.")).toBeTruthy();
-    expect(screen.getByText("Commissioner vs Draft Fan remained Scheduled.")).toBeTruthy();
-    expect(screen.getByText("Draft Fan had a bye.")).toBeTruthy();
-    expect(screen.getByText("Twin defeated Twin 2–0.")).toBeTruthy();
-    expect(screen.getByText("Commissioner vs former-member remained Scheduled.")).toBeTruthy();
+    const results = await screen.findByRole("region", { name: "Results by week" });
+    expect(
+      within(results)
+        .getAllByRole("listitem")
+        .map((row) => Array.from(row.children, (part) => part.textContent).join(" "))
+    ).toEqual([
+      "Commissioner def. member 2–1",
+      "Commissioner vs Draft Fan remained Scheduled",
+      "Draft Fan had a bye",
+      "Twin def. Twin 2–0",
+      "Commissioner vs former-member remained Scheduled"
+    ]);
   });
 
   it("opens the season rules in their own window, or in-page with a note when the browser blocks it", async () => {
@@ -4237,82 +4189,64 @@ describe("season routes", () => {
   });
 
   // The playoff page draws the bracket the retired /details page did (#521).
-  it("shows the play-in before round 1, the play-in winner in its slot, and the byes", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(playInBracketEnvelope()));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+  it("shows the play-in, its winner in the slot it won, the place it decided, and the byes", async () => {
+    playoffPageFetch({ brackets: { "bracket-1": playInBracketEnvelope() }, role: "member", status: "scheduled" });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
     expect(await screen.findByText("Seeds 1 and 2 have first-round byes.")).toBeTruthy();
-    const roundList = document.querySelector(".psl-playoff-round-list") as HTMLElement;
-    expect(
-      within(roundList)
-        .getAllByRole("heading", { level: 3 })
-        .map((heading) => heading.textContent)
-    ).toEqual(["Play-in", "Round 1", "Round 2", "Round 3"]);
-    expect(within(roundList).getByText("Loser earns 7th place.")).toBeTruthy();
+    const players = (match: string) =>
+      Array.from(screen.getByRole("article", { name: match }).querySelectorAll("b"), (name) => name.textContent);
+    expect(players("Play-in")[1]).toBe("Member won");
+    expect(document.querySelector(".psl-playoff-place")?.textContent).toContain("7th Place");
     // Seed 7 (Member) won the play-in and took seed 6's slot against seed 3 (Commissioner).
-    expect(within(roundList).getByText("Commissioner vs Member")).toBeTruthy();
-    // One h1, the navbar's: Playoffs and Bracket are h2s, rounds h3s, matches h4s (#684).
+    expect(players("Quarterfinal 1")).toEqual(["Commissioner", "Member"]);
+    // One h1, the navbar's: the cards and the bracket are h2s, matches h3s (#684).
     expect(headingProblems()).toEqual([]);
   });
 
   it.each([
     ["entered", "Awaiting confirmation"],
-    ["tbd", "Result pending"],
-    ["dispute", "Result pending"],
-    [null, "Result pending"]
+    ["tbd", "Time not set"],
+    ["dispute", "Disputed"],
+    [null, "Time not set"]
   ])("shows a playoff match with result status %s as %s", async (resultStatus, shown) => {
     // An entered result waits for confirmation on the playoff cards too (#498).
     const envelope = playInBracketEnvelope() as { playoff_bracket: { matches: Record<string, unknown>[] } };
     const [playIn, quarterfinal] = envelope.playoff_bracket.matches;
     playIn.result_status = "confirmed";
     quarterfinal.result_status = resultStatus;
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "scheduled")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(envelope));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({ brackets: { "bracket-1": envelope }, role: "member", status: "scheduled" });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
-    const card = (await screen.findByRole("heading", { name: "Quarterfinal 1", level: 4 })).closest(
-      "article"
-    ) as HTMLElement;
-    expect(within(card).getByText(new RegExp(` - ${shown}$`))).toBeTruthy();
+    const card = await screen.findByRole("article", { name: "Quarterfinal 1" });
+    expect(within(card).getByText(shown).className).toContain("psl-season-status");
     // A match with a winner still shows the winner.
-    const playInCard = screen.getByRole("heading", { name: "Play-in", level: 4 }).closest("article") as HTMLElement;
-    expect(within(playInCard).getByText(/ - Winner: Member$/)).toBeTruthy();
+    const playInCard = screen.getByRole("article", { name: "Play-in" });
+    expect(within(playInCard).getByText("Final")).toBeTruthy();
+    expect(playInCard.querySelector(".is-winner b")?.textContent).toBe("Member won");
   });
 
   it("shows finalized playoff placements to season members without manager controls", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
-      .mockResolvedValueOnce(jsonResponse(seasonEnvelope("member", "completed")))
-      .mockResolvedValueOnce(jsonResponse(participantsResponse(false)))
-      .mockResolvedValueOnce(jsonResponse(playoffBracketEnvelope("finalized")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    playoffPageFetch({ brackets: { "bracket-1": playoffBracketEnvelope("finalized") }, role: "member", status: "completed" });
 
     renderAt("/seasons/season-1/playoffs/bracket-1");
 
     await waitFor(() => {
       expect(within(screen.getByRole("navigation", { name: "main navigation" })).getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
     });
-    expect(await screen.findByText("Champion: Commissioner")).toBeTruthy();
-    expect(screen.getByText("Runner-up: Member")).toBeTruthy();
-    expect(screen.getByText("Championship")).toBeTruthy();
-    expect(screen.getByText("Commissioner vs Member")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Commissioner is the Friday Sealed champion" })).toBeTruthy();
+    const placements = within(screen.getByRole("region", { name: "Final placements" })).getAllByRole("listitem");
+    expect(placements.map((place) => Array.from(place.children, (part) => part.textContent))).toEqual([
+      ["Champion", "Commissioner", "Seed 1"],
+      ["Runner-up", "Member", "Seed 2"]
+    ]);
+    const championship = screen.getByRole("article", { name: "Championship" });
+    expect(Array.from(championship.querySelectorAll("b"), (name) => name.textContent)).toEqual(["Commissioner won", "Member"]);
     expect(screen.queryByRole("button", { name: "Generate playoff bracket" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Finalize season" })).toBeNull();
-    // Final placements is an h3 under Bracket (#684).
+    // The champion, Final placements and the bracket are h2s, matches h3s (#684).
     expect(headingProblems()).toEqual([]);
   });
 
@@ -14229,7 +14163,8 @@ describe("playoff page states (#748)", () => {
     return () => jsonResponse(envelope);
   }
 
-  // Answers by the end of the address; the playoff reads differ from test to test.
+  // Answers by the end of the address; the playoff reads differ from test to test. Both views read the bracket, and a
+  // published one its frozen regular season (#746).
   function playoffFetch(
     playoffs: Record<string, Answer>,
     {
@@ -14255,6 +14190,9 @@ describe("playoff page states (#748)", () => {
       if (read) {
         return playoffs[read]();
       }
+      if (url.endsWith("/playoffs/bracket-1/regular-season")) {
+        return jsonResponse(regularSeasonSnapshotEnvelope());
+      }
       throw new Error(`Unexpected request: ${url}`);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -14270,30 +14208,29 @@ describe("playoff page states (#748)", () => {
   }
 
   it.each([
-    ["bracket", bracketPath, "/playoffs/bracket-1"],
-    ["regular season", `${bracketPath}/regular-season`, "/playoffs/bracket-1/regular-season"]
-  ])("tells a member the bracket isn't out yet, with the format, on the %s view", async (_view, path, read) => {
-    playoffFetch({ [read]: notPublished }, { season: { active_participant_count: 9 } });
+    ["bracket", bracketPath],
+    ["regular season", `${bracketPath}/regular-season`]
+  ])("tells a member the bracket isn't out yet, with the format, on the %s view", async (_view, path) => {
+    playoffFetch({ "/playoffs/bracket-1": notPublished }, { season: { active_participant_count: 9 } });
 
     renderAt(path);
 
     expect(await screen.findByRole("heading", { name: "The bracket isn't out yet" })).toBeTruthy();
     expect(
       screen.getByText(
-        "All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket."
+        "All players make the playoffs. With 9 players: play-in 8 vs 9, then an 8-player bracket. You'll get a notification when it's published."
       )
     ).toBeTruthy();
-    expect(screen.getByText("You'll get a notification when it's published.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Bracket" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Playoff bracket" })).toBeNull();
     expect(headingProblems()).toEqual([]);
   });
 
   it.each([
-    ["bracket", bracketPath, "/playoffs/bracket-1"],
-    ["regular season", `${bracketPath}/regular-season`, "/playoffs/bracket-1/regular-season"]
-  ])("promises no bracket for an archived season's draft on the %s view", async (_view, path, read) => {
-    playoffFetch({ [read]: notPublished }, { status: "archived" });
+    ["bracket", bracketPath],
+    ["regular season", `${bracketPath}/regular-season`]
+  ])("promises no bracket for an archived season's draft on the %s view", async (_view, path) => {
+    playoffFetch({ "/playoffs/bracket-1": notPublished }, { status: "archived" });
 
     renderAt(path);
 
@@ -14414,7 +14351,7 @@ describe("playoff page states (#748)", () => {
 
     renderAt(bracketPath);
 
-    expect(await screen.findByText("Champion: Commissioner")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Commissioner is the Friday Sealed champion" })).toBeTruthy();
     expect(screen.queryByText("Next: archive the season in the Commissioner portal") !== null).toBe(shows);
     expect(screen.queryByText(/Archive eligibility/)).toBeNull();
   });
@@ -14430,7 +14367,7 @@ describe("playoff page states (#748)", () => {
   });
 
   it.each([
-    ["bracket", bracketPath, "/playoffs/bracket-1", bracketWith("published"), "Bracket"],
+    ["bracket", bracketPath, "/playoffs/bracket-1", bracketWith("published"), "Playoff bracket"],
     [
       "regular season",
       `${bracketPath}/regular-season`,
@@ -14441,7 +14378,7 @@ describe("playoff page states (#748)", () => {
   ])("a failed load of the %s view offers Try again and Back to season", async (_view, path, read, loaded, heading) => {
     const user = userEvent.setup();
     let answer: Answer = refusal("internal_error", "Database exploded.", 500);
-    playoffFetch({ [read]: () => answer() });
+    playoffFetch({ "/playoffs/bracket-1": bracketWith("published"), [read]: () => answer() });
 
     renderAt(path);
 
@@ -14455,15 +14392,15 @@ describe("playoff page states (#748)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  // The app's routes always give both ids, so each page is rendered without its route.
+  // The app's routes always give both ids, so the page is rendered without its route.
   it.each([
-    ["bracket", PlayoffBracketPage],
-    ["regular season", RegularSeasonSnapshotPage]
-  ])("the %s view of an address with no ids says it couldn't load, before and after Try again", async (_view, Page) => {
+    ["bracket", "bracket"],
+    ["regular season", "regular-season"]
+  ] as const)("the %s view of an address with no ids says it couldn't load, before and after Try again", async (_view, view) => {
     const user = userEvent.setup();
     render(
       <MemoryDataRouter initialEntries={["/"]}>
-        <Page />
+        <PlayoffPage view={view} />
       </MemoryDataRouter>
     );
 
@@ -14480,9 +14417,7 @@ describe("playoff page states (#748)", () => {
     ["bracket", ""],
     ["regular season", "/regular-season"]
   ])("a malformed playoff id on the %s view doesn't ask to check a form's fields", async (_view, suffix) => {
-    playoffFetch({
-      [`/playoffs/not-a-uuid${suffix}`]: refusal("validation_error", "Request validation failed.", 422)
-    });
+    playoffFetch({ "/playoffs/not-a-uuid": refusal("validation_error", "Request validation failed.", 422) });
 
     renderAt(`/seasons/season-1/playoffs/not-a-uuid${suffix}`);
 
@@ -14504,14 +14439,15 @@ describe("playoff page states (#748)", () => {
   });
 
   it.each([
-    ["bracket", "", bracketWith("published", { id: "bracket-2" }), "Bracket"],
-    ["regular season", "/regular-season", () => jsonResponse(regularSeasonSnapshotEnvelope()), "Final standings"]
-  ])("a dead link's %s view opens the season's current bracket at its own address", async (_view, suffix, loaded, heading) => {
+    ["bracket", "", "Playoff bracket"],
+    ["regular season", "/regular-season", "Final standings"]
+  ])("a dead link's %s view opens the season's current bracket at its own address", async (_view, suffix, heading) => {
     const onPathChange = vi.fn();
     const fetchMock = playoffFetch({
       "/playoffs": bracketWith("published", { id: "bracket-2" }),
-      [`/playoffs/bracket-1${suffix}`]: notFound,
-      [`/playoffs/bracket-2${suffix}`]: loaded
+      "/playoffs/bracket-1": notFound,
+      "/playoffs/bracket-2": bracketWith("published", { id: "bracket-2" }),
+      "/playoffs/bracket-2/regular-season": () => jsonResponse(regularSeasonSnapshotEnvelope())
     });
 
     renderAt(`${bracketPath}${suffix}`, onPathChange);

@@ -1590,6 +1590,145 @@ def test_a_draft_playoff_bracket_gives_no_result_status() -> None:
     assert PlayoffBracketResponse.from_result(result).matches[0].result_status is None
 
 
+@pytest.mark.parametrize("by_id", [False, True], ids=["current", "by-id"])
+def test_playoff_bracket_response_gives_games_won_only_once_a_result_is_final(by_id: bool) -> None:
+    # The bracket shows both players' games won (#746), never a score still to be confirmed.
+    actor = _user(0, username="admin")
+    season = _season(actor.id)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.PUBLISHED)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.PUBLISHED)
+    season_matches = [
+        SeasonMatch(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            round_id=uuid.uuid4(),
+            status=SeasonMatchStatus.SCHEDULED,
+            is_bye=False,
+            player_one_user_id=_user(1).id,
+            player_two_user_id=_user(2).id,
+        )
+        for _ in range(3)
+    ]
+    confirmed, entered, disputed = season_matches
+    playoff_matches = [
+        SeasonPlayoffMatch(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            schedule_id=schedule.id,
+            round_number=1,
+            match_number=number,
+            label=f"Quarterfinal {number}",
+            bracket_stage="championship",
+            match_id=season_match.id if season_match is not None else None,
+        )
+        for number, season_match in enumerate([confirmed, entered, disputed, None], start=1)
+    ]
+    results = [
+        SeasonMatchResult(
+            id=uuid.uuid4(),
+            season_id=season.id,
+            schedule_id=schedule.id,
+            match_id=season_match.id,
+            status=status,
+            attempt_number=1,
+            winner_user_id=season_match.player_two_user_id,
+            player_one_game_wins=1,
+            player_two_game_wins=2,
+        )
+        for season_match, status in [
+            (confirmed, SeasonMatchResultStatus.CONFIRMED),
+            (entered, SeasonMatchResultStatus.PENDING),
+            (disputed, SeasonMatchResultStatus.DISPUTED),
+        ]
+    ]
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [bracket],
+            [schedule],
+            [],
+            list(playoff_matches),
+            list(season_matches),
+            list(results),
+            # The entry rows of the pending results: match id and attempt.
+            [(entered.id, 1)],
+            list(results),
+        ]
+    )
+    kwargs: dict[str, Any] = {
+        "season_id": season.id,
+        "actor_user_id": actor.id,
+        "actor_global_roles": (GlobalRole.ADMIN,),
+    }
+
+    result = asyncio.run(
+        get_playoff_bracket_by_id(db, playoff_id=bracket.id, **kwargs)
+        if by_id
+        else get_playoff_bracket(db, **kwargs)
+    )
+
+    matches = PlayoffBracketResponse.from_result(result).matches
+    assert [(match.player_one_game_wins, match.player_two_game_wins) for match in matches] == [
+        (1, 2),
+        (None, None),
+        (None, None),
+        (None, None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("playoff_start_date", "expected"),
+    [
+        (
+            date(2099, 9, 5),
+            [
+                (date(2099, 9, 5), date(2099, 9, 11)),
+                (date(2099, 9, 19), date(2099, 9, 25)),
+            ],
+        ),
+        (None, [(None, None), (None, None)]),
+    ],
+    ids=["dated", "no-playoff-start"],
+)
+def test_playoff_bracket_response_gives_each_rounds_first_and_last_day(
+    playoff_start_date: date | None, expected: list[tuple[date | None, date | None]]
+) -> None:
+    # A round is the seven days from its start (#746), on a draft too.
+    actor = _user(0, username="admin")
+    season = _season(actor.id, playoff_start_date=playoff_start_date)
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule, status=SeasonPlayoffBracketStatus.DRAFT)
+    playoff_matches = [
+        SeasonPlayoffMatch(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            schedule_id=schedule.id,
+            round_number=round_number,
+            match_number=round_number,
+            label=label,
+            bracket_stage="championship",
+        )
+        for round_number, label in [(1, "Semifinal 1"), (3, "Championship")]
+    ]
+    db = FakePlayoffSession(
+        execute_results=[[season], [bracket], [schedule], [], list(playoff_matches), [], []]
+    )
+
+    result = asyncio.run(
+        get_playoff_bracket_by_id(
+            db,
+            season_id=season.id,
+            playoff_id=bracket.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+        )
+    )
+
+    matches = PlayoffBracketResponse.from_result(result).matches
+    assert [(match.round_start_date, match.round_end_date) for match in matches] == expected
+
+
 def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() -> None:
     actor = _user(0, username="commissioner")
     season = _season(actor.id, playoff_slots=4)
@@ -1728,6 +1867,8 @@ def test_adjust_draft_playoff_seeds_updates_slots_schedule_matches_and_audits() 
     response_match = PlayoffBracketResponse.from_result(result).matches[0]
     assert response_match.agreed_match_time_at is None
     assert response_match.agreed_match_time_set_by_user_id is None
+    # The page keeps this answer, so it carries the round's dates too (#746).
+    assert response_match.round_start_date == season.playoff_start_date
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert [(notification.user_id, notification.type) for notification in notifications] == [
         (actor.id, NotificationType.PLAYOFFS)
@@ -2767,6 +2908,15 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
         player_two_user_id=uuid.uuid4(),
         result_activity_started_at=None,
     )
+    final = SeasonPlayoffMatch(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        schedule_id=schedule.id,
+        round_number=1,
+        match_number=1,
+        label="Championship",
+        bracket_stage="championship",
+    )
     db = FakePlayoffSession(
         execute_results=[
             [season],
@@ -2777,7 +2927,7 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
             [],
             [],
             [],
-            [],
+            [final],
         ]
     )
 
@@ -2802,6 +2952,8 @@ def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_act
     assert season.regular_season_finalized_at is None
     assert season.regular_season_finalized_by_user_id is None
     assert reopened.season_matches == (playoff_match,)
+    # The page keeps this answer, so it carries the round's dates too (#746).
+    assert reopened.round_dates == {1: (date(2099, 9, 7), date(2099, 9, 13))}
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert [(notification.user_id, notification.type) for notification in notifications] == [
         (actor.id, NotificationType.PLAYOFFS)
@@ -3499,6 +3651,8 @@ def test_generate_nine_player_bracket_seeds_everyone_with_a_play_in_and_extends_
         date(2099, 9, 21),
         date(2099, 9, 28),
     ]
+    # Seven days each, on the answer too (#746).
+    assert result.round_dates[4] == (date(2099, 9, 28), date(2099, 10, 4))
     # The play-in and the three quarterfinals whose players are already known.
     assert len([item for item in db.added if isinstance(item, SeasonMatch)]) == 4
     assert season.playoff_end_date == expected_end_date

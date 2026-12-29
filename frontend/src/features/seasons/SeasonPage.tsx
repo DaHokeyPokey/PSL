@@ -21,7 +21,7 @@ import {
 } from "../../api/seasons";
 import { loadCardPoolBreakdown, type CardPoolBreakdownRow } from "../../api/vault";
 import { useAuthSession } from "../../app/AuthSessionContext";
-import { countLabel } from "../../app/formatCount";
+import { countLabel, ordinal } from "../../app/formatCount";
 import { todayDateString } from "../../app/sandboxClock";
 import { openViewerWindow, useAnnouncements, ViewerWindowFrame, WindowBlockedNote } from "../../app/viewerWindows";
 import {
@@ -30,13 +30,16 @@ import {
   formatLocalDate,
   formatNearbyDate,
   formatShortDate,
+  formatShortRange,
   formatWeekDates
 } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
+import { SeasonBand, SeasonBandPlaceholder } from "../../components/SeasonBand";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { useIsPhone } from "../../components/useIsPhone";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { WeekPicker } from "../../components/WeekPicker";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
 import { MemberPlayoffPanel } from "../playoffs/PlayoffViews";
 import {
@@ -47,11 +50,9 @@ import {
 } from "../playoffs/playoffFormat";
 import { findCurrentWeek } from "../schedule/currentWeek";
 import { buildScheduleWeeks, formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
-import { WeekPicker } from "../schedule/WeekPicker";
 import { CatchUpBanner } from "./CatchUpBanner";
 import { PlayerPicture } from "./PlayerPicture";
 import { SeasonInfoList, type SeasonInfoRow } from "./SeasonInfoList";
-import { seasonEmblem } from "./seasonEmblem";
 import { safeSeasonError, safeSeasonWindowError } from "./seasonErrors";
 import { SeasonPlayerPoolModal } from "./SeasonPlayerPoolModal";
 import { formatLifecyclePhase } from "./seasonSettings";
@@ -494,7 +495,7 @@ export function SeasonPage() {
     </>
   );
   const band = (
-    <SeasonBand
+    <SeasonHeader
       bracket={data.bracket}
       currentWeek={currentWeek}
       onOpenRules={openRules}
@@ -677,13 +678,7 @@ function SeasonPlaceholder() {
     <section className="section psl-page-section">
       <div className="psl-season-loading" role="status">
         <span className="is-sr-only">Loading the season…</span>
-        <div aria-hidden="true" className="box psl-season-band">
-          <span className="psl-season-emblem" />
-          <div className="psl-season-band-title">
-            <span className="psl-skeleton" />
-            <span className="psl-skeleton is-long" />
-          </div>
-        </div>
+        <SeasonBandPlaceholder />
         <div aria-hidden="true" className="psl-season-main">
           <div className="box psl-season-panel">{lines}</div>
           <div className="box psl-season-panel">{lines}</div>
@@ -694,7 +689,7 @@ function SeasonPlaceholder() {
 }
 
 // The season's name, sets, dates and stage in one band, with the page's one week picker and its rules (#704).
-function SeasonBand({
+function SeasonHeader({
   bracket,
   currentWeek,
   onOpenRules,
@@ -720,28 +715,27 @@ function SeasonBand({
   // "Regular season · Week 2 of 9" is "Week 2 of 9" on a phone.
   const shortLabel = stage === "regular" ? (label.split(" · ")[1] ?? null) : null;
   return (
-    <section aria-labelledby="season-band-heading" className="box psl-season-band">
-      <div aria-label={`${season.name} season symbol`} className="psl-season-emblem" role="img">
-        {seasonEmblem(season)}
-      </div>
-      <div className="psl-season-band-title">
-        <h2 className="psl-season-band-name" id="season-band-heading">
-          {season.name}
-        </h2>
-        <p className="psl-season-band-facts">
-          <ShortOnPhones short={shortFacts}>{facts}</ShortOnPhones>
-        </p>
-      </div>
-      <span className={`psl-season-stage is-${stage}`}>
-        <ShortOnPhones short={shortLabel}>{label}</ShortOnPhones>
-      </span>
-      <div className="psl-season-band-actions">
-        {week ? <WeekPicker onChange={onWeekChange} week={week} weeks={weeks} /> : null}
-        <button className="button" onClick={onOpenRules} type="button">
-          <ShortOnPhones short="Rules">Season rules</ShortOnPhones>
-        </button>
-      </div>
-    </section>
+    <SeasonBand
+      facts={facts}
+      season={season}
+      shortFacts={shortFacts}
+      stage={{ label: <ShortOnPhones short={shortLabel}>{label}</ShortOnPhones>, tone: `is-${stage}` }}
+    >
+      {week ? (
+        <WeekPicker
+          onChange={onWeekChange}
+          weekId={week.id}
+          weeks={weeks.map((option) => ({
+            dates: formatWeekDates(option.roundStartDate),
+            id: option.id,
+            label: weekLabel(option)
+          }))}
+        />
+      ) : null}
+      <button className="button" onClick={onOpenRules} type="button">
+        <ShortOnPhones short="Rules">Season rules</ShortOnPhones>
+      </button>
+    </SeasonBand>
   );
 }
 
@@ -901,7 +895,6 @@ function SeasonCard({
   );
 }
 
-// A player's round picture, or a "?" for a seat nobody holds yet.
 function YourMatchCard({
   currentUserId,
   currentWeek,
@@ -1071,8 +1064,8 @@ function SeasonInfoGrid({ season }: { season: SeasonDetail }) {
       label: additionalSetsLabel(season),
       value: season.additionalSelectedSets.map((set) => set.name).join(", ") || "No additional set"
     },
-    { label: "Regular season", value: shortRange(season.seasonStartDate, season.seasonEndDate) ?? "Date TBD" },
-    { label: "Playoff window", value: shortRange(season.playoffStartDate, season.playoffEndDate) ?? "Date TBD" },
+    { label: "Regular season", value: formatShortRange(season.seasonStartDate, season.seasonEndDate) ?? "Date TBD" },
+    { label: "Playoff window", value: formatShortRange(season.playoffStartDate, season.playoffEndDate) ?? "Date TBD" },
     { label: "Week start", value: formatLifecyclePhase(season.weekStartDay) },
     {
       label: "Participants",
@@ -2080,15 +2073,15 @@ function seasonFacts(
     return { facts: `${starts}Accepted ${season.activeParticipantCount} of ${season.participantLimit}`, shortFacts: null };
   }
   if (stage === "playoffs") {
-    const dates = shortRange(season.playoffStartDate, season.playoffEndDate);
+    const dates = formatShortRange(season.playoffStartDate, season.playoffEndDate);
     return { facts: dates ? `Playoffs ${dates} · ${players}` : players, shortFacts: null };
   }
   if (stage === "finished") {
-    const dates = shortRange(season.seasonStartDate, season.playoffEndDate ?? season.seasonEndDate);
+    const dates = formatShortRange(season.seasonStartDate, season.playoffEndDate ?? season.seasonEndDate);
     return { facts: dates ? `${dates} · ${players}` : players, shortFacts: null };
   }
   const sets = [season.selectedSet, ...season.additionalSelectedSets].flatMap((set) => (set ? [set.name] : []));
-  const dates = shortRange(season.seasonStartDate, season.seasonEndDate);
+  const dates = formatShortRange(season.seasonStartDate, season.seasonEndDate);
   const playoffs = dates && season.playoffStartDate ? `, playoffs from ${formatShortDate(season.playoffStartDate)}` : "";
   return {
     // British English lists sets without a comma before "and", as the mockup writes them.
@@ -2097,20 +2090,6 @@ function seasonFacts(
       .join(" · "),
     shortFacts: [players, dates].filter(Boolean).join(" · ")
   };
-}
-
-function shortRange(start: string | null, end: string | null): string | null {
-  if (!start) {
-    return null;
-  }
-  return end ? `${formatShortDate(start)} – ${formatShortDate(end)}` : `From ${formatShortDate(start)}`;
-}
-
-const ORDINAL_SUFFIXES: Partial<Record<Intl.LDMLPluralRule, string>> = { few: "rd", one: "st", two: "nd" };
-
-// 1st, 2nd, 3rd, 4th.
-function ordinal(value: number): string {
-  return `${value}${ORDINAL_SUFFIXES[new Intl.PluralRules("en", { type: "ordinal" }).select(value)] ?? "th"}`;
 }
 
 function playoffPagePath(bracket: PlayoffBracket): string {

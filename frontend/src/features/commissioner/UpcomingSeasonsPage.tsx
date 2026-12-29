@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { ApiClientError } from "../../api/client";
 import { useAuthSession } from "../../app/AuthSessionContext";
 import { countLabel } from "../../app/formatCount";
-import { formatMatchDate, formatOptionalDate, formatShortDate } from "../../app/formatTime";
+import { formatMatchDate, formatOptionalDate, formatShortDate, formatWeekDates } from "../../app/formatTime";
 import {
   SeasonDetail,
   SeasonSchedule,
@@ -23,9 +23,9 @@ import { LoadError } from "../../components/LoadError";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { WeekPicker } from "../../components/WeekPicker";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { buildScheduleWeeks, formatScheduleMatch } from "../schedule/ScheduleWeekTable";
-import { WeekPicker } from "../schedule/WeekPicker";
 import { SeasonInfoList, type SeasonInfoRow } from "../seasons/SeasonInfoList";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -765,7 +765,17 @@ function UpcomingPairings({
       {schedule && week ? (
         <>
           <div className="psl-commissioner-pairings-week">
-            <WeekPicker isDisabled={isChanging} onChange={setWeekId} variant="total" week={week} weeks={weeks} />
+            <WeekPicker
+              isCounted
+              isDisabled={isChanging}
+              onChange={setWeekId}
+              weekId={week.id}
+              weeks={weeks.map(({ id, roundNumber, roundStartDate }) => ({
+                dates: formatWeekDates(roundStartDate),
+                id,
+                label: `Week ${roundNumber}`
+              }))}
+            />
           </div>
           <table
             aria-label={`Week ${week.roundNumber} pairings`}

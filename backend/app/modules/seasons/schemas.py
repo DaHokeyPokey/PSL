@@ -1553,6 +1553,12 @@ class PlayoffMatchResponse(BaseModel):
     # The linked match's result status, as on the weekly board (#498): tbd, entered, dispute,
     # confirmed, forfeit or cancelled. Null in a draft bracket and before a match is linked.
     result_status: str | None = None
+    # Each player's games won once the result is final; null until then (#746).
+    player_one_game_wins: int | None = None
+    player_two_game_wins: int | None = None
+    # The round's first and last day; null without a playoff start date (#746).
+    round_start_date: date | None = None
+    round_end_date: date | None = None
 
 
 class PlayoffBracketResponse(BaseModel):
@@ -1645,13 +1651,23 @@ class PlayoffBracketResponse(BaseModel):
                     agreed_match_time_set_by_user_id=(
                         linked.agreed_match_time_set_by_user_id if linked is not None else None
                     ),
-                    result_status=(
-                        result.result_statuses.get(linked.id) if linked is not None else None
+                    result_status=summary.status if summary is not None else None,
+                    player_one_game_wins=(
+                        summary.player_one_game_wins if summary is not None else None
                     ),
+                    player_two_game_wins=(
+                        summary.player_two_game_wins if summary is not None else None
+                    ),
+                    round_start_date=round_start,
+                    round_end_date=round_end,
                 )
                 for match in result.matches
                 # The schedule match the bracket slot links to, once it has both players.
                 for linked in [season_matches.get(match.match_id) if match.match_id else None]
+                for summary in [result.result_summaries.get(linked.id) if linked else None]
+                for round_start, round_end in [
+                    result.round_dates.get(match.round_number, (None, None))
+                ]
             ],
             warnings=list(result.warnings),
         )

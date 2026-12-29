@@ -509,6 +509,12 @@ export interface PlayoffMatch {
   agreedMatchTimeSetByUserId: string | null;
   // The linked match's result status, as on the weekly board (#498); null in a draft.
   resultStatus: string | null;
+  // Each player's games won, only once the result is final (#746).
+  playerOneGameWins: number | null;
+  playerTwoGameWins: number | null;
+  // The round's first and last day; null without a playoff start date (#746).
+  roundStartDate: string | null;
+  roundEndDate: string | null;
 }
 
 export interface PlayoffBracket {
@@ -1925,7 +1931,11 @@ function normalizePlayoffMatch(value: ApiSchema<"PlayoffMatchResponse">): Playof
     agreedMatchTimeAt: readNullableString(match, "agreed_match_time_at"),
     agreedMatchDate: readNullableString(match, "agreed_match_date"),
     agreedMatchTimeSetByUserId: readNullableString(match, "agreed_match_time_set_by_user_id"),
-    resultStatus: readNullableString(match, "result_status")
+    resultStatus: readNullableString(match, "result_status"),
+    playerOneGameWins: readNullableNumber(match, "player_one_game_wins"),
+    playerTwoGameWins: readNullableNumber(match, "player_two_game_wins"),
+    roundStartDate: readNullableString(match, "round_start_date"),
+    roundEndDate: readNullableString(match, "round_end_date")
   };
 }
 

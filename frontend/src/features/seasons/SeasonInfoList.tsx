@@ -5,7 +5,8 @@ export interface SeasonInfoRow {
   detail?: string;
 }
 
-// A season's facts in small boxes, the mockups' .kv: the Season page and an open row of Upcoming Seasons.
+// A season's facts in small boxes, the mockups' .kv: the Season and playoff pages and an open row of
+// Upcoming Seasons.
 export function SeasonInfoList({
   className = "psl-season-info-grid",
   rows

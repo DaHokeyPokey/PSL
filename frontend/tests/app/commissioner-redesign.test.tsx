@@ -679,7 +679,7 @@ describe("Commissioner portal redesign (#722): other Dashboard states", () => {
       "Open playoff page",
       "Manage season"
     ]);
-    expect(style(region.querySelector(".psl-season-emblem")!, "width")).toBe("44px");
+    expect(style(within(region).getByRole("img", { name: / season symbol$/ }), "width")).toBe("44px");
     expect(screen.queryByRole("article", { name: "Overdue matches" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Current season schedule" })).toBeNull();
   });

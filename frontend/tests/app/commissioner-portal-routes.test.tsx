@@ -1233,11 +1233,11 @@ describe("Commissioner portal routes", () => {
         })
       );
     });
-    expect(await screen.findByRole("heading", { name: "Playoffs" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Seed order" })).toBeTruthy();
     // The bracket page says it worked (#361).
     expect(await screen.findByText("Playoff bracket generated.")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Draft review" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Approve Playoffs & Complete Regular Season" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Approve and publish" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve playoffs & complete the regular season" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         9,
@@ -1316,7 +1316,7 @@ describe("Commissioner portal routes", () => {
         expect.objectContaining({ body: JSON.stringify({}), method: "POST" })
       );
     });
-    expect(await screen.findByRole("heading", { name: "Draft review" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Seed order" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock).toHaveBeenNthCalledWith(
         9,

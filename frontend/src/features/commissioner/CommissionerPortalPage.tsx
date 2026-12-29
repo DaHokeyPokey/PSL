@@ -66,18 +66,18 @@ import {
   formatScheduleWeekLabel,
   type ScheduleWeek
 } from "../schedule/ScheduleWeekTable";
-import { WeekPicker } from "../schedule/WeekPicker";
 import { todayDateString } from "../../app/sandboxClock";
 import { ConfirmationDialog, focusOpenDialog } from "../../components/ConfirmationDialog";
 import { DisabledReason } from "../../components/DisabledReason";
 import { LoadError } from "../../components/LoadError";
+import { SeasonEmblem } from "../../components/SeasonBand";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useIsPhone } from "../../components/useIsPhone";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
+import { WeekPicker } from "../../components/WeekPicker";
 import { CatchUpBanner } from "../seasons/CatchUpBanner";
-import { seasonEmblem } from "../seasons/seasonEmblem";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { CreateSeasonForm } from "./CreateSeasonForm";
@@ -1391,9 +1391,7 @@ function DashboardSeasonBand({
   return (
     <section aria-labelledby="commissioner-dashboard-heading" className="box psl-season-panel">
       <div className={`psl-season-band psl-commissioner-band${isSeasonOver ? " is-over" : ""}`}>
-        <div aria-hidden="true" className="psl-season-emblem">
-          {seasonEmblem(season)}
-        </div>
+        <SeasonEmblem name={season.name} setCode={season.selectedSet?.code} />
         <div className="psl-season-band-title">
           <h2 className="psl-season-band-name" id="commissioner-dashboard-heading">
             {season.name}
@@ -2181,11 +2179,15 @@ function DashboardScheduleSection({
         ) : null}
         {visibleWeek ? (
           <WeekPicker
+            isCounted
             isDisabled={isSaving}
             onChange={(weekId) => onPageChange(weeks.findIndex((week) => week.id === weekId))}
-            variant="total"
-            week={visibleWeek}
-            weeks={weeks}
+            weekId={visibleWeek.id}
+            weeks={weeks.map(({ id, roundNumber, roundStartDate }) => ({
+              dates: formatWeekDates(roundStartDate),
+              id,
+              label: `Week ${roundNumber}`
+            }))}
           />
         ) : null}
       </div>
