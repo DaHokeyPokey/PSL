@@ -885,6 +885,7 @@ describe("Commissioner portal routes", () => {
   it("renders a closeout and playoff-prep panel for the current season dashboard", async () => {
     // Saturday Aug 1: Week 3 (Jul 18 to Jul 24) has closed. Only Date is faked, so Testing Library's polling keeps running.
     vi.useFakeTimers({ now: new Date("2026-08-01T16:00:00Z"), toFake: ["Date"] });
+    const bracket = deferredResponse();
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write", "playoffs.write"]))
@@ -938,9 +939,7 @@ describe("Commissioner portal routes", () => {
         })
       )
       .mockResolvedValueOnce(standingsResponse(1))
-      .mockResolvedValueOnce(
-        jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 })
-      );
+      .mockReturnValueOnce(bracket.promise);
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     renderAt("/commissioner");
@@ -964,8 +963,11 @@ describe("Commissioner portal routes", () => {
     expect(within(panel).getByRole("button", { name: "Open match Commissioner vs Ember Mage" })).toBeTruthy();
     const generate = within(panel).getByRole("button", { name: "Generate playoff bracket" }) as HTMLButtonElement;
     expect(generate.disabled).toBe(true);
-    // Why it is off is text beside it (#722).
-    expect(describedByText(generate)).toBe("Generate needs a result for the 1 match above.");
+    bracket.answer(jsonResponse({ error: { code: "playoff_not_found", message: "Playoff not found." } }, { status: 404 }));
+    // Why it is off is text beside it (#722), once the bracket's answer replaces "Checking bracket…" (AID-906).
+    await waitFor(() =>
+      expect([generate.disabled, describedByText(generate)]).toEqual([true, "Generate needs a result for the 1 match above."])
+    );
 
     const schedule = await screen.findByLabelText("Current season schedule");
     fireEvent.click(await within(schedule).findByRole("button", { name: "Next week" }));
