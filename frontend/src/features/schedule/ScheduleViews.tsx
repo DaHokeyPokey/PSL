@@ -130,7 +130,14 @@ const MATCH_STATUS_BY_RESULT: Record<SeasonMatchResultStatus, SeasonMatchStatus>
 const LOAD_ERROR = "We couldn't load this match.";
 const AGREEMENT_CHANGED = "The agreed time changed. Check it before you change it.";
 
+// Another match's or season's address starts a new page (#881): nothing the last match loaded, opened or still runs
+// shows under this one or changes it.
 export function SeasonMatchPage() {
+  const { matchId, seasonId } = useParams();
+  return <MatchPageContent key={`${seasonId ?? ""}/${matchId ?? ""}`} />;
+}
+
+function MatchPageContent() {
   const { matchId, seasonId } = useParams();
   const location = useLocation();
   const setNavbarTitle = useContext(NavbarTitleContext);
@@ -179,6 +186,14 @@ export function SeasonMatchPage() {
   });
   // Counts this page's own saves, so a background reload begun before one never shows older data.
   const ownSaves = useRef(0);
+  // False once the page is gone: a save answering after that has nothing here to show it on.
+  const isShownRef = useRef(false);
+  useEffect(() => {
+    isShownRef.current = true;
+    return () => {
+      isShownRef.current = false;
+    };
+  }, []);
   const shownRefresh = useRef(0);
   const [refreshKey, refresh] = useMatchRefresh(seasonId, matchId);
   // Shows the page again when the match starts, so result entry opens without a reload (#735).
@@ -478,8 +493,9 @@ export function SeasonMatchPage() {
           setMatch((current) => (current?.id === savedMatchId ? { ...current, ...agreement } : current));
           showAgreed({ ...match, ...agreement });
           ownSaves.current += 1;
-          // This match's other open pages reload it; one that misses this reloads on its next focus.
-          announce({ matchId: savedMatchId, seasonId, type: "match-result-changed" });
+          // This match's other open pages reload it; one that misses this reloads on its next focus. Once the player has
+          // left this page, its newer one in this tab for the same match, if any, reloads it too (#881).
+          announce({ matchId: savedMatchId, seasonId, type: "match-result-changed" }, { alsoThisPage: !isShownRef.current });
         } catch (caught) {
           // A result entered elsewhere fixed the time (#737): show it, and close the step, as it can't succeed (#780).
           if (caught instanceof ApiClientError && caught.code === "agreed_time_fixed") {

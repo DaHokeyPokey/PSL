@@ -6,7 +6,14 @@ import { NavbarTitleContext } from "../../app/AppShell";
 import { VaultDeckBuilderPage } from "../vault/VaultDeckBuilderPage";
 import { useWeeklyAdd } from "./useWeeklyAdd";
 
+// Another season's address starts a new workspace (#881): its Weekly Add, card details and title start with it. A link
+// within the season (?open=) keeps the workspace open.
 export function SeasonVaultDeckBuilderPage() {
+  const { seasonId } = useParams();
+  return <SeasonWorkspace key={seasonId ?? ""} />;
+}
+
+function SeasonWorkspace() {
   const location = useLocation();
   const { seasonId } = useParams();
   // The season page links here with the module to open; without one, the player picks.

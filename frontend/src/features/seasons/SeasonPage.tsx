@@ -87,7 +87,14 @@ type SeasonStage = "finished" | "playoffs" | "regular" | "upcoming";
 
 type PlayersView = "pools" | "standings";
 
+// Another season's address starts a new page (#881): no pop-up or state of the last season carries over, and the
+// address's own ?rules=open opens this season's rules.
 export function SeasonPage() {
+  const { seasonId } = useParams();
+  return <SeasonPageContent key={seasonId ?? ""} />;
+}
+
+function SeasonPageContent() {
   const location = useLocation();
   const navigate = useNavigate();
   const { seasonId } = useParams();

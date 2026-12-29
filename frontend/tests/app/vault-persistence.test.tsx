@@ -4172,17 +4172,19 @@ describe("Vault and season persistence", () => {
         expect.anything()
       );
     });
-    await user.click(weeklyAddButton);
-    expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("true");
+    // Season B's workspace is a new one (#881), with its own Weekly Add button.
+    const seasonBButton = screen.getByRole("button", { name: "Weekly Add" });
+    await user.click(seasonBButton);
+    expect(seasonBButton.getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull();
     expect(putCalls()).toHaveLength(0);
 
     // Once season B's own submission arrives, Weekly Add works for season B only.
     releaseSeasonBSubmission();
     await waitFor(() => {
-      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+      expect(seasonBButton.getAttribute("aria-disabled")).toBe("false");
     });
-    await user.click(weeklyAddButton);
+    await user.click(seasonBButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     expect(within(dialog).getByText(weeklyAddStat("This week 0 of 4 used"))).toBeTruthy();
     expect(within(dialog).getByText(/^0 cards · /)).toBeTruthy();
@@ -4275,10 +4277,12 @@ describe("Vault and season persistence", () => {
         expect.anything()
       );
     });
+    // Season B's workspace is a new one (#881), with its own Weekly Add button.
+    const seasonBButton = screen.getByRole("button", { name: "Weekly Add" });
     await waitFor(() => {
-      expect(weeklyAddButton.getAttribute("aria-disabled")).toBe("false");
+      expect(seasonBButton.getAttribute("aria-disabled")).toBe("false");
     });
-    await user.click(weeklyAddButton);
+    await user.click(seasonBButton);
     const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
     expect(within(dialog).getByText(weeklyAddStat("This week 0 of 4 used"))).toBeTruthy();
 

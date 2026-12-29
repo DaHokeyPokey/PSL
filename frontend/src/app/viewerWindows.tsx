@@ -88,10 +88,11 @@ export const ANNOUNCEMENT_LOST_NOTE = "Other open PSL windows may not show this 
 // Starts the message a window shows, staying open, when a command for the page that opened it cannot go out.
 export const OPENER_UNREACHABLE = "Couldn't reach the PSL page that opened this window.";
 
-// Tells every other open PSL page and window, never this one, that something changed. Never throws: false means
-// the message could not go out (no BroadcastChannel and storage refused it, full or denied).
-export function announce(message: PslAnnouncement): boolean {
-  const sent = { ...message, from: PAGE_ID };
+// Tells every other open PSL page and window that something changed, and with alsoThisPage this page too: for a change
+// whose own view went away meanwhile, so a newer one here hears it (#881). Never throws: false means the message could
+// not go out (no BroadcastChannel and storage refused it, full or denied).
+export function announce(message: PslAnnouncement, { alsoThisPage = false }: { alsoThisPage?: boolean } = {}): boolean {
+  const sent = { ...message, from: alsoThisPage ? null : PAGE_ID };
   try {
     if (typeof BroadcastChannel === "function") {
       const channel = new BroadcastChannel(CHANNEL_NAME);
@@ -99,8 +100,14 @@ export function announce(message: PslAnnouncement): boolean {
       channel.close();
       return true;
     }
-    // Without BroadcastChannel, setting the key fires the storage event in the other pages; removing it stores nothing.
-    localStorage.setItem(CHANNEL_NAME, JSON.stringify(sent));
+    // Without BroadcastChannel the page that sets the key never gets its storage event, so it gets its own copy, once,
+    // before storage can refuse the key.
+    const stored = JSON.stringify(sent);
+    if (alsoThisPage) {
+      window.dispatchEvent(new StorageEvent("storage", { key: CHANNEL_NAME, newValue: stored }));
+    }
+    // Setting the key fires the storage event in the other pages; removing it stores nothing.
+    localStorage.setItem(CHANNEL_NAME, stored);
     localStorage.removeItem(CHANNEL_NAME);
     return true;
   } catch {

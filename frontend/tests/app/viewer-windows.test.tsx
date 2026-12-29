@@ -344,6 +344,19 @@ describe("announcements", () => {
     otherPage.close();
   });
 
+  it("reach the page that sent them too when asked, for a newer view there of what changed (#881)", async () => {
+    const received = vi.fn();
+    render(<Listener onAnnouncement={received} />);
+
+    announce({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" }, { alsoThisPage: true });
+
+    await waitFor(() => {
+      expect(received).toHaveBeenCalledWith(
+        expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" })
+      );
+    });
+  });
+
   it("go through the storage event without BroadcastChannel, leaving nothing stored", () => {
     vi.stubGlobal("BroadcastChannel", undefined);
     const setItem = vi.spyOn(Storage.prototype, "setItem");
@@ -359,6 +372,43 @@ describe("announcements", () => {
     );
     expect(received).toHaveBeenCalledWith(expect.objectContaining({ type: "vault-changed" }));
     setItem.mockRestore();
+  });
+
+  it("reach the page that sent them once without BroadcastChannel when asked, and still not otherwise (#881)", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const received = vi.fn();
+    render(<Listener onAnnouncement={received} />);
+
+    announce({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" }, { alsoThisPage: true });
+    announce({ type: "vault-changed" });
+    // Anything still on its way lands before this timer runs.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(received.mock.calls).toEqual([
+      [expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" })]
+    ]);
+    expect(localStorage.getItem("psl")).toBeNull();
+  });
+
+  it("still reach the page that sent them when asked while storage refuses them, and say the others missed it (#881)", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    });
+    onTestFinished(() => setItem.mockRestore());
+    const received = vi.fn();
+    render(<Listener onAnnouncement={received} />);
+
+    expect(
+      announce({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" }, { alsoThisPage: true })
+    ).toBe(false);
+    expect(announce({ type: "vault-changed" })).toBe(false);
+    // Anything still on its way lands before this timer runs.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+    expect(received.mock.calls).toEqual([
+      [expect.objectContaining({ matchId: "match-1", seasonId: "season-1", type: "match-result-changed" })]
+    ]);
   });
 
   it("say whether they went out, and never throw when storage refuses them", () => {
