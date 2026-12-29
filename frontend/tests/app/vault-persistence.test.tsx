@@ -6079,7 +6079,8 @@ function homeCardNames(home: HTMLElement) {
 function seasonRequests(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls
     .map(([input]) => requestUrl(input as RequestInfo | URL).pathname)
-    .filter((path) => path.includes("/seasons/"));
+    // The user menu's unread count loads with each open (#690); it is no season's load.
+    .filter((path) => path.includes("/seasons/") && path !== "/api/v1/seasons/notifications");
 }
 
 // Season deck changes sent to the server, as "METHOD path"; ownership checks only read.

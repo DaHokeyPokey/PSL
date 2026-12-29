@@ -1170,12 +1170,8 @@ describe("AppShell", () => {
     expect(screen.getByRole("button", { name: "Notifications" })).toBeTruthy();
 
     await user.click(userMenuButton);
-    expect(screen.getByRole("menuitem", { name: "Home" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "Profile" })).toBeNull();
-    expect(await screen.findByRole("menuitem", { name: "Season" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Vault / Deck Builder" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "History" })).toBeNull();
-    expect(screen.getByRole("menuitem", { name: "Logout" })).toBeTruthy();
+    // The top bar's links are not in it, and on Profile neither are its Notifications and Settings (#690).
+    expect(menuLabels()).toEqual(["Logout"]);
 
     await user.click(profileSummaryEditButton);
     expect(screen.getByRole("button", { name: "Save profile summary" }).querySelector(".lucide-save")).toBeTruthy();
@@ -1775,6 +1771,16 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Settings" }));
     expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+  });
+
+  it("opens Profile's Settings view from ?view=settings, the user menu's Settings link (#690)", async () => {
+    globalThis.fetch = createProfileRouteFetch() as unknown as typeof fetch;
+
+    renderProfileShell("/profile?view=settings");
+
+    expect(await screen.findByLabelText("Timezone")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Notifications" }).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("warns before leaving or signing out with only an unsaved timezone, and Stay keeps the session and the zone", async () => {
@@ -3505,7 +3511,7 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
     });
-    expect(screen.queryByRole("menuitem", { name: "Season" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Season: Friday Sealed" })).toBeNull();
 
     // The player accepts a season invite and changes their picture, then opens the menu again.
     menuSeason = { state: "current", season_id: "season-2", season_name: "Friday Sealed" };
@@ -3514,7 +3520,7 @@ describe("AppShell", () => {
     await user.click(userMenuButton);
 
     await waitFor(() => {
-      expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
     });
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/second.png");
   });
@@ -3539,7 +3545,7 @@ describe("AppShell", () => {
     const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
     await user.click(userMenuButton);
     await waitFor(() => {
-      expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
     });
 
     // The next open's profile request fails.
@@ -3552,7 +3558,7 @@ describe("AppShell", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/first.png");
   });
 
@@ -3634,7 +3640,7 @@ describe("AppShell", () => {
     });
 
     expect(userMenuButton.querySelector("img")).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: "Season" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Season: League Season Alpha" })).toBeNull();
   });
 
   it("shows the latest menu open's profile when an older open answers last", async () => {
@@ -3666,7 +3672,7 @@ describe("AppShell", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     await waitFor(() => {
-      expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
     });
     await act(async () => {
       heldProfiles[0]!(
@@ -3678,7 +3684,7 @@ describe("AppShell", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
-    expect(screen.getByRole("menuitem", { name: "Season" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
   });
 
@@ -4523,7 +4529,7 @@ describe("Season link and the user menu's Season entry", () => {
 
     expect(screen.queryByRole("link", { name: /Season/ })).toBeNull();
     await user.click(userMenuButton);
-    expect(menuLabels()).toEqual(["Home", "Profile", "Vault / Deck Builder", "Logout"]);
+    expect(menuLabels()).toEqual(["Notifications", "Settings", "Logout"]);
   });
 
   const ALPHA_SEASON = { state: "current", season_id: "season-1", season_name: "League Season Alpha" };
@@ -4592,57 +4598,18 @@ describe("Season link and the user menu's Season entry", () => {
     }
   );
 
-  it("lists the Season entry on the first open, without waiting for the menu's profile load", async () => {
-    let holdProfiles = false;
-    const baseFetch = createProfileRouteFetch();
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
-      holdProfiles && String(input) === "/api/v1/profile/me"
-        ? new Promise<Response>(() => undefined)
-        : baseFetch(input, init)
-    ) as unknown as typeof fetch;
-    const user = userEvent.setup();
-
-    renderShellAt("/season-invites");
-    await screen.findByRole("link", { name: "Season: League Season Alpha" });
-    holdProfiles = true;
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-
-    // Season is the menu's only season entry: the season page has its Season Pool and Season Decks buttons.
-    expect(menuLabels()).toEqual(["Home", "Profile", "Season", "Vault / Deck Builder", "Logout"]);
-    expect(screen.queryByRole("menuitem", { name: "Season / Playoffs" })).toBeNull();
-  });
-
-  it("opens the season page from the user menu's Season entry", async () => {
+  it("opens the season page from the top bar's Season link", async () => {
     mockShellSeason(UPCOMING_SEASON);
     const paths: string[] = [];
     const user = userEvent.setup();
 
     renderShellAt("/season-invites", (nextPath) => paths.push(nextPath));
-    await screen.findByRole("link", { name: "Season: Friday Sealed" });
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-    await user.click(screen.getByRole("menuitem", { name: "Season" }));
+    await user.click(await screen.findByRole("link", { name: "Season: Friday Sealed" }));
 
     await waitFor(() => expect(paths.at(-1)).toBe("/seasons/season-2"));
     // The season page names its season in its own header band, so the top bar says just "Season" (#704).
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { level: 1 }).textContent).toBe("Season");
-  });
-
-  it.each([
-    ["/seasons/season-2", ["Home", "Profile", "Vault / Deck Builder", "Logout"]],
-    // The season's workspace is the Vault / Deck Builder section; its ?open= changes nothing in the menu.
-    ["/seasons/season-2/season-vault-deck-builder", ["Home", "Profile", "Season", "Logout"]],
-    ["/seasons/season-2/season-vault-deck-builder?open=pool", ["Home", "Profile", "Season", "Logout"]],
-    ["/seasons/season-2/season-vault-deck-builder?open=decks", ["Home", "Profile", "Season", "Logout"]]
-  ])("hides the current section's entry on %s", async (path, labels) => {
-    mockShellSeason(UPCOMING_SEASON);
-    const user = userEvent.setup();
-
-    renderShellAt(path);
-    await screen.findByRole("link", { name: "Season: Friday Sealed" });
-    await user.click(screen.getByRole("button", { name: "Open user menu" }));
-
-    expect(menuLabels()).toEqual(labels);
   });
 
   it("shows the Season link once the player accepts a season invite", async () => {
@@ -4801,6 +4768,211 @@ describe("Season link and the user menu's Season entry", () => {
   });
 });
 
+describe("The user menu's portals, Notifications and Settings (#690)", () => {
+  const NOTIFICATIONS_URL = "/api/v1/seasons/notifications?status=unread&limit=25&offset=0";
+  const unreadNotifications = [1, 2, 3].map((id) => homeNotification(id, "Match time", "2026-06-25T12:00:00Z"));
+
+  // Each Home tile case, with the same people: the menu's Commissioner and Admin follow the tiles' rule.
+  it.each([
+    ["a player", [], undefined, ["Notifications", "Settings", "Logout"]],
+    ["a commissioner", ["season_settings.write"], undefined, ["Commissioner", "Notifications", "Settings", "Logout"]],
+    ["an Admin-section member", ["user_management.read"], undefined, ["Admin", "Notifications", "Settings", "Logout"]],
+    // The admin role opens both portals without a permission of its own (#720, AID-901).
+    ["the admin role", [], ["admin"], ["Commissioner", "Admin", "Notifications", "Settings", "Logout"]]
+  ])("lists what %s may open, and none of the top bar's links", async (_who, permissions, roles, labels) => {
+    mockHome({ currentSeason: UPCOMING_SEASON, permissions, roles });
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(menuLabels()).toEqual(labels);
+  });
+
+  it.each([
+    ["Commissioner", "/commissioner"],
+    ["Admin", "/admin"],
+    // Home's All notifications link opens the same view (#742).
+    ["Notifications", "/profile?view=notifications"],
+    ["Settings", "/profile?view=settings"]
+  ])("opens %s from the menu, as Home and Profile do", async (label, path) => {
+    mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
+    const paths: string[] = [];
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites", (nextPath) => paths.push(nextPath));
+    await user.click(await screen.findByRole("button", { name: "Open user menu" }));
+    await user.click(screen.getByRole("menuitem", { name: label }));
+
+    await waitFor(() => expect(paths.at(-1)).toBe(path));
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it.each([
+    ["/commissioner", ["Admin", "Notifications", "Settings", "Logout"]],
+    ["/commissioner/seasons/season-2/manage", ["Admin", "Notifications", "Settings", "Logout"]],
+    ["/admin/users", ["Commissioner", "Notifications", "Settings", "Logout"]],
+    // Profile's own buttons open its Notifications and Settings.
+    ["/profile", ["Commissioner", "Admin", "Logout"]],
+    ["/profile?view=notifications", ["Commissioner", "Admin", "Logout"]]
+  ])("leaves out the entry for the page it opens on: %s", async (path, labels) => {
+    mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
+    const user = userEvent.setup();
+
+    renderShellAt(path);
+    await user.click(await screen.findByRole("button", { name: "Open user menu" }));
+
+    expect(menuLabels()).toEqual(labels);
+  });
+
+  // Through the real routes and guards: Home and the menu offer Commissioner to exactly whom its page lets in (AID-901).
+  it.each([
+    ["an ordinary member", [], undefined, false, false],
+    ["a member with only audit.read", ["audit.read"], undefined, false, true],
+    ["a Commissioner-only user", ["season_settings.write"], undefined, true, false],
+    ["the admin role with no grants", [], ["admin"], true, true]
+  ])(
+    "offers Commissioner on Home and in the menu only where its page opens: %s",
+    async (_who, permissions, roles, seesCommissioner, seesAdmin) => {
+      const DASHBOARD_URL = "/api/v1/seasons/commissioner/dashboard";
+      const baseFetch = mockHome({ currentSeason: NO_SEASON, permissions, roles });
+      const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === DASHBOARD_URL
+          ? Promise.resolve(jsonResponse({ focus: "none", season: null, current_week_label: null, members: [] }))
+          : baseFetch(input, init)
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderHomeShell();
+      await screen.findByRole("region", { name: "You're not in a season right now" });
+      expect(homeTileTitles().includes("Commissioner")).toBe(seesCommissioner);
+      expect(homeTileTitles().includes("Admin")).toBe(seesAdmin);
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      expect(menuLabels().includes("Commissioner")).toBe(seesCommissioner);
+      expect(menuLabels().includes("Admin")).toBe(seesAdmin);
+
+      if (seesCommissioner) {
+        // The guard lets them in: the dashboard loads, with no refusal.
+        await user.click(screen.getByRole("menuitem", { name: "Commissioner" }));
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(DASHBOARD_URL, expect.anything()));
+        expect(await screen.findByRole("heading", { name: "Commissioner portal" })).toBeTruthy();
+        expect(screen.queryByText("You do not have permission to view this page.")).toBeNull();
+      }
+    }
+  );
+
+  it("shows the newer open's count when an older open's unread load answers last", async () => {
+    const baseFetch = mockHome({ currentSeason: NO_SEASON });
+    const answers: Array<(count: number) => void> = [];
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === NOTIFICATIONS_URL
+        ? new Promise<Response>((resolve) =>
+            answers.push((count) =>
+              resolve(
+                jsonResponse({
+                  items: unreadNotifications.slice(0, count),
+                  pagination: { limit: 25, offset: 0, has_more: false }
+                })
+              )
+            )
+          )
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    // The newer open answers first with 2, the older one last with 3.
+    await act(async () => answers[1]!(2));
+    expect(await screen.findByRole("menuitem", { name: "Notifications, 2 unread" })).toBeTruthy();
+    await act(async () => {
+      answers[0]!(3);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(screen.getByRole("menuitem", { name: "Notifications, 2 unread" })).toBeTruthy();
+  });
+
+  it("loads the unread count when the menu opens, shows it once it answers and names it in words", async () => {
+    const baseFetch = mockHome({ currentSeason: UPCOMING_SEASON, notifications: unreadNotifications });
+    const answers: Array<() => void> = [];
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === NOTIFICATIONS_URL
+        ? new Promise<Response>((resolve) => answers.push(() => resolve(baseFetch(input, init))))
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    await screen.findByRole("link", { name: "Season: Friday Sealed" });
+    // No page asks for it until the menu opens.
+    expect(answers).toHaveLength(0);
+
+    const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
+    await user.click(userMenuButton);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    // No count until the load answers.
+    const notifications = screen.getByRole("menuitem", { name: "Notifications" });
+    expect(notifications.querySelector(".psl-home-badge")).toBeNull();
+
+    await act(async () => answers[0]!());
+    const counted = await screen.findByRole("menuitem", { name: "Notifications, 3 unread" });
+    expect(counted.querySelector(".psl-home-badge [aria-hidden='true']")?.textContent).toBe("3");
+
+    // Each open loads it again, with no count until that load answers.
+    await user.click(userMenuButton);
+    await user.click(userMenuButton);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect(screen.getByRole("menuitem", { name: "Notifications" }).querySelector(".psl-home-badge")).toBeNull();
+    await act(async () => answers[1]!());
+    expect(await screen.findByRole("menuitem", { name: "Notifications, 3 unread" })).toBeTruthy();
+  });
+
+  it("asks for no unread count on Profile, where the menu leaves Notifications out", async () => {
+    const fetchMock = mockHome({ currentSeason: NO_SEASON });
+    const profileLoads = () => fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/profile/me").length;
+    const user = userEvent.setup();
+
+    renderShellAt("/profile");
+    const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
+    await waitFor(() => expect(profileLoads()).toBeGreaterThan(0));
+    const loadsBeforeOpen = profileLoads();
+    await user.click(userMenuButton);
+    // The open's own profile load goes out; a count request would follow it.
+    await waitFor(() => expect(profileLoads()).toBe(loadsBeforeOpen + 1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(menuLabels()).toEqual(["Logout"]);
+    expect(fetchMock).not.toHaveBeenCalledWith(NOTIFICATIONS_URL, expect.anything());
+  });
+
+  it("shows Notifications without a count when the unread load fails", async () => {
+    const fetchMock = mockHome({ currentSeason: NO_SEASON, notifications: "error" });
+    const user = userEvent.setup();
+
+    renderShellAt("/season-invites");
+    await user.click(await screen.findByRole("button", { name: "Open user menu" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(NOTIFICATIONS_URL, expect.anything()));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const notifications = screen.getByRole("menuitem", { name: "Notifications" });
+    expect(notifications.querySelector(".psl-home-badge")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("Home page (#742, #744)", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -4879,11 +5051,19 @@ describe("Home page (#742, #744)", () => {
   });
 
   it.each([
-    ["a player", [], ["Profile", "Vault / Deck Builder"]],
-    ["a commissioner", ["season_settings.write"], ["Profile", "Vault / Deck Builder", "Commissioner"]],
-    ["an admin", ["user_management.read"], ["Profile", "Vault / Deck Builder", "Commissioner", "Admin"]]
-  ])("gives %s their tiles in one row, by today's permission rules", async (_who, permissions, titles) => {
-    mockHome({ currentSeason: NO_SEASON, permissions });
+    ["a player", [], undefined, ["Profile", "Vault / Deck Builder"]],
+    ["a commissioner", ["season_settings.write"], undefined, ["Profile", "Vault / Deck Builder", "Commissioner"]],
+    // An Admin section's permission opens Admin only: Commissioner shows to whom its page lets in (AID-901).
+    ["an Admin-section member", ["user_management.read"], undefined, ["Profile", "Vault / Deck Builder", "Admin"]],
+    ["an admin", [], ["admin"], ["Profile", "Vault / Deck Builder", "Commissioner", "Admin"]]
+  ])("gives %s their tiles in one row, by today's permission rules", async (_who, permissions, roles, titles) => {
+    mockHome({ currentSeason: NO_SEASON, permissions, roles });
+    const hrefs: Record<string, string> = {
+      Admin: "/admin",
+      Commissioner: "/commissioner",
+      Profile: "/profile",
+      "Vault / Deck Builder": "/vault"
+    };
 
     renderHomeShell();
 
@@ -4893,7 +5073,7 @@ describe("Home page (#742, #744)", () => {
     expect(tiles?.children).toHaveLength(titles.length);
     expect(
       Array.from(tiles?.querySelectorAll("a") ?? [], (tile) => tile.getAttribute("href"))
-    ).toEqual(["/profile", "/vault", "/commissioner", "/admin"].slice(0, titles.length));
+    ).toEqual(titles.map((title) => hrefs[title]));
   });
 
   // The Weekly Add card ends in a card link like the others, not the season workspace's button (#783).
@@ -5809,7 +5989,8 @@ describe("Home as its mockup (#791)", () => {
   });
 
   it("draws every tile as frames 1 and 2: the mockup's tints and its short muted descriptions", async () => {
-    mockHome({ currentSeason: NO_SEASON, permissions: ["user_management.read"] });
+    // An admin gets all four tiles (AID-901).
+    mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
 
     renderHomeShell();
 

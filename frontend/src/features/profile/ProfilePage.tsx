@@ -140,13 +140,19 @@ export function ProfilePage() {
   const notificationListRef = useRef(0);
   // A page the server worked out before a read reached it can land after the read; pages drop these (#641).
   const readNotificationIdsRef = useRef(new Set<string>());
-  // Home's All notifications asks for the Notifications view (#742); plain /profile starts on the dashboard.
+  // Home's All notifications asks for the Notifications view (#742), the user menu's Settings for Settings (#690);
+  // plain /profile starts on the dashboard.
   const location = useLocation();
-  const opensNotificationsRef = useRef(new URLSearchParams(location.search).get("view") === "notifications");
+  const opensViewRef = useRef(new URLSearchParams(location.search).get("view"));
   useEffect(() => {
-    if (opensNotificationsRef.current && session.status === "authenticated") {
-      opensNotificationsRef.current = false;
-      void openNotifications();
+    if (opensViewRef.current && session.status === "authenticated") {
+      const view = opensViewRef.current;
+      opensViewRef.current = null;
+      if (view === "notifications") {
+        void openNotifications();
+      } else if (view === "settings") {
+        showSettings();
+      }
     }
   });
   const [notificationError, setNotificationError] = useState<string | null>(null);
