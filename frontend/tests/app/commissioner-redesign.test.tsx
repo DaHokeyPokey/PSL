@@ -1970,6 +1970,49 @@ describe("Commissioner portal redesign (#722): Upcoming Seasons", () => {
     expect(JSON.parse(String(request[1]?.body))).toMatchObject({ include_commissioner_as_member: true, season_pack_count: 16 });
   });
 
+  it.each<[string, () => Response, string, boolean[]]>([
+    ["no published schedule", () => notFound("schedule_not_found"), "Upcoming season settings saved.", [false]],
+    ["a published schedule", () => weeks("published"), "Upcoming season settings saved.", [true]],
+    ["a failed read", serverError, "Upcoming season settings could not be saved.", []]
+  ])(
+    "reads the schedule before saving an edit whose row was hidden mid-check, and after %s sends only what it allows (AID-886)",
+    async (_answer, answer, message, includes) => {
+      const published = lateAnswer();
+      const { user } = openList({
+        [PUBLISHED]: published.request,
+        [SETTINGS]: () => json({ season: fifth({ season_pack_count: 16 }) })
+      });
+      const saves = () =>
+        vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).endsWith("/season-5/settings"));
+
+      await openSeason(user);
+      const settings = await part("Settings");
+      await user.click(within(settings).getByRole("button", { name: "Edit settings" }));
+      const include = within(settings).getByLabelText("Include me as a member") as HTMLSelectElement;
+      await waitFor(() => expect(published.isAsked()).toBe(true));
+      published.answer(serverError);
+      await waitFor(() => expect(include.disabled).toBe(false));
+      await user.selectOptions(include, "excluded");
+      await user.selectOptions(within(settings).getByLabelText("Season packs"), "16");
+      await user.click(within(await part("Pairings")).getByRole("button", { name: "Try again" }));
+
+      // Find season hides the row while its check is out, and opening the other row asks to save the hidden edit.
+      await user.type(screen.getByRole("searchbox", { name: "Find season" }), "Bloomburrow");
+      await user.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+      const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+      expect(saves()).toEqual([]);
+      published.answer(answer);
+
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(saves().map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
+        includes.map((included) =>
+          expect.objectContaining({ include_commissioner_as_member: included, season_pack_count: 16 })
+        )
+      );
+    }
+  );
+
   it("drops a season whose saved start date starts it, and the rail's season follows", async () => {
     const started = fifth({ lifecycle_phase: "regular_season", season_start_date: "2026-12-09", status: "active" });
     const { answers, user } = openList({

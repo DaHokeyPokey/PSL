@@ -206,7 +206,17 @@ export function UpcomingSeasonsPage({
     setSaveSettingsError(null);
     setNotice(null);
     try {
-      const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(editForm));
+      // A hidden row's schedule check is gone, so an edit that waits for its answer reads the schedule first (AID-886).
+      const isRowShown = pagedSeasons.some((season) => season.id === openSeason.id);
+      const isUnchecked = !isRowShown && waitsForScheduleCheck(editForm, openSeason, settingsLocks(openSeason, undefined));
+      const form = isUnchecked
+        ? keepLockedFieldsSaved(
+            editForm,
+            openSeason,
+            settingsLocks(openSeason, (await loadUpcomingSchedule(openSeason.id))?.status === "published")
+          )
+        : editForm;
+      const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(form));
       // A count reload still out from before the save must not undo the saved row's counts, nor report an error.
       countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
       setSeasons(
