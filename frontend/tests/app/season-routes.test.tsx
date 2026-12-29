@@ -6545,15 +6545,19 @@ describe("season routes", () => {
   });
 
   // The router matches a trailing slash too, and so does the navbar's page title (#684).
-  it.each(["/season-invites", "/season-invites/"])(
-    "lets invitees accept season invite links at %s without putting the token in backend URLs",
-    async (invitePath) => {
+  it.each([
+    ["/season-invites", "#"],
+    ["/season-invites/", "#"],
+    ["/season-invites", "?"]
+  ])(
+    "lets invitees accept season invite links at %s%stoken=… without putting the token in backend URLs",
+    async (invitePath, mark) => {
       const paths: string[] = [];
       const fetchMock = invitePageFetch([inviteLookupEnvelope()]);
       globalThis.fetch = fetchMock as unknown as typeof fetch;
       const user = userEvent.setup();
 
-      renderAt(`${invitePath}#token=raw-token`, (path) => paths.push(path));
+      renderAt(`${invitePath}${mark}token=raw-token`, (path) => paths.push(path));
 
       const accept = await screen.findByRole("button", { name: "Accept invite" });
       // The navbar's "Season Invite" is the page's one h1 (#684).
@@ -6573,8 +6577,11 @@ describe("season routes", () => {
           })
         );
       }
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("raw-token"))).toEqual([]);
       // The outcome stays on the page with its next step, in place of a toast and dead buttons (#754).
       expect(await screen.findByRole("heading", { name: "You're in" })).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "You're in" }));
       expect(inviteCardText()).toBe("You joined Season 5.");
       expect(within(inviteCard()).getByRole("link", { name: "Open season" }).getAttribute("href")).toBe("/seasons/season-1");
       expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
@@ -6582,6 +6589,120 @@ describe("season routes", () => {
       expect(headingProblems()).toEqual([]);
     }
   );
+
+  // The invite page as the mockup draws it (#751, #749 frames 4 and 6).
+  describe("the season invite card (#751)", () => {
+    it("shows the season, who invited you, the expiry, the dates, the players and the packs before you answer", async () => {
+      globalThis.fetch = invitePageFetch([inviteLookupEnvelope()]) as unknown as typeof fetch;
+
+      renderAt("/season-invites#token=raw-token");
+
+      const card = await screen.findByRole("region", { name: "Season 5" });
+      expect(within(card).getByRole("heading", { level: 2, name: "Season 5" })).toBeTruthy();
+      expect(within(card).getByRole("img", { name: "Season 5 season symbol" }).textContent).toBe("DSK");
+      expect(within(card).getByText("Season invite")).toBeTruthy();
+      const inviter = within(card).getByText(/^Riker invited you/);
+      expect(shownText(inviter, DESKTOP_VIEWPORT)).toBe("Riker invited you · The invite expires Jun 6");
+      expect(shownText(inviter, PHONE_VIEWPORT)).toBe("Riker invited you · Expires Jun 6");
+      expect(inviteFacts(card)).toEqual([
+        ["Regular season", "Jun 13 – Aug 15"],
+        ["Playoffs", "Aug 16 – Aug 29"],
+        ["Players", "7 of 10"],
+        ["Starting packs", "6"]
+      ]);
+      expect(card.querySelector("p")?.textContent).toBe(
+        "Accept to join Season 5. If you decline, the season's commissioners are told."
+      );
+      expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual([
+        "Accept invite",
+        "Decline invite"
+      ]);
+      expect(headingProblems()).toEqual([]);
+    });
+
+    it("says which dates the season doesn't have yet, and draws its initials without a set", async () => {
+      globalThis.fetch = invitePageFetch([
+        inviteLookupEnvelope({
+          season: {
+            playoff_end_date: null,
+            playoff_start_date: null,
+            season_end_date: null,
+            season_start_date: null,
+            set_code: null
+          }
+        })
+      ]) as unknown as typeof fetch;
+
+      renderAt("/season-invites#token=raw-token");
+
+      const card = await screen.findByRole("region", { name: "Season 5" });
+      expect(within(card).getByRole("img", { name: "Season 5 season symbol" }).textContent).toBe("S5");
+      expect(inviteFacts(card).slice(0, 2)).toEqual([
+        ["Regular season", "Not set"],
+        ["Playoffs", "Not set"]
+      ]);
+    });
+
+    // A draft season, which can be joined, may have either date alone (AID-879).
+    it.each([
+      ["the regular season's end", { season_start_date: null }, "Ends Aug 15", "Aug 16 – Aug 29"],
+      ["the playoffs' end", { playoff_start_date: null }, "Jun 13 – Aug 15", "Ends Aug 29"],
+      ["both starts", { playoff_end_date: null, season_end_date: null }, "From Jun 13", "From Aug 16"]
+    ])("shows the date a season has when it has only %s", async (_case, season, regularSeason, playoffs) => {
+      globalThis.fetch = invitePageFetch([inviteLookupEnvelope({ season })]) as unknown as typeof fetch;
+
+      renderAt("/season-invites#token=raw-token");
+
+      expect(inviteFacts(await screen.findByRole("region", { name: "Season 5" })).slice(0, 2)).toEqual([
+        ["Regular season", regularSeason],
+        ["Playoffs", playoffs]
+      ]);
+    });
+
+    it("keeps the card's outline, with nothing to press, while the invite loads", async () => {
+      let answerLookup: ((response: Response) => void) | undefined;
+      const baseFetch = invitePageFetch([]);
+      globalThis.fetch = vi.fn((url: string) =>
+        url.endsWith("/invites/lookup")
+          ? new Promise<Response>((resolve) => {
+              answerLookup = resolve;
+            })
+          : baseFetch(url)
+      ) as unknown as typeof fetch;
+
+      renderAt("/season-invites#token=raw-token");
+
+      expect((await screen.findByText("Loading the invite…")).getAttribute("role")).toBe("status");
+      const outline = document.querySelector<HTMLElement>(".psl-invite-card")!;
+      expect(outline.getAttribute("aria-hidden")).toBe("true");
+      expect(inviteFacts(outline).map(([label]) => label)).toEqual(["Regular season", "Playoffs", "Players", "Starting packs"]);
+      expect(Array.from(outline.querySelectorAll("button"), (button) => button.disabled)).toEqual([true, true]);
+      expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(headingProblems()).toEqual([]);
+
+      await waitFor(() => expect(answerLookup).toBeDefined());
+      answerLookup!(jsonResponse(inviteLookupEnvelope()));
+      expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
+      expect(screen.queryByText("Loading the invite…")).toBeNull();
+    });
+
+    it("points to the notifications when the page opens without a link, and asks the server nothing", async () => {
+      const fetchMock = invitePageFetch([]);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/season-invites");
+
+      expect(await screen.findByRole("heading", { level: 2, name: "No invite link" })).toBeTruthy();
+      expect(inviteCardText()).toBe(
+        "Open the invite link from your email, or answer your invites in Profile › Notifications."
+      );
+      expect(inviteCard().querySelector(".psl-auth-result-icon.is-info .lucide-mail")).not.toBeNull();
+      expectOpenNotifications();
+      expectSharedResultCard();
+      expect(callsTo(fetchMock, "/invites/lookup")).toBe(0);
+      expect(headingProblems()).toEqual([]);
+    });
+  });
 
   describe("an invite that can't be answered (#754)", () => {
     it.each([
@@ -6591,7 +6712,7 @@ describe("season routes", () => {
         "an expired invite",
         { status: "expired" },
         "Invite expired",
-        "This invite expired on Jun 6, 2026. Ask Riker for a new one.",
+        "This invite expired on Jun 6. Ask Riker for a new one.",
         "Go to Home"
       ],
       // The one who cancelled it, a co-commissioner here, not the inviter (AID-784).
@@ -6625,6 +6746,7 @@ describe("season routes", () => {
       expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
       expect(inviteCardText()).toBe(message);
       expect(within(inviteCard()).getByRole("link", { name: nextStep })).toBeTruthy();
+      expectSharedResultCard();
       expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
       expect(headingProblems()).toEqual([]);
@@ -6641,6 +6763,8 @@ describe("season routes", () => {
       );
       expect(within(inviteCard()).getByRole("button", { name: "Sign out" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+      expect(document.querySelector(".psl-invite-card")).toBeNull();
     });
 
     it.each([
@@ -6665,7 +6789,11 @@ describe("season routes", () => {
 
       renderAt(`/season-invites#token=${token}`);
 
-      expect(await screen.findByText("This invite link is incomplete. Open it again from your email.")).toBeTruthy();
+      expect(await screen.findByRole("heading", { level: 2, name: "This link doesn't work" })).toBeTruthy();
+      expect(inviteCardText()).toBe("This invite link is incomplete. Open it again from your email.");
+      expect(inviteCard().querySelector(".psl-auth-result-icon.is-warn")).not.toBeNull();
+      expectSharedResultCard();
+      expectOpenNotifications();
       expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
       expect(screen.queryByText("Check the highlighted fields and try again.")).toBeNull();
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/invites/lookup"))).toBe(lookupRefusal !== null);
@@ -6702,20 +6830,68 @@ describe("season routes", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
-    it("keeps the server's refusal in the confirm step when the invite is still open", async () => {
-      globalThis.fetch = invitePageFetch([inviteLookupEnvelope()], {
-        accept: () =>
+    // The card under the step shows the invite as the lookup after the refusal found it.
+    it.each(["accept", "decline"] as const)(
+      "keeps the server's refusal in the confirm step when a refused %s leaves the invite open, on the refreshed card",
+      async (answer) => {
+        const fetchMock = invitePageFetch(
+          [inviteLookupEnvelope(), inviteLookupEnvelope({ season: { active_player_count: 8 } })],
+          {
+            [answer]: () =>
+              jsonResponse({ error: { code: "invalid_or_expired_invite", message: "Invalid or expired invite." } }, { status: 400 })
+          }
+        );
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        const user = userEvent.setup();
+        const label = answer === "accept" ? "Accept invite" : "Decline invite";
+
+        renderAt("/season-invites#token=raw-token");
+        await user.click(await screen.findByRole("button", { name: label }));
+        await confirmStep(user, label);
+
+        const dialog = await findStepDialog(label);
+        expect((await within(dialog).findByRole("alert")).textContent).toBe("Invalid or expired invite.");
+        await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+        expect(inviteFacts(screen.getByRole("region", { name: "Season 5" }))).toContainEqual(["Players", "8 of 10"]);
+        expect(screen.getByRole("button", { name: label })).toBeTruthy();
+        // Nothing is sent again by itself.
+        expect(callsTo(fetchMock, `/invites/${answer}`)).toBe(1);
+        expect(callsTo(fetchMock, "/invites/lookup")).toBe(2);
+      }
+    );
+
+    it.each(["from the refreshed card", "in the open step"])(
+      "names the season as it is now when a second Accept, %s, joins it",
+      async (where) => {
+        const refusals = [
           jsonResponse({ error: { code: "invalid_or_expired_invite", message: "Invalid or expired invite." } }, { status: 400 })
-      }) as unknown as typeof fetch;
-      const user = userEvent.setup();
+        ];
+        const fetchMock = invitePageFetch(
+          [inviteLookupEnvelope(), inviteLookupEnvelope({ season: { name: "Season 5 · Duskmourn" } })],
+          { accept: () => refusals.pop() ?? jsonResponse(inviteEnvelope("accepted")) }
+        );
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        const user = userEvent.setup();
 
-      renderAt("/season-invites#token=raw-token");
-      await user.click(await screen.findByRole("button", { name: "Accept invite" }));
-      await confirmStep(user, "Accept invite");
+        renderAt("/season-invites#token=raw-token");
+        await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+        await confirmStep(user, "Accept invite");
+        const dialog = await findStepDialog("Accept invite");
+        await within(dialog).findByRole("alert");
+        if (where === "from the refreshed card") {
+          await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+          await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+          await user.click(screen.getByRole("button", { name: "Accept invite" }));
+        }
+        await confirmStep(user, "Accept invite");
 
-      const dialog = await findStepDialog("Accept invite");
-      expect((await within(dialog).findByRole("alert")).textContent).toBe("Invalid or expired invite.");
-    });
+        expect(await screen.findByRole("heading", { name: "You're in" })).toBeTruthy();
+        expect(inviteCardText()).toBe("You joined Season 5 · Duskmourn.");
+        expect(callsTo(fetchMock, "/invites/accept")).toBe(2);
+      }
+    );
 
     // A recheck that can't show the invite never leaves the old answers live (#843).
     it.each(["accept", "decline"] as const)(
@@ -6733,7 +6909,9 @@ describe("season routes", () => {
         await user.click(await screen.findByRole("button", { name: label }));
         await confirmStep(user, label);
 
-        expect(await screen.findByText("Invalid or expired invite.")).toBeTruthy();
+        expect(await screen.findByRole("heading", { level: 2, name: "This link doesn't work" })).toBeTruthy();
+        expect(inviteCardText()).toBe("Invalid or expired invite.");
+        expectOpenNotifications();
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
         expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
@@ -6893,8 +7071,34 @@ function inviteLookupEnvelope({
   };
 }
 
+function inviteFacts(card: HTMLElement): Array<Array<string | null | undefined>> {
+  return Array.from(card.querySelectorAll("dl > div"), (fact) => [
+    fact.querySelector("dt")?.textContent,
+    fact.querySelector("dd")?.textContent
+  ]);
+}
+
 function inviteCard(): HTMLElement {
   return document.querySelector<HTMLElement>(".psl-auth-card")!;
+}
+
+function expectOpenNotifications(): void {
+  expect(within(inviteCard()).getByRole("link", { name: "Open notifications" }).getAttribute("href")).toBe(
+    "/profile?view=notifications"
+  );
+}
+
+// An outcome is the sign-in pages' result card, in their size and place: the invite card's own don't reach it (AID-877).
+function expectSharedResultCard(): void {
+  const card = inviteCard();
+  const page = card.parentElement!;
+  expect(page.className).toBe("psl-auth-page");
+  expect(page.parentElement?.matches(".psl-main > .container")).toBe(true);
+  expect(browserCascadedValue(page, "padding")).toBe("1.75rem 0");
+  expect(browserCascadedValue(page, "justify-content")).toBe("center");
+  expect(browserCascadedValue(card, "max-width")).toBe("26.25rem");
+  expect(browserCascadedValue(card.querySelector("h2")!, "font-size")).toBe("1.5rem");
+  expect(card.querySelector(":scope > .button")?.classList.contains("psl-button-wide")).toBe(true);
 }
 
 function inviteCardText(): string | null {
