@@ -4,6 +4,9 @@ name: Container image
 on:
   workflow_dispatch:
 
+env:
+  IMAGE_NAME: ghcr.io/dahokeypokey/psl
+
 jobs:
   ref:
     # Expressions compare strings case-insensitively; only these exact branches build an image.
@@ -26,56 +29,21 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci-validation.yml
 
-  channel-tip:
-    # A run joining the channel queue replaces the run waiting there. A stale run (a rerun of an
-    # older commit) stops here instead, so it cannot displace the newest tip's run.
+  image-checks:
+    # Read-only: builds the image once and runs every image check, the browser check included.
+    # No publishing credential is on this runner; the publisher below gets only the image.
     needs: validation
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
-      stale: ${{ steps.tip.outputs.stale }}
+      image-id: ${{ steps.save.outputs.image-id }}
+      tag: ${{ steps.metadata.outputs.tags }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Skip a stale run before the channel queue
-        id: tip
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Actions compares strings case-insensitively; publishing refs must match exactly.
-          case "$GITHUB_REF" in
-            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
-            *) exit 1 ;;
-          esac
-          current_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
-          test -n "$current_sha"
-          stale=false
-          if [ "$current_sha" != "$GITHUB_SHA" ]; then
-            # A newer commit owns the channel: end green and publish nothing (#898).
-            stale=true
-            echo "::notice::A newer commit is on ${GITHUB_REF_NAME}; nothing was published."
-          fi
-          echo "stale=$stale" >> "$GITHUB_OUTPUT"
-
-  docker-image:
-    # Builds the image once, checks that image, then pushes the same image: nothing is rebuilt.
-    if: github.repository == 'DaHokeyPokey/PSL' && needs.channel-tip.outputs.stale != 'true'
-    needs: [validation, channel-tip]
-    runs-on: ubuntu-latest
-    # One run per channel at a time, never cancelled; at most one waits, and a newer arrival replaces (cancels) the waiting one.
-    concurrency:
-      group: ghcr-${{ github.ref_name }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: write
-
-    env:
-      IMAGE_NAME: ghcr.io/dahokeypokey/psl
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: frontend/.nvmrc
@@ -112,9 +80,7 @@ jobs:
           context: .
           load: true
           push: false
-          tags: |
-            psl-runtime-validation:ci
-            ${{ steps.metadata.outputs.tags }}
+          tags: psl-runtime-validation:ci
           labels: ${{ steps.metadata.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -413,6 +379,76 @@ jobs:
           done
           test "$(docker inspect --format '{{.Id}}' "$web")" = "$web_id"
 
+      - name: Save the checked image
+        id: save
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)"
+          docker save --output "$RUNNER_TEMP/psl-image.tar" psl-runtime-validation:ci
+          echo "image-id=$image_id" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the checked image
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: checked-image
+          path: ${{ runner.temp }}/psl-image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload production browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-browser-failure-artifacts
+          path: frontend/test-results
+          if-no-files-found: ignore
+
+  channel-tip:
+    # A run joining the channel queue replaces the run waiting there. A stale run (a rerun of an
+    # older commit) stops here instead, so it cannot displace the newest tip's run.
+    needs: image-checks
+    runs-on: ubuntu-latest
+    # The public remote answers without a token, so this job holds none.
+    permissions: {}
+    outputs:
+      stale: ${{ steps.tip.outputs.stale }}
+
+    steps:
+      - name: Skip a stale run before the channel queue
+        id: tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actions compares strings case-insensitively; publishing refs must match exactly.
+          case "$GITHUB_REF" in
+            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            *) exit 1 ;;
+          esac
+          current_sha=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
+          test -n "$current_sha"
+          stale=false
+          if [ "$current_sha" != "$GITHUB_SHA" ]; then
+            # A newer commit owns the channel: end green and publish nothing (#898).
+            stale=true
+            echo "::notice::A newer commit is on ${GITHUB_REF_NAME}; nothing was published."
+          fi
+          echo "stale=$stale" >> "$GITHUB_OUTPUT"
+
+  docker-image:
+    # Pushes the image image-checks checked, loaded from this run's artifact. It checks out and
+    # runs no repository code, so nothing from the repository shares a runner with the GHCR token.
+    if: github.repository == 'DaHokeyPokey/PSL' && needs.channel-tip.outputs.stale != 'true'
+    needs: [image-checks, channel-tip]
+    runs-on: ubuntu-latest
+    # One run per channel at a time, never cancelled; at most one waits, and a newer arrival replaces (cancels) the waiting one.
+    concurrency:
+      group: ghcr-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      packages: write
+
+    steps:
       - name: Skip a stale run inside the channel queue
         id: tip
         shell: bash
@@ -423,7 +459,7 @@ jobs:
             refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
             *) exit 1 ;;
           esac
-          current_sha=$(git ls-remote --exit-code origin "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
+          current_sha=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
           test -n "$current_sha"
           stale=false
           if [ "$current_sha" != "$GITHUB_SHA" ]; then
@@ -432,6 +468,23 @@ jobs:
             echo "::notice::A newer commit is on ${GITHUB_REF_NAME}; nothing was published."
           fi
           echo "stale=$stale" >> "$GITHUB_OUTPUT"
+
+      - name: Download the checked image
+        if: steps.tip.outputs.stale != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checked-image
+          path: ${{ runner.temp }}/checked-image
+
+      - name: Load the checked image
+        if: steps.tip.outputs.stale != 'true'
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ needs.image-checks.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker load --input "$RUNNER_TEMP/checked-image/psl-image.tar"
+          docker tag psl-runtime-validation:ci "$IMAGE_TAG"
 
       - name: Log in to GHCR
         if: steps.tip.outputs.stale != 'true'
@@ -445,29 +498,25 @@ jobs:
         if: steps.tip.outputs.stale != 'true'
         shell: bash
         env:
-          IMAGE_TAG: ${{ steps.metadata.outputs.tags }}
+          CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}
+          IMAGE_TAG: ${{ needs.image-checks.outputs.tag }}
         run: |
           set -euo pipefail
-          # The channel tag names the image the checks ran on, so the push rebuilds nothing.
-          checked_id="$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)"
-          test "$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")" = "$checked_id"
+          # Push only the image image-checks checked: the loaded image must carry its ID.
+          test -n "$CHECKED_ID"
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")" = "$CHECKED_ID"
           docker push "$IMAGE_TAG"
           digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE_TAG" | sed -n "s|^${IMAGE_NAME}@||p")"
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::${IMAGE_TAG} was pushed, but its digest could not be read, so the tag may already have moved. Check the remote digest before you retry."
+            exit 1
+          fi
           echo "Published image digest: ${IMAGE_NAME}@${digest}"
           {
             echo "## Published container image"
             echo
             echo "- Tag: \`${IMAGE_TAG}\`"
-            echo "- Checked image ID: \`${checked_id}\`"
+            echo "- Checked image ID: \`${CHECKED_ID}\`"
             echo "- Digest: \`${digest}\`"
             echo "- Immutable reference: \`${IMAGE_NAME}@${digest}\`"
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload production browser failure artifacts
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: production-browser-failure-artifacts
-          path: frontend/test-results
-          if-no-files-found: ignore

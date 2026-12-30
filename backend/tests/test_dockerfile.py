@@ -388,14 +388,83 @@ def test_ci_limits_package_write_to_image_publication() -> None:
     publication = _workflow_job(image, "docker-image")
 
     assert image.count("packages: write") == 1
-    assert "    permissions:\n      contents: read\n      packages: write\n" in publication
+    # The publisher holds only packages: write; a same-run artifact download needs no token scope.
+    permissions = publication.partition("    permissions:\n")[2].partition("\n    steps:")[0]
+    assert {line.strip() for line in permissions.splitlines() if line.strip()} == {"packages: write"}
     assert image.count("docker/login-action@") == 1
     assert "uses: docker/login-action@" in publication
     assert "password: ${{ github.token }}" in publication
+    assert "    permissions:\n      contents: read\n    outputs:\n" in _workflow_job(image, "image-checks")
     for name in ("ci.yml", "ci-validation.yml", "ci-pr.yml"):
         workflow = _workflow_text(name)
         assert "packages: write" not in workflow, name
         assert "docker/login-action@" not in workflow, name
+
+
+def test_no_job_that_can_write_packages_runs_npm_or_browser_code() -> None:
+    # A compromised dependency on that runner could read the job token or the registry login.
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        workflow = path.read_text(encoding="utf-8")
+        for name in _workflow_jobs(workflow):
+            job = _workflow_job(workflow, name)
+            if "packages: write" not in job:
+                continue
+            for forbidden in ("npm ", "npx ", "playwright", "actions/setup-node@"):
+                assert forbidden not in job.casefold(), (path.name, name, forbidden)
+    publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
+    # It runs no repository code: no checkout, and nothing is built there.
+    for forbidden in ("actions/checkout@", "docker/build-push-action@", "docker build", "scripts/"):
+        assert forbidden not in publication, forbidden
+
+
+def test_every_checkout_in_the_image_run_drops_its_credentials() -> None:
+    workflow = _without_comment_lines(_workflow_text("image.yml"))
+    checkouts = re.findall(r"- uses: actions/checkout@\S+ # v[\d.]+\n(?:\s+with:\n((?:\s{10}.*\n)*))?", workflow)
+
+    assert checkouts
+    for options in checkouts:
+        assert "          persist-credentials: false\n" in options
+
+
+def test_image_checks_hand_the_checked_image_to_the_publisher_without_a_rebuild() -> None:
+    workflow = _workflow_text("image.yml")
+    checks = _workflow_job(workflow, "image-checks")
+    publication = _workflow_job(workflow, "docker-image")
+    save = _workflow_step(checks, "Save the checked image")
+    upload = _workflow_step(checks, "Upload the checked image")
+    download = _workflow_step(publication, "Download the checked image")
+    load = _workflow_step(publication, "Load the checked image")
+
+    assert "      image-id: ${{ steps.save.outputs.image-id }}\n" in checks
+    assert "      tag: ${{ steps.metadata.outputs.tags }}\n" in checks
+    assert "image_id=\"$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)\"" in save
+    assert 'docker save --output "$RUNNER_TEMP/psl-image.tar" psl-runtime-validation:ci' in save
+    # The image is saved only after every image check passed.
+    assert checks.index("Exercise hardened image with PostgreSQL outage recovery") < checks.index(
+        "Save the checked image"
+    )
+    assert "uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1" in upload
+    assert "          name: checked-image\n" in upload
+    assert "          retention-days: 1\n" in upload
+    assert "uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2" in download
+    assert "          name: checked-image\n" in download
+    assert "          path: ${{ runner.temp }}/checked-image\n" in download
+    assert "gh run download" not in publication
+    assert 'docker load --input "$RUNNER_TEMP/checked-image/psl-image.tar"' in load
+    assert 'docker tag psl-runtime-validation:ci "$IMAGE_TAG"' in load
+    for job_step in (load, _workflow_step(publication, "Push the checked image and report its digest")):
+        assert "          IMAGE_TAG: ${{ needs.image-checks.outputs.tag }}\n" in job_step
+    # Stale check, then download and load, then the login, then the push.
+    order = [
+        "      - name: Skip a stale run inside the channel queue\n",
+        "      - name: Download the checked image\n",
+        "      - name: Load the checked image\n",
+        "      - name: Log in to GHCR\n",
+        "      - name: Push the checked image and report its digest\n",
+    ]
+    positions = [publication.index(step) for step in order]
+    assert positions == sorted(positions)
+    assert publication.partition("    steps:\n")[2].startswith(order[0])
 
 
 def test_deploy_docs_define_channels_and_digest_rollback() -> None:
@@ -441,6 +510,14 @@ def test_ci_docs_name_the_manual_image_run_and_no_removed_job() -> None:
     assert "`validation / backend`" in docs["docs/software/README.md"]
     assert "ci-validation.yml" in docs["docs/security/dependency-audit.md"]
     assert "hotfix/**" in docs["performance/k6/README.md"]
+    # Pull request runs name the suite after their own caller job (ci-pr.yml).
+    for name in ("`<caller job> / k6-smoke`", "`fork-validation`", "`dependabot-validation`", "`trusted-validation`"):
+        assert name in docs["performance/k6/README.md"], name
+    # A red or stale run does not prove the tag stayed put: a push can land before a later check fails.
+    software = docs["docs/software/README.md"]
+    assert "the earlier run's publish still completes" not in software
+    assert "docker buildx imagetools inspect ghcr.io/dahokeypokey/psl:<tag>" in software
+    assert "before you retry" in software
 
 
 def test_release_docs_keep_acceptance_off_production_and_gate_redesigns_on_references() -> None:
@@ -493,16 +570,17 @@ def test_dependabot_schedules_github_action_maintenance() -> None:
 
 def test_image_run_builds_the_image_once_and_checks_it_before_any_push() -> None:
     workflow = _workflow_text("image.yml")
-    publication = _workflow_job(workflow, "docker-image")
-    build = _workflow_step(publication, "Build the image once")
+    checks = _workflow_job(workflow, "image-checks")
+    build = _workflow_step(checks, "Build the image once")
 
     assert workflow.count("docker/setup-buildx-action@") == 1
-    assert "docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0" in publication
+    assert "docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0" in checks
     assert workflow.count("docker/build-push-action@") == 1
     assert "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0" in build
     assert "          load: true\n          push: false\n" in build
-    # The checks use the validation tag; the channel tag names the same build.
-    assert "          tags: |\n            psl-runtime-validation:ci\n            ${{ steps.metadata.outputs.tags }}\n" in build
+    # The checks use the validation tag; the publisher tags that same image for its channel.
+    assert "          tags: psl-runtime-validation:ci\n" in build
+    assert "          labels: ${{ steps.metadata.outputs.labels }}\n" in build
     for second_build in ("push: true", "docker build", "docker buildx build", "docker commit"):
         assert second_build not in workflow, second_build
     assert "type=sha" not in workflow
@@ -686,13 +764,15 @@ def test_image_run_starts_only_on_request_and_runs_the_suite_first() -> None:
     # No push or pull_request trigger: the image is built only when someone starts this run.
     assert _workflow_triggers(workflow) == {"workflow_dispatch"}
     assert "inputs:" not in workflow.partition("\njobs:\n")[0]
-    assert _workflow_jobs(workflow) == {"ref", "validation", "channel-tip", "docker-image"}
+    assert _workflow_jobs(workflow) == {"ref", "validation", "image-checks", "channel-tip", "docker-image"}
     assert "    if: github.repository == 'DaHokeyPokey/PSL'\n" in _workflow_job(workflow, "ref")
     assert _job_needs(validation) == {"ref"}
     assert "    permissions:\n      contents: read\n" in validation
     assert "    uses: ./.github/workflows/ci-validation.yml\n" in validation
-    assert _job_needs(_workflow_job(workflow, "channel-tip")) == {"validation"}
-    assert _job_needs(publication) == {"validation", "channel-tip"}
+    assert _job_needs(_workflow_job(workflow, "image-checks")) == {"validation"}
+    # The tip is checked once the image checks are done, right before the queue.
+    assert _job_needs(_workflow_job(workflow, "channel-tip")) == {"image-checks"}
+    assert _job_needs(publication) == {"image-checks", "channel-tip"}
     condition = publication.partition("    if: ")[2].partition("\n    needs:")[0]
     assert " ".join(condition.split()) == (
         "github.repository == 'DaHokeyPokey/PSL' && needs.channel-tip.outputs.stale != 'true'"
@@ -732,14 +812,15 @@ def test_image_run_refuses_every_ref_but_the_three_channels(ref: str, status: in
 
 def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     workflow = _workflow_text("image.yml")
-    publication = _workflow_job(workflow, "docker-image")
-    tags = _workflow_step(publication, "Create image metadata").partition("          tags: |\n")[2]
+    checks = _workflow_job(workflow, "image-checks")
+    tags = _workflow_step(checks, "Create image metadata").partition("          tags: |\n")[2]
     assert {line.strip() for line in tags.splitlines() if line.strip()} == {
         "type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}",
         "type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}",
         "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}",
     }
-    assert "latest=false" in publication
+    assert "latest=false" in checks
+    assert workflow.count("docker/metadata-action@") == 1
     assert workflow.count('docker push "$IMAGE_TAG"') == 1
     for forbidden in ("type=raw,value=edge", "type=ref,event=branch", "type=sha"):
         assert forbidden not in workflow
@@ -747,13 +828,14 @@ def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
 
 def test_ci_rechecks_branch_tip_inside_the_publication_queue() -> None:
     publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
-    checks, tip, after = publication.partition("      - name: Skip a stale run inside the channel queue\n")
+    before, tip, after = publication.partition("      - name: Skip a stale run inside the channel queue\n")
     assert tip
-    # An older run can reach the channel queue after a newer run has published; the tip is
-    # checked after the image checks, right before the login and the push.
-    assert "Exercise hardened image with PostgreSQL outage recovery" in checks
-    assert "docker/login-action@" not in checks
-    assert 'git ls-remote --exit-code origin "$GITHUB_REF"' in after.partition("\n      - ")[0]
+    # An older run can reach the channel queue after a newer run has published; inside the
+    # queue the tip is checked first, before the image is loaded, the login and the push.
+    assert before.endswith("    steps:\n")
+    assert 'git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF"' in (
+        after.partition("\n      - ")[0]
+    )
     assert after.index("uses: docker/login-action@") < after.index('docker push "$IMAGE_TAG"')
 
 
@@ -770,11 +852,18 @@ def test_ci_rejects_a_stale_run_before_it_joins_the_channel_queue() -> None:
     assert "concurrency:" not in tip
     assert "packages: write" not in tip
     assert "    outputs:\n      stale: ${{ steps.tip.outputs.stale }}\n" in tip_header
-    assert 'git ls-remote --exit-code origin "$GITHUB_REF"' in tip_steps
+    # No checkout: the public remote answers without the job token.
+    assert "actions/checkout@" not in tip
+    assert 'git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF"' in tip_steps
     assert _step_script(tip, "Skip a stale run before the channel queue") == _step_script(
         publication, "Skip a stale run inside the channel queue"
     )
-    for step in ("Log in to GHCR", "Push the checked image and report its digest"):
+    for step in (
+        "Download the checked image",
+        "Load the checked image",
+        "Log in to GHCR",
+        "Push the checked image and report its digest",
+    ):
         assert "        if: steps.tip.outputs.stale != 'true'\n" in _workflow_step(publication, step), step
 
 
@@ -802,8 +891,11 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
     tmp_path: Path, job: str, step: str, ref: str, remote_tip: str, status: int, output: str
 ) -> None:
     script = _step_script(_workflow_job(_workflow_text("image.yml"), job), step)
-    # Stands in for the remote: ls-remote prints the branch tip for the ref it was asked about.
-    fake_git = 'git() { printf "%s\\t%s\\n" "$REMOTE_TIP" "$4"; }\n'
+    # Stands in for the public remote: ls-remote prints the branch tip for the ref it was asked about.
+    fake_git = (
+        'git() { [ "$3" = "https://github.com/DaHokeyPokey/PSL.git" ] || return 2; '
+        'printf "%s\\t%s\\n" "$REMOTE_TIP" "$4"; }\n'
+    )
     bash = shutil.which("bash")
     assert bash, "bash runs the tip check in CI"
     github_output = tmp_path / "github-output"
@@ -814,6 +906,7 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
             "PATH": os.environ["PATH"],
             "GITHUB_REF": ref,
             "GITHUB_REF_NAME": ref.removeprefix("refs/heads/"),
+            "GITHUB_REPOSITORY": "DaHokeyPokey/PSL",
             "GITHUB_SHA": TIP_SHA,
             "GITHUB_OUTPUT": github_output.as_posix(),
             "REMOTE_TIP": remote_tip,
@@ -829,24 +922,73 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
     assert (notice in result.stdout) == (output == "stale=true\n")
 
 
-def test_image_publication_pushes_the_checked_image_and_reports_its_digest() -> None:
-    publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
-    publish = _workflow_step(publication, "Push the checked image and report its digest")
+CHECKED_ID = "sha256:" + "a" * 64
+PUSHED_DIGEST = "sha256:" + "b" * 64
 
-    # The channel tag must name the very image the checks ran on; pushing it rebuilds nothing.
-    checked = "checked_id=\"$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)\""
-    same_image = "test \"$(docker image inspect --format '{{.Id}}' \"$IMAGE_TAG\")\" = \"$checked_id\""
-    assert checked in publish
-    assert publish.index(same_image) < publish.index('docker push "$IMAGE_TAG"')
-    assert "IMAGE_TAG: ${{ steps.metadata.outputs.tags }}" in publish
-    assert "{{range .RepoDigests}}" in publish
-    assert '[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]' in publish
-    for line in ("GITHUB_STEP_SUMMARY", "Checked image ID", "Immutable reference"):
-        assert line in publish
+
+@pytest.mark.parametrize(
+    ("loaded_id", "repo_digests", "pushes", "published"),
+    [
+        pytest.param(CHECKED_ID, f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}", 1, True, id="checked-image"),
+        pytest.param("sha256:" + "c" * 64, f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}", 0, False, id="other-image"),
+        pytest.param(CHECKED_ID, "ghcr.io/dahokeypokey/psl@sha256:short", 1, False, id="invalid-digest"),
+        pytest.param(CHECKED_ID, "", 1, False, id="no-digest"),
+    ],
+)
+def test_image_publication_pushes_only_the_checked_image_and_reports_its_digest(
+    tmp_path: Path, loaded_id: str, repo_digests: str, pushes: int, published: bool
+) -> None:
+    publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
+    step = _workflow_step(publication, "Push the checked image and report its digest")
+    assert "          CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}\n" in step
+    script = _step_script(publication, "Push the checked image and report its digest")
+    # Stands in for docker: inspect answers the loaded image's ID or repo digests; push is logged.
+    fake_docker = (
+        "docker() {\n"
+        '  case "$1" in\n'
+        '    image) if [[ "$4" == *RepoDigests* ]]; then printf "%s\\n" "$FAKE_REPO_DIGESTS"; '
+        'else printf "%s\\n" "$FAKE_IMAGE_ID"; fi ;;\n'
+        '    push) printf "%s\\n" "$2" >> "$PUSH_LOG" ;;\n'
+        "    *) return 1 ;;\n"
+        "  esac\n"
+        "}\n"
+    )
+    bash = shutil.which("bash")
+    assert bash, "bash runs the publish step in CI"
+    push_log = tmp_path / "pushes"
+    summary = tmp_path / "step-summary"
+
+    result = subprocess.run(
+        [bash, "-c", fake_docker + script],
+        env={
+            "PATH": os.environ["PATH"],
+            "CHECKED_ID": CHECKED_ID,
+            "IMAGE_NAME": "ghcr.io/dahokeypokey/psl",
+            "IMAGE_TAG": "ghcr.io/dahokeypokey/psl:nightly",
+            "GITHUB_STEP_SUMMARY": summary.as_posix(),
+            "FAKE_IMAGE_ID": loaded_id,
+            "FAKE_REPO_DIGESTS": repo_digests,
+            "PUSH_LOG": push_log.as_posix(),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    logged = push_log.read_text(encoding="utf-8").splitlines() if push_log.exists() else []
+    assert logged == ["ghcr.io/dahokeypokey/psl:nightly"] * pushes
+    assert (result.returncode == 0) == published, result.stdout + result.stderr
+    if published:
+        report = summary.read_text(encoding="utf-8")
+        assert f"- Checked image ID: `{CHECKED_ID}`" in report
+        assert f"- Immutable reference: `ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}`" in report
+    else:
+        # A failed run writes no success summary; after a push, it says the tag may have moved.
+        assert not summary.exists()
+        assert ("may already have moved" in result.stdout) == (pushes == 1)
 
 
 def test_image_run_migrates_inside_the_image_before_it_waits_for_ready() -> None:
-    publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
+    publication = _workflow_job(_workflow_text("image.yml"), "image-checks")
     hardened = _workflow_step(publication, "Exercise hardened image with PostgreSQL outage recovery")
     migrated = hardened.partition("uv run --no-sync alembic upgrade head")[2]
 
@@ -856,7 +998,7 @@ def test_image_run_migrates_inside_the_image_before_it_waits_for_ready() -> None
 
 
 def test_image_run_exercises_the_hardened_image_runtime() -> None:
-    validation = _workflow_job(_workflow_text("image.yml"), "docker-image")
+    validation = _workflow_job(_workflow_text("image.yml"), "image-checks")
     web_run = validation.split('          docker run -d \\\n            --name "$web"', 1)[1].split('          for attempt in {1..60}; do', 1)[0]
     migration_run = validation.split(
         '          docker run --rm \\\n            --network "$network" \\\n',
@@ -883,7 +1025,7 @@ def test_image_run_exercises_the_hardened_image_runtime() -> None:
 
 def test_ci_caches_playwright_browsers_and_avoids_duplicate_os_install() -> None:
     e2e = _workflow_job(_workflow_text("ci-validation.yml"), "e2e")
-    docker = _workflow_job(_workflow_text("image.yml"), "docker-image")
+    docker = _workflow_job(_workflow_text("image.yml"), "image-checks")
 
     for job in (e2e, docker):
         assert "uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0" in job
@@ -1006,7 +1148,7 @@ def test_beta_deployment_docs_cover_pull_migrate_bootstrap_and_web_start() -> No
 
 def test_ci_exercises_documented_compose_deployment_sequence() -> None:
     workflow = _workflow_step(
-        _workflow_job(_workflow_text("image.yml"), "docker-image"),
+        _workflow_job(_workflow_text("image.yml"), "image-checks"),
         "Exercise documented Compose deployment sequence",
     )
 
@@ -1023,7 +1165,7 @@ def test_ci_exercises_documented_compose_deployment_sequence() -> None:
 
 def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
     compose = _workflow_step(
-        _workflow_job(_workflow_text("image.yml"), "docker-image"),
+        _workflow_job(_workflow_text("image.yml"), "image-checks"),
         "Exercise documented Compose deployment sequence",
     )
 
@@ -1041,7 +1183,7 @@ def test_ci_verifies_named_avatar_volume_survives_compose_recreation() -> None:
 
 def test_image_run_runs_the_production_csp_spec_against_the_built_image() -> None:
     # Plain E2E skips this spec without PSL_E2E_BASE_URL; only the image run has the built image.
-    publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
+    publication = _workflow_job(_workflow_text("image.yml"), "image-checks")
     steps = publication.partition("    steps:")[2]
     for expected in (
         "node-version-file: frontend/.nvmrc",
