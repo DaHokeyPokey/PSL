@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -11,10 +11,12 @@ import {
   type ProfileSeasonTrendPoint
 } from "../../api/profile";
 import { formatCount } from "../../app/formatCount";
-import { formatOptionalDate } from "../../app/formatTime";
+import { formatNearbyDate } from "../../app/formatTime";
 import { playerName } from "../../app/playerName";
+import { todayDateString } from "../../app/sandboxClock";
 import { CardGoLink } from "../../components/CardGoLink";
 import { Meter } from "../../components/Meter";
+import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { ResultDeckCurrentName } from "../results/ResultDeckName";
 import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import {
@@ -35,6 +37,8 @@ export interface ProfileSeasonOption {
   // The season's name and set: "Season 3 · Duskmourn (DSK)".
   title: string;
   isCurrent: boolean;
+  // The season the player waits for, first until it starts (#707).
+  isUpcoming: boolean;
 }
 
 function historyTitle(row: ProfileSeasonHistoryRow): string {
@@ -43,8 +47,9 @@ function historyTitle(row: ProfileSeasonHistoryRow): string {
     : row.seasonName;
 }
 
-// The seasons the player played (#707, AID-910): the current one first when they take part, then the finished ones,
-// newest first. During playoffs the current season is finalized already, so it shows once.
+// The seasons the player played (#707, AID-910): the current one first when they take part, or the upcoming one they
+// wait for, then the finished ones, newest first. During playoffs the current season is finalized already, so it shows
+// once.
 export function profileSeasonOptions(
   currentSeason: ProfileCurrentSeason,
   history: readonly ProfileSeasonHistoryRow[]
@@ -54,13 +59,15 @@ export function profileSeasonOptions(
       ? currentSeason.seasonId
       : null;
   const options: ProfileSeasonOption[] = [];
+  const title = [currentSeason.seasonName, currentSeason.allowedSetDisplay].filter(Boolean).join(" · ");
   if (current) {
-    const title = [currentSeason.seasonName, currentSeason.allowedSetDisplay].filter(Boolean).join(" · ");
-    options.push({ id: current, isCurrent: true, label: `${title} · current`, title });
+    options.push({ id: current, isCurrent: true, isUpcoming: false, label: `${title} · current`, title });
+  } else if (currentSeason.state === "upcoming" && currentSeason.seasonId) {
+    options.push({ id: currentSeason.seasonId, isCurrent: false, isUpcoming: true, label: `${title} · upcoming`, title });
   }
   for (const row of [...history].reverse()) {
     if (row.seasonId !== current) {
-      options.push({ id: row.seasonId, isCurrent: false, label: historyTitle(row), title: historyTitle(row) });
+      options.push({ id: row.seasonId, isCurrent: false, isUpcoming: false, label: historyTitle(row), title: historyTitle(row) });
     }
   }
   return options;
@@ -83,21 +90,30 @@ export function ProfileSeasonTab({
 }) {
   const options = profileSeasonOptions(currentSeason, history);
   const selected = options.find((option) => option.id === seasonParam) ?? options[0] ?? null;
-  const detail = useSeasonDetail(selected?.id ?? null);
+  // An upcoming season has no matches to load yet.
+  const detail = useSeasonDetail(selected && !selected.isUpcoming ? selected.id : null);
   const pastSeasons = [...history].reverse().filter((row) => !options.some((option) => option.isCurrent && option.id === row.seasonId));
+  // On a phone the season page's link moves into the panel's head (frame 6).
+  const seasonPageLink =
+    isPhone && selected ? <CardGoLink to={`/seasons/${encodeURIComponent(selected.id)}`}>Season page</CardGoLink> : undefined;
 
   return (
     <>
       {selected ? (
         <div className="psl-profile-season-picker-row">
-          <label className="psl-vault-inline-select-label psl-profile-season-picker">
-            <span>Season</span>
-            <select
-              aria-label="Season"
-              className="select psl-vault-inline-select"
-              onChange={(event) => onSelectSeason(event.target.value)}
-              value={selected.id}
-            >
+          {/* The mockup's season field; the native select over it opens the list. */}
+          <label className="psl-profile-field psl-profile-season-picker">
+            <small aria-hidden="true">Season</small>
+            <span aria-hidden="true">
+              <b>{selected.title}</b>
+              {selected.isCurrent || selected.isUpcoming ? (
+                <>
+                  {" "}
+                  <span className="psl-profile-muted">{selected.isCurrent ? "· current" : "· upcoming"}</span>
+                </>
+              ) : null}
+            </span>
+            <select aria-label="Season" onChange={(event) => onSelectSeason(event.target.value)} value={selected.id}>
               {options.map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.label}
@@ -105,23 +121,27 @@ export function ProfileSeasonTab({
               ))}
             </select>
           </label>
-          <CardGoLink to={`/seasons/${encodeURIComponent(selected.id)}`}>Open season page</CardGoLink>
+          {isPhone ? null : <CardGoLink to={`/seasons/${encodeURIComponent(selected.id)}`}>Open season page</CardGoLink>}
         </div>
       ) : null}
-      {/* Only a player with no current season to pick sees its state: upcoming, none, or not in it. */}
-      {options.some((option) => option.isCurrent) ? null : <SeasonStatePanel summary={currentSeason} />}
+      {/* The upcoming season shows only its dates and sizes; with no season to pick the player sees why: none, or
+          not in the running one. */}
+      {selected?.isUpcoming || !options.some((option) => option.isCurrent || option.isUpcoming) ? (
+        <SeasonStatePanel summary={currentSeason} />
+      ) : null}
       {selected?.isCurrent && currentSeason.seasonProgress ? (
         <CurrentSeasonPanel
+          action={seasonPageLink}
           decks={detail.season?.decksUsed ?? []}
           isPhone={isPhone}
           progress={currentSeason.seasonProgress}
           summary={currentSeason}
           title={selected.title}
         />
-      ) : selected ? (
-        <FinishedSeasonPanel error={detail.error} season={detail.season} title={selected.title} />
+      ) : selected && !selected.isUpcoming ? (
+        <FinishedSeasonPanel action={seasonPageLink} error={detail.error} season={detail.season} title={selected.title} />
       ) : null}
-      <WinRateBySeasonPanel history={history} />
+      {options.length > 0 ? <WinRateBySeasonPanel history={history} isPhone={isPhone} /> : null}
       <PastSeasonsPanel onSelectSeason={onSelectSeason} rows={pastSeasons} selectedId={selected?.id ?? null} />
     </>
   );
@@ -166,7 +186,9 @@ function SeasonStatePanel({ summary }: { summary: ProfileCurrentSeason }) {
         <dl className="psl-stat-strip psl-profile-strip">
           <div>
             <dt>Start date</dt>
-            <dd className="is-small">{formatOptionalDate(summary.startDate, "Not available")}</dd>
+            <dd className="is-small">
+              {summary.startDate ? formatNearbyDate(summary.startDate, todayDateString()) : "Not available"}
+            </dd>
           </div>
           <div>
             <dt>Deck size</dt>
@@ -207,12 +229,15 @@ function streakText(progress: ProfileSeasonProgress): string {
 }
 
 export function CurrentSeasonPanel({
+  action,
   decks,
   isPhone,
   progress,
   summary,
   title
 }: {
+  // The season page's link in the head, on a phone.
+  action?: ReactNode;
   decks: readonly ProfileDeckRecord[];
   isPhone: boolean;
   progress: ProfileSeasonProgress;
@@ -223,88 +248,109 @@ export function CurrentSeasonPanel({
   const hasPackCounts = summary.remainingPacks !== null && summary.seasonPackCount !== null;
   const deck = progress.currentDeck;
   const deckCard = deck ? (decks.find((candidate) => candidate.deckId === deck.deckId)?.representativeCard ?? null) : null;
+  // A phone shows the mockup's shorter words; screen readers keep the full ones (frame 6).
+  const short = (text: string | null) => (isPhone ? text : null);
+  const standing = (
+    <div key="standing">
+      <dt>Standing</dt>
+      <dd>
+        <ShortOnPhones short={short(summary.currentStanding ? summary.currentStanding.split(" of ")[0] : null)}>
+          <StandingValue standing={summary.currentStanding} />
+        </ShortOnPhones>
+      </dd>
+    </div>
+  );
+  const record = (
+    <div key="record">
+      <dt>Record</dt>
+      <dd>{summary.currentRecord ?? "0-0"}</dd>
+    </div>
+  );
+  const gameRecord = (
+    <div key="game-record">
+      <dt>Game record</dt>
+      <dd>{`${progress.record.gameWins}-${progress.record.gameLosses}`}</dd>
+    </div>
+  );
+  const winRate = (
+    <div key="win-rate">
+      <dt>Win rate</dt>
+      <dd>{summary.currentWinRate ?? NO_VALUE}</dd>
+    </div>
+  );
+  const seasonStreak = (
+    <div key="streak">
+      <dt>Season streak</dt>
+      <dd>{streakText(progress)}</dd>
+    </div>
+  );
+  const thisWeek = (
+    <div key="this-week">
+      <dt>This week</dt>
+      <dd className="is-small">
+        <ShortOnPhones short={short(summary.opponent ? `vs ${playerName(summary.opponent)}` : null)}>
+          {thisWeekText(summary)}
+        </ShortOnPhones>
+      </dd>
+    </div>
+  );
+  const packs = (
+    <div key="packs">
+      <dt>Packs remaining</dt>
+      <dd className="is-small">
+        <ShortOnPhones short={short(hasPackCounts ? `${summary.remainingPacks} of ${summary.seasonPackCount}` : null)}>
+          {hasPackCounts
+            ? `${summary.remainingPacks} of ${summary.seasonPackCount}${
+                summary.remainingCards === null ? "" : ` · ${formatCount(summary.remainingCards)} cards`
+              }`
+            : (summary.packsRemaining ?? "Not available")}
+        </ShortOnPhones>
+      </dd>
+      {hasPackCounts ? (
+        <Meter max={summary.seasonPackCount ?? 0} value={(summary.seasonPackCount ?? 0) - (summary.remainingPacks ?? 0)} />
+      ) : null}
+    </div>
+  );
+  const poolProgress = (
+    <div key="pool">
+      <dt>Pool progress</dt>
+      <dd className="is-small">
+        <ShortOnPhones short={short(pool ? `${formatCount(pool.ownedCardNames)} of ${formatCount(pool.totalCardNames)}` : null)}>
+          {pool ? `${formatCount(pool.ownedCardNames)} of ${formatCount(pool.totalCardNames)} cards` : NO_VALUE}
+        </ShortOnPhones>
+      </dd>
+      {pool ? <Meter max={pool.totalCardNames} value={pool.ownedCardNames} /> : null}
+    </div>
+  );
+  const deckSize = (
+    <div key="deck-size">
+      <dt>
+        <ShortOnPhones short={short("Deck size · limit")}>Deck size · player limit</ShortOnPhones>
+      </dt>
+      <dd className="is-small">
+        <ShortOnPhones short={short(`${summary.deckSize ?? NO_VALUE} · ${summary.participantLimit ?? NO_VALUE}`)}>
+          {`${summary.deckSize ?? NO_VALUE} · ${summary.participantLimit === null ? NO_VALUE : `${summary.participantLimit} players`}`}
+        </ShortOnPhones>
+      </dd>
+    </div>
+  );
   return (
-    <ProfilePanel note={title} title="Current season">
-      <dl className="psl-stat-strip psl-profile-strip is-five">
-        <div>
-          <dt>Standing</dt>
-          <dd>
-            <StandingValue standing={summary.currentStanding} />
-          </dd>
-        </div>
-        <div>
-          <dt>Record</dt>
-          <dd>{summary.currentRecord ?? "0-0"}</dd>
-        </div>
-        <div>
-          <dt>Game record</dt>
-          <dd>{`${progress.record.gameWins}-${progress.record.gameLosses}`}</dd>
-        </div>
-        <div>
-          <dt>Win rate</dt>
-          <dd>{summary.currentWinRate ?? NO_VALUE}</dd>
-        </div>
-        <div>
-          <dt>Season streak</dt>
-          <dd>{streakText(progress)}</dd>
-        </div>
-      </dl>
-      <dl className="psl-stat-strip psl-profile-strip is-four">
-        <div>
-          <dt>This week</dt>
-          <dd className="is-small">{thisWeekText(summary)}</dd>
-        </div>
-        <div>
-          <dt>Packs remaining</dt>
-          <dd className="is-small">
-            {hasPackCounts
-              ? `${summary.remainingPacks} of ${summary.seasonPackCount}${
-                  summary.remainingCards === null ? "" : ` · ${formatCount(summary.remainingCards)} cards`
-                }`
-              : (summary.packsRemaining ?? "Not available")}
-          </dd>
-          {hasPackCounts ? (
-            <Meter max={summary.seasonPackCount ?? 0} value={(summary.seasonPackCount ?? 0) - (summary.remainingPacks ?? 0)} />
-          ) : null}
-        </div>
-        <div>
-          <dt>Pool progress</dt>
-          <dd className="is-small">
-            {pool ? `${formatCount(pool.ownedCardNames)} of ${formatCount(pool.totalCardNames)} cards` : NO_VALUE}
-          </dd>
-          {pool ? <Meter max={pool.totalCardNames} value={pool.ownedCardNames} /> : null}
-        </div>
-        <div>
-          <dt>Deck size · player limit</dt>
-          <dd className="is-small">
-            {`${summary.deckSize ?? NO_VALUE} · ${summary.participantLimit === null ? NO_VALUE : `${summary.participantLimit} players`}`}
-          </dd>
-        </div>
-      </dl>
-      <dl className="psl-stat-strip psl-profile-strip is-two">
-        <div>
-          <dt>Current deck</dt>
-          <dd>
-            {deck ? (
-              <span className="psl-profile-deck-mini">
-                <DeckCover card={deckCard} />
-                <span>
-                  <b>{deck.name}</b>
-                  <small>{deckRecordLine(deck.stats, false)}</small>
-                </span>
-              </span>
-            ) : (
-              <span className="psl-profile-muted">Shown when your latest submitted result names a deck.</span>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Season form: match win rate after each week</dt>
-          <dd>
-            <SeasonFormChart trend={progress.trend} />
-          </dd>
-        </div>
-      </dl>
+    <ProfilePanel action={action} note={isPhone ? undefined : title} title="Current season">
+      {isPhone ? (
+        // The mockup's phone strips: three, then twos, without the deck and the form chart.
+        <>
+          <dl className="psl-stat-strip psl-profile-strip">{[standing, record, winRate]}</dl>
+          <dl className="psl-stat-strip psl-profile-strip is-two">{[gameRecord, seasonStreak]}</dl>
+          <dl className="psl-stat-strip psl-profile-strip is-two">{[thisWeek, packs]}</dl>
+          <dl className="psl-stat-strip psl-profile-strip is-two">{[poolProgress, deckSize]}</dl>
+        </>
+      ) : (
+        <>
+          <dl className="psl-stat-strip psl-profile-strip is-five">{[standing, record, gameRecord, winRate, seasonStreak]}</dl>
+          <dl className="psl-stat-strip psl-profile-strip is-four">{[thisWeek, packs, poolProgress, deckSize]}</dl>
+          <CurrentDeckStrip deck={deck} deckCard={deckCard} trend={progress.trend} />
+        </>
+      )}
       <SeasonMatchesTable
         isPhone={isPhone}
         markedMatchId={summary.opponent?.matchId ?? null}
@@ -315,18 +361,59 @@ export function CurrentSeasonPanel({
   );
 }
 
+// The current deck beside the season's form chart.
+function CurrentDeckStrip({
+  deck,
+  deckCard,
+  trend
+}: {
+  deck: ProfileSeasonProgress["currentDeck"];
+  deckCard: ProfileDeckRecord["representativeCard"];
+  trend: readonly ProfileSeasonTrendPoint[];
+}) {
+  return (
+    <dl className="psl-stat-strip psl-profile-strip is-two">
+      <div>
+        <dt>Current deck</dt>
+        <dd className="is-block">
+          {deck ? (
+            <span className="psl-profile-deck-mini">
+              <DeckCover card={deckCard} />
+              <span>
+                <b>{deck.name}</b>
+                <small>{deckRecordLine(deck.stats, false)}</small>
+              </span>
+            </span>
+          ) : (
+            <span className="psl-profile-muted">Shown when your latest submitted result names a deck.</span>
+          )}
+        </dd>
+      </div>
+      <div>
+        <dt>Season form: match win rate after each week</dt>
+        <dd className="is-block">
+          <SeasonFormChart trend={trend} />
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 function FinishedSeasonPanel({
+  action,
   error,
   season,
   title
 }: {
+  // The season page's link in the head, on a phone.
+  action?: ReactNode;
   error: string | null;
   season: ProfileSeasonDetail | null;
   title: string;
 }) {
   if (!season) {
     return (
-      <ProfilePanel note={title} title="Finished season">
+      <ProfilePanel action={action} note={action ? undefined : title} title="Finished season">
         {error ? (
           <p className="psl-profile-empty" role="alert">
             {error}
@@ -340,7 +427,7 @@ function FinishedSeasonPanel({
   const progress = season.seasonProgress;
   const record = progress.record;
   return (
-    <ProfilePanel note={title} title="Finished season">
+    <ProfilePanel action={action} note={action ? undefined : title} title="Finished season">
       <dl className="psl-stat-strip psl-profile-strip is-four">
         <div>
           <dt>Final standing</dt>
@@ -383,7 +470,7 @@ function FinishedSeasonPanel({
       <dl className="psl-stat-strip psl-profile-strip is-two">
         <div>
           <dt>Decks used</dt>
-          <dd>
+          <dd className="is-block">
             {season.decksUsed.length === 0 ? (
               <span className="psl-profile-muted">No season deck has a counted match.</span>
             ) : (
@@ -402,7 +489,7 @@ function FinishedSeasonPanel({
         </div>
         <div>
           <dt>Season form: match win rate after each week</dt>
-          <dd>
+          <dd className="is-block">
             <SeasonFormChart trend={progress.trend} />
           </dd>
         </div>
@@ -438,7 +525,7 @@ function SeasonMatchesTable({
               <th scope="col">Opponent</th>
               <th scope="col">Result</th>
               {isPhone ? null : <th scope="col">Deck</th>}
-              <th scope="col">
+              <th className="psl-profile-go-cell" scope="col">
                 <span className="is-sr-only">Match</span>
               </th>
             </tr>
@@ -506,11 +593,14 @@ function WinRateChart({
   height,
   label,
   points,
+  showPoints = true,
   ticks = CHART_TICKS
 }: {
   height: number;
   label: string;
   points: WinRatePoint[];
+  // Win rate by season draws the line alone (the mockup's polyline); a lone point still shows.
+  showPoints?: boolean;
   ticks?: number[];
 }) {
   const inset = 4;
@@ -543,7 +633,9 @@ function WinRateChart({
         ) : null}
         {placed.map((place) => (
           <g key={place.point.key}>
-            <circle className="psl-profile-trend-point" cx={place.x} cy={place.y} r={3} />
+            {showPoints || placed.length === 1 ? (
+              <circle className="psl-profile-trend-point" cx={place.x} cy={place.y} r={3} />
+            ) : null}
             {/* A larger invisible target carries the hover tooltip. */}
             <circle className="psl-profile-trend-hit" cx={place.x} cy={place.y} r={12}>
               <title>{place.point.title}</title>
@@ -581,7 +673,13 @@ function SeasonFormChart({ trend }: { trend: readonly ProfileSeasonTrendPoint[] 
 }
 
 // Every season with matches, oldest first: the same chart whichever season is picked; Past seasons is its table.
-export function WinRateBySeasonPanel({ history }: { history: readonly ProfileSeasonHistoryRow[] }) {
+export function WinRateBySeasonPanel({
+  history,
+  isPhone = false
+}: {
+  history: readonly ProfileSeasonHistoryRow[];
+  isPhone?: boolean;
+}) {
   const seasons = history.filter((row) => row.matchWins + row.matchLosses > 0);
   return (
     <ProfilePanel note="Seasons with matches" title="Win rate by season">
@@ -590,7 +688,7 @@ export function WinRateBySeasonPanel({ history }: { history: readonly ProfileSea
       ) : (
         <div className="psl-profile-season-chart">
           <WinRateChart
-            height={130}
+            height={isPhone ? 80 : 130}
             label={`Match win rate by season, oldest first: ${seasons
               .map((row) => `${row.seasonName} ${row.matchWinRate ?? NO_VALUE}`)
               .join(", ")}`}
@@ -600,6 +698,7 @@ export function WinRateBySeasonPanel({ history }: { history: readonly ProfileSea
               matchLosses: row.matchLosses,
               title: `${row.seasonName}: ${row.matchWinRate ?? NO_VALUE}`
             }))}
+            showPoints={false}
           />
           <div aria-hidden="true" className="psl-profile-chart-x">
             {seasons.map((row) => (
@@ -656,14 +755,14 @@ export function PastSeasonsPanel({
                   <th className="psl-profile-hide-phone" scope="col">
                     Playoffs
                   </th>
-                  <th scope="col">
+                  <th className="psl-profile-go-cell" scope="col">
                     <span className="is-sr-only">Show</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <tr className={row.seasonId === selectedId ? "is-viewer" : undefined} key={row.seasonId}>
+                  <tr className={row.seasonId === selectedId ? "is-open" : undefined} key={row.seasonId}>
                     <td>{row.seasonName}</td>
                     <td className="psl-profile-hide-phone">{row.setName ?? NO_VALUE}</td>
                     <td className="psl-season-number-cell">{finishPlace(row.finish)}</td>

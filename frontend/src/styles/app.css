@@ -14180,7 +14180,7 @@ html:has(.psl-viewer-window.has-own-header) {
 
 /* Edit mode: the picture's button with its always-on overlay, then Username, Title, Cancel and Save in one row. */
 .psl-profile-hero.is-editing {
-  align-items: flex-end;
+  align-items: center;
 }
 
 .psl-profile-avatar-button {
@@ -14196,12 +14196,13 @@ html:has(.psl-viewer-window.has-own-header) {
   height: 100%;
 }
 
+/* Inside the picture's 2px ring, as the mockup's .cam. */
 .psl-profile-avatar-overlay {
   position: absolute;
-  inset: 0;
+  inset: 2px;
   display: grid;
   place-items: center;
-  padding: 0.5rem;
+  padding: 0;
   border-radius: 50%;
   background: rgba(13, 11, 10, 0.9);
   color: #f4e6c8;
@@ -14222,7 +14223,7 @@ html:has(.psl-viewer-window.has-own-header) {
 
 .psl-profile-edit-field {
   display: flex;
-  flex: 1 1 12rem;
+  flex: 0 0 12.5rem;
   flex-direction: column;
   gap: 0.3125rem;
   min-width: 0;
@@ -14233,6 +14234,22 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-profile-edit-field .select,
 .psl-profile-edit-field select {
   width: 100%;
+}
+
+/* The Title wrapper fits its select, not Bulma's taller control. */
+.psl-profile-edit-field .select {
+  height: auto;
+}
+
+/* The mockup's buttons draw no shadow; the picture dialog keeps its own. */
+.psl-profile-hero > .button,
+.psl-profile-editbar .button,
+.psl-profile-table .button,
+.psl-profile-load-more .button,
+.psl-profile-notification-actions .button,
+.psl-profile-deck-filters .button,
+.psl-profile-form .button {
+  box-shadow: none;
 }
 
 .psl-profile-editbar {
@@ -14287,6 +14304,11 @@ html:has(.psl-viewer-window.has-own-header) {
   padding: 0 1.25rem;
 }
 
+/* The mockup's .ptabs span is 14px, over the small tab size every [role="tab"] has. */
+.psl-profile-tabs .psl-tab {
+  font-size: 0.875rem;
+}
+
 /* The Dashboard: the season's summary row, League beside Recent form and the Deck spotlight, then the Vault. */
 .box.psl-profile-summary-row {
   display: flex;
@@ -14301,17 +14323,24 @@ html:has(.psl-viewer-window.has-own-header) {
   font-weight: 600;
 }
 
+/* "4th of 9": the place in bold, the field at the row's own size and color. */
+.psl-profile-summary-row .psl-profile-strip-unit {
+  color: var(--text-primary);
+  font-size: 0.90625rem;
+  font-weight: 400;
+}
+
 .psl-profile-sep {
-  color: var(--psl-text-muted);
-  opacity: 0.7;
+  color: var(--psl-text-disabled);
 }
 
 .psl-profile-summary-link {
   margin-left: auto;
 }
 
+/* The mockup's .main: League a little wider than Recent form and the Deck spotlight. */
 .psl-season-main.psl-profile-main {
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
   gap: 1rem;
   align-items: start;
 }
@@ -14325,6 +14354,16 @@ html:has(.psl-viewer-window.has-own-header) {
 /* A panel's note sits by its title when a link takes the end, as the Deck spotlight's head. */
 .psl-season-panel-head > .psl-season-panel-note:has(+ .psl-season-panel-action) {
   margin-left: 0;
+}
+
+/* The mockup's .phead: a 10px gap, and its notes and links at their font's own line height, so a head is 46px. */
+.psl-profile-page .psl-season-panel-head {
+  gap: 0.625rem;
+}
+
+.psl-profile-page .psl-season-panel-note,
+.psl-profile-page .psl-card-go-link {
+  line-height: normal;
 }
 
 .psl-profile-muted {
@@ -14420,14 +14459,16 @@ html:has(.psl-viewer-window.has-own-header) {
   min-width: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: none;
 }
 
 .psl-profile-kv dt {
   color: var(--psl-text-muted);
-  font-family: var(--psl-font-body);
+  font-family: var(--psl-font-ui);
   font-size: 0.71875rem;
   letter-spacing: normal;
+  line-height: normal;
   text-transform: none;
 }
 
@@ -14435,6 +14476,12 @@ html:has(.psl-viewer-window.has-own-header) {
   margin: 0;
   color: var(--text-primary);
   font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: normal;
+}
+
+/* Over the season panel's plain info values. */
+.psl-season-panel .psl-profile-kv .psl-season-info-item dd {
   font-weight: 600;
 }
 
@@ -14486,12 +14533,25 @@ html:has(.psl-viewer-window.has-own-header) {
   font-weight: 700;
 }
 
+/* The mockup's .wl chips in the dark theme; the light theme keeps solid fills under light text. */
 .psl-profile-streak-chip.is-win {
-  background: #2f6e40;
+  background: rgba(80, 125, 88, 0.5);
+  color: #dff0e2;
 }
 
 .psl-profile-streak-chip.is-loss {
+  background: rgba(135, 59, 44, 0.6);
+  color: #f6d9cf;
+}
+
+:root[data-psl-theme="light"] .psl-profile-streak-chip.is-win {
+  background: #2f6e40;
+  color: #fff8e6;
+}
+
+:root[data-psl-theme="light"] .psl-profile-streak-chip.is-loss {
   background: #a24f45;
+  color: #fff8e6;
 }
 
 .psl-profile-streak-stats {
@@ -14565,8 +14625,33 @@ html:has(.psl-viewer-window.has-own-header) {
 }
 
 .psl-profile-go-cell {
-  width: 2rem;
   text-align: right;
+}
+
+/* Over the tables' own text color and Bulma's inherited alignment. */
+.psl-profile-table td.psl-profile-muted,
+.psl-profile-table td.psl-profile-recent-match-deck,
+.psl-profile-table td.psl-result-none {
+  color: var(--psl-text-muted);
+}
+
+.psl-profile-table th.psl-profile-go-cell,
+.psl-profile-table td.psl-profile-go-cell {
+  text-align: right;
+}
+
+/* The season shown from Past seasons, as the mockup's .st tr.open. */
+.psl-profile-table tr.is-open > td {
+  background: var(--psl-chip-done-bg);
+}
+
+.psl-profile-table tr.is-open > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-gold-hover);
+}
+
+/* The hidden header words stay inside the scrolling table, so they never widen the page. */
+.psl-profile-page .table-container {
+  position: relative;
 }
 
 /* A season deck: its cover, then its name over its record (the mockup's .dmini). */
@@ -14654,7 +14739,12 @@ html:has(.psl-viewer-window.has-own-header) {
   gap: 0.1875rem;
   min-width: 0;
   padding: 0.75rem 1rem;
-  border-right: 1px solid var(--border-color);
+  border-right: 1px solid var(--psl-row-line);
+}
+
+/* One divider between cells: the shared strip's left line goes. */
+.psl-stat-strip.psl-profile-strip > div + div {
+  border-left: 0;
 }
 
 .psl-profile-strip > div:last-child {
@@ -14663,18 +14753,31 @@ html:has(.psl-viewer-window.has-own-header) {
 
 .psl-profile-strip dt {
   color: var(--psl-text-muted);
-  font-family: var(--psl-font-body);
+  font-family: var(--psl-font-ui);
   font-size: var(--psl-label-size);
   letter-spacing: normal;
+  line-height: normal;
   text-transform: none;
 }
 
+/* The mockup's .strip b: one line, at the font's own line height. */
 .psl-profile-strip dd {
+  overflow: hidden;
   margin: 0;
   color: var(--psl-text-strong);
   font-size: 1.25rem;
   font-weight: 600;
-  overflow-wrap: anywhere;
+  line-height: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A deck or a chart in a strip: its own sizes and weights, not a value's. */
+.psl-profile-strip dd.is-block {
+  overflow: visible;
+  font-size: 1rem;
+  font-weight: 400;
+  white-space: normal;
 }
 
 .psl-profile-strip dd.is-small {
@@ -14692,8 +14795,17 @@ html:has(.psl-viewer-window.has-own-header) {
   margin-top: 0.25rem;
 }
 
+/* The mockup's .meter i: square ends. */
+.psl-profile-strip .psl-meter > i {
+  border-radius: 0;
+}
+
 .psl-profile-strip dd .psl-profile-deck-mini {
   margin-top: 0.25rem;
+}
+
+.psl-profile-strip dd .psl-profile-deck-mini + .psl-profile-deck-mini {
+  margin-top: 0.375rem;
 }
 
 .psl-profile-strip dd .psl-card-go-link {
@@ -14709,18 +14821,98 @@ html:has(.psl-viewer-window.has-own-header) {
   gap: 0.875rem;
 }
 
-.psl-profile-season-picker {
-  min-width: min(23.75rem, 100%);
+/* The mockup's .field.select: its name and value inside a field. The native select lies over it, unseen, and opens the
+   list. */
+.psl-profile-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.25rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.875rem;
+  white-space: nowrap;
 }
 
-.psl-profile-season-picker .psl-vault-inline-select {
-  flex: 1;
+.psl-profile-field:hover {
+  border-color: var(--border-color-strong);
+}
+
+.psl-profile-field:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.psl-profile-field small {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-profile-field > span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* The mockup's arrow. */
+.psl-profile-field::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 0.375rem;
+  border-right: 2px solid var(--psl-text-muted);
+  border-bottom: 2px solid var(--psl-text-muted);
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.psl-profile-field > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* The mockup's .field.spick: 40px, the season in bold, "· current" muted, the arrow at the end. */
+.psl-profile-field.psl-profile-season-picker {
+  min-width: min(23.75rem, 100%);
+  height: 2.5rem;
   font-size: 0.9375rem;
+}
+
+.psl-profile-season-picker b {
+  font-weight: 600;
+}
+
+.psl-profile-season-picker::after {
+  margin-left: auto;
 }
 
 .psl-profile-state {
   display: grid;
   gap: 0.25rem;
+}
+
+/* No season: the mockup's .blk, its words in the page's sans at full size, from the left. */
+.psl-season-panel .psl-season-empty.psl-profile-state {
+  gap: 0;
+  padding: 0.75rem 1rem;
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 1rem;
+  text-align: left;
+}
+
+.psl-season-empty.psl-profile-state span {
+  color: var(--psl-text-muted);
+  font-size: 0.84375rem;
 }
 
 .box.psl-profile-state {
@@ -14754,9 +14946,13 @@ html:has(.psl-viewer-window.has-own-header) {
   position: absolute;
   right: 0;
   left: 0;
-  border-top: 1px dashed var(--border-color);
+  border-top: 1px dashed rgba(201, 163, 95, 0.15);
   color: var(--psl-text-muted);
   font-size: 0.65625rem;
+}
+
+:root[data-psl-theme="light"] .psl-profile-chart-grid {
+  border-top-color: var(--border-color);
 }
 
 .psl-profile-chart-grid span {
@@ -14809,27 +15005,89 @@ html:has(.psl-viewer-window.has-own-header) {
   padding: 0.75rem 0.875rem 0.625rem;
 }
 
+/* The mockup's .filters .field.select. */
+.psl-profile-deck-filters .psl-profile-field {
+  gap: 0.375rem;
+  padding: 0 0.5rem 0 0.625rem;
+}
+
+.psl-profile-deck-filters .psl-profile-field::after {
+  margin-left: 0.125rem;
+}
+
 .psl-profile-deck-count {
   margin-left: auto;
   font-size: 0.84375rem;
 }
 
+/* The mockup's .st: 14px, 46px rows, numbers to the right, and no deck library minimum width. */
 .psl-profile-deck-table {
   width: 100%;
+}
+
+.psl-deck-library-table.psl-profile-deck-table {
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+.psl-deck-library-table.psl-profile-deck-table th {
+  padding: 0.5625rem 0.75rem;
+  font-size: 0.78125rem;
+}
+
+.psl-deck-library-table.psl-profile-deck-table td {
+  height: 2.875rem;
+  padding: 0 0.75rem;
+  vertical-align: middle;
+}
+
+.psl-profile-deck-table th.psl-deck-library-table-number,
+.psl-profile-deck-table td.psl-deck-library-table-number {
+  text-align: right;
+}
+
+/* The current deck's row, as the mockup's .st tr.me. */
+.psl-profile-deck-table tr.is-viewer > td {
+  background: var(--psl-row-own-bg);
+}
+
+.psl-profile-deck-table tr.is-viewer > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-gold);
+}
+
+.psl-profile-deck-table td.psl-profile-go-cell {
+  width: 3.6875rem;
+  text-align: right;
 }
 
 .psl-profile-deck-table .psl-profile-deck-name {
   font-size: 0.875rem;
 }
 
-.psl-profile-deck-expand > td {
+/* The open or closed arrow, a bare glyph in gold. */
+.psl-profile-deck-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-gold-hover);
+  cursor: pointer;
+}
+
+.psl-deck-library-table.psl-profile-deck-table .psl-profile-deck-expand > td {
+  height: auto;
   padding: 0.5rem 0.75rem 0.625rem 4.75rem;
-  background: rgba(13, 11, 10, 0.5);
+  background: transparent;
   text-align: left;
 }
 
-:root[data-psl-theme="light"] .psl-profile-deck-expand > td {
-  background: var(--surface-overlay);
+/* A match's result in the text color; its letter tells the result (the mockup's .sub-rows b). */
+.psl-deck-matches-row b {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 
 /* The Notifications tab: the list beside the picked message; Unread / All in the head. The rows' fills reach the
@@ -14865,7 +15123,7 @@ html:has(.psl-viewer-window.has-own-header) {
   width: 100%;
   padding: 0.6875rem 1rem;
   border: 0;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--psl-row-line);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -14905,6 +15163,7 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-profile-notification-detail h3 {
   margin: 0;
   color: var(--text-primary);
+  font-family: var(--psl-font-ui);
   font-size: 1.0625rem;
   font-weight: 600;
 }
@@ -14956,9 +15215,9 @@ html:has(.psl-viewer-window.has-own-header) {
   background: var(--accent-gold);
 }
 
+/* A read message shows no dot; the column stays, so the rows line up. */
 .psl-notification-dot.is-read {
-  border: 1px solid var(--border-color-strong);
-  background: transparent;
+  visibility: hidden;
 }
 
 .psl-notification-item-copy {
@@ -14997,6 +15256,37 @@ html:has(.psl-viewer-window.has-own-header) {
 
 .psl-profile-form .help {
   font-size: 0.78125rem;
+}
+
+/* The mockup's .form h3, .field at the card's width (the currency's narrower) and .saved. */
+.psl-profile-form .psl-season-panel-title {
+  font-weight: 700;
+}
+
+.box.psl-profile-settings {
+  max-width: 42.9375rem;
+}
+
+.psl-profile-form .select,
+.psl-profile-form .select select {
+  width: 100%;
+}
+
+/* The wrapper fits its 36px select. */
+.psl-profile-form .select {
+  height: auto;
+}
+
+.psl-profile-form .select.psl-profile-currency {
+  width: 13.75rem;
+}
+
+.psl-profile-form .psl-profile-saved {
+  color: #8fc79a;
+}
+
+:root[data-psl-theme="light"] .psl-profile-form .psl-profile-saved {
+  color: #2f6e40;
 }
 
 @media screen and (max-width: 768px) {
@@ -15039,6 +15329,10 @@ html:has(.psl-viewer-window.has-own-header) {
     flex-basis: 100%;
   }
 
+  .psl-profile-edit-field {
+    flex: 1 1 10rem;
+  }
+
   .box.psl-profile-summary-row {
     gap: 0.25rem 0.5rem;
     padding: 0.75rem;
@@ -15052,6 +15346,11 @@ html:has(.psl-viewer-window.has-own-header) {
   .psl-profile-summary-link {
     margin-top: 0.25rem;
     margin-left: 0;
+  }
+
+  /* The facts' line starts without a separator. */
+  .psl-profile-summary-row > h2 + .psl-profile-sep {
+    display: none;
   }
 
   .psl-season-main.psl-profile-main {
@@ -15068,6 +15367,10 @@ html:has(.psl-viewer-window.has-own-header) {
     font-size: 0.875rem;
   }
 
+  .psl-profile-ring-row > .psl-profile-ring small {
+    display: none;
+  }
+
   .psl-stat-strip.psl-profile-strip.is-five {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -15078,17 +15381,30 @@ html:has(.psl-viewer-window.has-own-header) {
   }
 
   .psl-profile-strip > div {
-    padding: 0.625rem 0.75rem;
-    border-bottom: 1px solid var(--border-color);
+    padding: 0.75rem 1rem;
+    border-bottom: 0;
   }
 
-  .psl-profile-season-picker,
-  .psl-profile-season-picker-row .psl-card-go-link {
+  .psl-profile-season-picker {
     flex-basis: 100%;
   }
 
-  .psl-profile-season-picker .psl-vault-inline-select {
+  .psl-profile-field.psl-profile-season-picker {
     font-size: 0.875rem;
+  }
+
+  /* The tables fit the phone, without their header row; screen readers still hear its words. */
+  .psl-season-table.psl-profile-table {
+    min-width: 0;
+  }
+
+  .psl-season-table.psl-profile-table thead th {
+    height: 0;
+    padding: 0;
+    border: 0;
+    border-width: 0;
+    font-size: 0;
+    line-height: 0;
   }
 
   .psl-profile-season-chart {
@@ -15099,7 +15415,7 @@ html:has(.psl-viewer-window.has-own-header) {
     display: none;
   }
 
-  .psl-profile-deck-expand > td {
+  .psl-deck-library-table.psl-profile-deck-table .psl-profile-deck-expand > td {
     padding-left: 0.75rem;
   }
 
@@ -15120,6 +15436,15 @@ html:has(.psl-viewer-window.has-own-header) {
 
   :root[data-psl-theme="light"] .psl-profile-notification-list .psl-profile-notification-detail {
     background: var(--surface-overlay);
+  }
+
+  /* The row above names the message, and Open match spans it (frame 6). */
+  .psl-profile-notification-detail h3 {
+    display: none;
+  }
+
+  .psl-profile-notification-actions .button {
+    flex: 1;
   }
 }
 

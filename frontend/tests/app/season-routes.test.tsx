@@ -3850,7 +3850,7 @@ describe("season routes", () => {
 
       // An unsaved timezone on Profile, then the generation finishes.
       await user.click(await screen.findByRole("tab", { name: "Settings" }));
-      await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
+      await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
       await act(async () => {
         answerGenerate(jsonResponse({ playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } }, { status: 201 }));
@@ -3863,10 +3863,10 @@ describe("season routes", () => {
       // Profile's own warning still guards its edits: Stay keeps them on Profile.
       await user.click(screen.getByRole("button", { name: "Leave Profile" }));
       const leaveDialog = await findLeaveDialog();
-      expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+      expect(within(leaveDialog).getByText("You have unsaved changes to your time zone. Leave without saving?")).toBeTruthy();
       await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
       expect(paths.at(-1)).toBe("/profile?tab=settings");
-      expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+      expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
     });
   });
 

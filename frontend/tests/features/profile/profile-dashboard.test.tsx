@@ -526,7 +526,8 @@ describe("profile dashboard panels", () => {
       ["Summer League", "—", "—", "0-0", "—", "—", "—", "View ›"],
       ["Spring League", "Foundations", "2nd", "3-1", "75%", "67%", "Champion", "Showing"]
     ]);
-    expect(rows[2].className).toBe("is-viewer");
+    // The shown season's row, as the mockup's .st tr.open (#707).
+    expect(rows[2].className).toBe("is-open");
     expect(within(rows[2]).getByText("Showing").className).toBe("psl-season-status is-wait");
     expect(within(rows[1]).getByRole("button", { name: "View Summer League" }).className).toBe("button psl-button-inline");
   });
@@ -554,8 +555,12 @@ describe("profile dashboard panels", () => {
         name: "Match win rate by season, oldest first: Spring League 75%, Summer League 25%"
       })
     ).toBeTruthy();
-    const points = container.querySelectorAll(".psl-profile-trend-point");
+    // The mockup draws the line alone (#707); each season keeps its hover target and tooltip.
+    expect(container.querySelectorAll(".psl-profile-trend-point")).toHaveLength(0);
+    expect(container.querySelector(".psl-profile-trend-line")).toBeTruthy();
+    const points = container.querySelectorAll(".psl-profile-trend-hit");
     expect(points).toHaveLength(2);
+    expect(points[0].querySelector("title")?.textContent).toBe("Spring League: 75%");
     // The axis runs from 100% at the top to 0% at the bottom, so the better season sits higher.
     expect(Number(points[0].getAttribute("cy"))).toBeLessThan(Number(points[1].getAttribute("cy")));
     expect(screen.getByText("100%")).toBeTruthy();
@@ -570,9 +575,32 @@ describe("profile dashboard panels", () => {
   it("styles the chips and the trend line with colors that hold up in both themes", () => {
     const styles = readFileSync("src/styles/app.css", "utf-8").replace(/\r\n/g, "\n");
 
-    // White chip text keeps at least 4.5:1 contrast on both chip colors.
-    expect(styles).toContain(".psl-profile-streak-chip.is-win {\n  background: #2f6e40;");
-    expect(styles).toContain(".psl-profile-streak-chip.is-loss {\n  background: #a24f45;");
+    // The mockup's see-through chips in the dark theme (#707); the light theme keeps solid fills under light text.
+    expect(styles).toContain(".psl-profile-streak-chip.is-win {\n  background: rgba(80, 125, 88, 0.5);\n  color: #dff0e2;");
+    expect(styles).toContain(".psl-profile-streak-chip.is-loss {\n  background: rgba(135, 59, 44, 0.6);\n  color: #f6d9cf;");
+    expect(styles).toContain(':root[data-psl-theme="light"] .psl-profile-streak-chip.is-win {\n  background: #2f6e40;\n  color: #fff8e6;');
+    expect(styles).toContain(':root[data-psl-theme="light"] .psl-profile-streak-chip.is-loss {\n  background: #a24f45;\n  color: #fff8e6;');
+    // Each chip's text keeps at least 4.5:1 on its fill; a see-through fill lies over the dark card (#18120f).
+    const channel = (value: number) => {
+      const scaled = value / 255;
+      return scaled <= 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+    };
+    const luminance = ([red, green, blue]: number[]) => 0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue);
+    const hex = (color: string) => [1, 3, 5].map((start) => parseInt(color.slice(start, start + 2), 16));
+    const overCard = ([red, green, blue, alpha]: number[]) =>
+      [red, green, blue].map((value, index) => value * alpha + hex("#18120f")[index] * (1 - alpha));
+    const contrast = (text: number[], fill: number[]) => {
+      const [light, dark] = [luminance(text), luminance(fill)].sort((left, right) => right - left);
+      return (light + 0.05) / (dark + 0.05);
+    };
+    for (const [text, fill] of [
+      [hex("#dff0e2"), overCard([80, 125, 88, 0.5])],
+      [hex("#f6d9cf"), overCard([135, 59, 44, 0.6])],
+      [hex("#fff8e6"), hex("#2f6e40")],
+      [hex("#fff8e6"), hex("#a24f45")]
+    ]) {
+      expect(contrast(text, fill)).toBeGreaterThanOrEqual(4.5);
+    }
     expect(styles).toContain(
       ".psl-profile-trend-line {\n  fill: none;\n  stroke: var(--psl-profile-trend-line);\n  stroke-width: 2.5;"
     );

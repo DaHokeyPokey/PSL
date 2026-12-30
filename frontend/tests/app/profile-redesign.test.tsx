@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { type NavigateFunction, useLocation, useNavigate } from "react-router-dom";
 
+import { formatMatchMoment, formatMatchTime } from "../../src/app/formatTime";
 import { loadProfileUnreadBadge } from "../../src/features/profile/profileUnreadBadge";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
-import { cascadedValue, DESKTOP_VIEWPORT, PHONE_VIEWPORT } from "../cssCascade";
+import { browserCascadedValue, cascadedValue, DESKTOP_VIEWPORT, inheritedValue, PHONE_VIEWPORT } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
 
 // The Profile page redesign (#707, mockup v2): the header band and tabs, the Dashboard summary, the Season and Decks
@@ -805,5 +806,432 @@ describe("Profile layout (app.css, #707)", () => {
     const row = document.querySelector(".psl-profile-notification-item");
     expect(css(row, "grid-template-columns")).toBe("0.75rem minmax(0, 1fr) auto");
     expect(css(row?.querySelector(".psl-notification-dot") ?? null, "background")).toBe("var(--accent-gold)");
+  });
+});
+
+// Round 1 of the D-215 side-by-side check (#707, AID-915): what the compare of mockup v2 with the page found.
+describe("Profile after the mockup check (#707, round 1)", () => {
+  function onPhone() {
+    window.matchMedia = vi.fn(() => ({
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  const invite = {
+    ...notice(3, "unread"),
+    season_id: "season-5",
+    season_name: "Season 5",
+    actor_user_id: null,
+    actor_name: null,
+    type: "season_invite",
+    title: "Season invite",
+    body: "You're invited.",
+    resource_type: "season_invite",
+    resource_id: "invite-5"
+  };
+  const rules = {
+    ...notice(4, "unread"),
+    actor_user_id: null,
+    actor_name: null,
+    type: "season_rules_updated",
+    title: "Season rules updated",
+    body: "The rules changed.",
+    resource_type: "season",
+    resource_id: "season-4"
+  };
+  const upcoming = {
+    state: "upcoming",
+    season_id: "season-5",
+    season_name: "Season 5",
+    allowed_set: { id: "set-fdn", code: "fdn", name: "Foundations" },
+    allowed_set_display: "Foundations (FDN)",
+    start_date: "2027-02-27",
+    deck_size: 40,
+    participant_limit: 10
+  };
+  const lines = (row: Element) =>
+    [...row.querySelectorAll(".psl-notification-item-title, .psl-notification-item-line")].map((line) => line.textContent);
+
+  it("lists each message in two lines, the mockup's wording where the list has it", async () => {
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread"), invite, rules] }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=notifications");
+    const list = await screen.findByRole("list", { name: "Messages" });
+
+    expect(within(list).getAllByRole("button").map(lines)).toEqual([
+      ["Data confirmed a result", "Season 4"],
+      ["You're invited to Season 5", "From PSL"],
+      ["Season rules were updated", "Season 4"]
+    ]);
+  });
+
+  it("keeps the picked message in the Unread list on a desktop, and heads it with its event and the house time", async () => {
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread"), notice(2, "unread")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const list = await screen.findByRole("list", { name: "Messages" });
+    await user.click(within(list).getAllByRole("button")[0]);
+
+    const message = await screen.findByRole("article", { name: "Message" });
+    await waitFor(() => expect(within(list).getAllByRole("button")[0].querySelector(".psl-notification-dot.is-read")).toBeTruthy());
+    expect(within(list).getAllByRole("button")).toHaveLength(2);
+    expect(within(list).getAllByRole("button")[0].getAttribute("aria-current")).toBe("true");
+    expect(within(message).getByRole("heading").textContent).toBe("Season 4 – Match result confirmed");
+    expect(message.querySelector(".psl-profile-notification-from")?.textContent).toBe(
+      `From Data · ${formatMatchTime("2026-12-14T12:00:00Z")}`
+    );
+  });
+
+  it("dates a deck's last match, as the mockup's Dec 6, also within the last week", async () => {
+    // Two days ago, when a relative time would read as a weekday.
+    const lastPlayed = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    globalThis.fetch = profileServer({
+      decks: [{ ...DECKS[0], stats: { ...DECKS[0].stats, last_played_at: lastPlayed } }]
+    }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=decks");
+    const table = await screen.findByRole("table", { name: "Season decks" });
+
+    const row = within(table).getByRole("button", { name: "Matches with Bridge Crew" }).closest("tr")!;
+    expect(within(row).getByText(formatMatchMoment(lastPlayed, "date"))).toBeTruthy();
+    expect(formatMatchMoment("2026-12-06T20:00:00Z", "date")).toBe("Dec 6");
+  });
+
+  it("puts an upcoming season first in the picker and shows only its panel until a past season is picked", async () => {
+    const server = profileServer({ profile: profileBody({ current_season: upcoming }) });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=season");
+    const picker = screen.getByRole("combobox", { name: "Season" });
+    expect(within(picker).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Season 5 · Foundations (FDN) · upcoming",
+      "Season 3 · Duskmourn (DSK)",
+      "Season 2 · Bloomburrow (BLB)",
+      "Season 1 · Foundations (FDN)"
+    ]);
+    const panel = screen.getByRole("region", { name: "Upcoming season" });
+    expect(within(panel).getByText("Start date").nextElementSibling?.textContent).toBe("Sat, Feb 27");
+    expect(screen.queryByRole("region", { name: "Finished season" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Past seasons" })).toBeTruthy();
+    expect(server.fetch.mock.calls.map(([input]) => String(input))).not.toContain("/api/v1/profile/me/seasons/season-5");
+
+    await user.selectOptions(picker, "season-3");
+    expect(await screen.findByRole("region", { name: "Finished season" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Upcoming season" })).toBeNull();
+  });
+
+  it("draws no Win rate by season without any season", async () => {
+    globalThis.fetch = profileServer({
+      profile: profileBody({ current_season: { state: "none", season_id: null, season_name: null }, season_history: [] })
+    }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+
+    expect(screen.getByText("No active season")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Win rate by season" })).toBeNull();
+  });
+
+  it("shows a phone the mockup's League, Recent form and Season tab (frame 6)", async () => {
+    onPhone();
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    const league = screen.getByRole("region", { name: "League" });
+    expect([...league.querySelectorAll("dt")].map((label) => label.textContent)).toEqual(["Career", "Best finish"]);
+    expect(within(league).getByText("Career").nextElementSibling?.textContent).toBe("15W - 12L");
+    expect(within(league).getByText("Best finish").nextElementSibling?.textContent).toBe("2nd");
+    expect(within(league).queryByText("Finished seasons, playoffs included")).toBeNull();
+    const form = screen.getByRole("region", { name: "Recent form" });
+    expect(within(form).getByText("W1 current")).toBeTruthy();
+    expect(within(form).getByRole("list", { name: "Last 10 results, oldest to newest" })).toBeTruthy();
+    expect(within(form).queryByRole("table")).toBeNull();
+    expect(within(form).queryByText("best win")).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Season" }));
+    const current = screen.getByRole("region", { name: "Current season" });
+    expect(within(current).getByRole("link", { name: "Season page" }).getAttribute("href")).toBe("/seasons/season-4");
+    expect(screen.queryByRole("link", { name: "Open season page" })).toBeNull();
+    const strips = [...current.querySelectorAll("dl.psl-profile-strip")].map((strip) =>
+      [...strip.querySelectorAll("dt")].map((label) => label.querySelector(".psl-text-long")?.textContent ?? label.textContent)
+    );
+    expect(strips).toEqual([
+      ["Standing", "Record", "Win rate"],
+      ["Game record", "Season streak"],
+      ["This week", "Packs remaining"],
+      ["Pool progress", "Deck size · player limit"]
+    ]);
+    // Screen readers hear the full words; the screen shows the mockup's short ones.
+    expect([...current.querySelectorAll(".psl-text-short")].map((short) => short.textContent)).toEqual([
+      "4th",
+      "vs Wesley",
+      "7 of 15",
+      "84 of 677",
+      "Deck size · limit",
+      "40 · 9"
+    ]);
+    expect(within(current).queryByText("Current deck")).toBeNull();
+  });
+
+  it("asks before a tab switch drops a typed password, as for the other Settings, and clears it on leaving", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=settings");
+    expect(screen.getByLabelText("Time zone")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save time zone" })).toBeTruthy();
+    await user.type(screen.getByLabelText("Current password"), "old-secret");
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    let dialog = await findLeaveDialog();
+    expect(within(dialog).getByText("You have unsaved changes to your password change. Leave without saving?")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("old-secret");
+
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    dialog = await findLeaveDialog();
+    await user.click(within(dialog).getByRole("button", { name: "Leave without saving" }));
+    expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("");
+
+    await user.selectOptions(screen.getByLabelText("Time zone"), "America/Chicago");
+    await user.click(screen.getByRole("tab", { name: "Decks" }));
+    dialog = await findLeaveDialog();
+    expect(within(dialog).getByText("You have unsaved changes to your time zone. Leave without saving?")).toBeTruthy();
+  });
+
+  it("keeps an open profile edit across tabs, where it stays on screen, and asks before leaving the page", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByLabelText("Username"));
+    await user.type(screen.getByLabelText("Username"), "worf2");
+    await user.click(screen.getByRole("tab", { name: "Season" }));
+
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Season", selected: true })).toBeTruthy();
+    expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("worf2");
+    await act(async () => {
+      await probeNavigate("/home");
+    });
+    const dialog = await findLeaveDialog();
+    expect(within(dialog).getByText("You have unsaved changes to your profile summary. Leave without saving?")).toBeTruthy();
+  });
+});
+
+// app.css against the mockup's sizes after the side-by-side check (#707, round 1). Bulma's rules count, as in a browser.
+describe("Profile layout after the mockup check (app.css, #707, round 1)", () => {
+  const css = (element: Element | null, property: string | string[], viewport = DESKTOP_VIEWPORT) =>
+    browserCascadedValue(element!, property, [], viewport);
+  const inherited = (element: Element | null, property: string, viewport = DESKTOP_VIEWPORT) =>
+    inheritedValue(element!, property, viewport);
+
+  it("draws frame 1: the grid, the summary row, labels in Inter, values at 600 and one strip divider", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    const tabs = await openedProfile();
+
+    // The page keeps the frame's cap (D-225); the two columns split as the mockup's .main.
+    expect(css(document.querySelector(".psl-profile-main"), "grid-template-columns")).toBe("minmax(0, 1.08fr) minmax(0, 1fr)");
+    expect(css(within(tabs).getByRole("tab", { name: "Season" }), "font-size")).toBe("0.875rem");
+    expect(css(screen.getByRole("button", { name: "Edit profile" }), "box-shadow")).toBe("none");
+    const summary = screen.getByRole("region", { name: "Season 4 · Star Trek" });
+    expect(css(within(summary).getByText("4th"), "font-weight")).toBe("600");
+    const field = summary.querySelector(".psl-profile-strip-unit");
+    expect([css(field, "font-size"), css(field, "font-weight"), css(field, "color")]).toEqual([
+      "0.90625rem",
+      "400",
+      "var(--text-primary)"
+    ]);
+    const separator = summary.querySelector(".psl-profile-sep");
+    expect(css(separator, "color")).toBe("var(--psl-text-disabled)");
+    expect(css(separator, "opacity")).toBeUndefined();
+    // A phone starts the facts' line without a separator.
+    expect(css(separator, "display", PHONE_VIEWPORT)).toBe("none");
+
+    const league = screen.getByRole("region", { name: "League" });
+    expect(css(league.querySelector(".psl-season-panel-head"), "gap")).toBe("0.625rem");
+    expect(css(league.querySelector(".psl-season-panel-note"), "line-height")).toBe("normal");
+    const label = within(league).getByText("Career record");
+    expect(inherited(label, "font-family")).toBe("var(--psl-font-ui)");
+    expect(css(label.nextElementSibling, "font-weight")).toBe("600");
+    expect(css(label.closest(".psl-season-info-item"), "border-radius")).toBe("0");
+    expect(css(label, "line-height")).toBe("normal");
+    expect(css(league.querySelector(".psl-profile-ring small"), "display", PHONE_VIEWPORT)).toBe("none");
+
+    const form = screen.getByRole("region", { name: "Recent form" });
+    const win = form.querySelector(".psl-profile-streak-chip.is-win");
+    expect(css(win, "background")).toBe("rgba(80, 125, 88, 0.5)");
+    expect(css(win, "color")).toBe("#dff0e2");
+    expect(css(form.querySelector(".psl-profile-streak-chip.is-loss"), "background")).toBe("rgba(135, 59, 44, 0.6)");
+    const recent = within(form).getByRole("table", { name: "Recent matches" });
+    expect(css(recent.querySelector("td.psl-profile-muted"), "color")).toBe("var(--psl-text-muted)");
+    const go = recent.querySelector("td.psl-profile-go-cell");
+    expect(css(go, "text-align")).toBe("right");
+    expect(css(go, "width")).toBeUndefined();
+
+    const vault = screen.getByRole("region", { name: "Vault" });
+    const cells = vault.querySelectorAll(".psl-profile-strip > div");
+    expect(css(cells[1], ["border-left", "border-left-width"])).toBe("0");
+    expect(inherited(cells[1].querySelector("dt"), "font-family")).toBe("var(--psl-font-ui)");
+    expect(css(cells[1].querySelector("dd"), "line-height")).toBe("normal");
+    expect(css(cells[1].querySelector("dd"), "white-space")).toBe("nowrap");
+  });
+
+  it("draws frame 2: the picker field, the chart, meters, the tables' cells and the open row", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+    const field = screen.getByRole("combobox", { name: "Season" }).closest("label");
+    expect(field?.className).toBe("psl-profile-field psl-profile-season-picker");
+    expect(css(field, ["border", "border-color"])).toBe("1px solid var(--border-color)");
+    expect(css(field, ["background", "background-color"])).toBe("var(--field-bg)");
+    expect(css(field, "border-radius")).toBe("var(--radius-control)");
+    expect(css(field, "padding")).toBe("0 0.625rem");
+    expect(inherited(field, "font-family")).toBe("var(--psl-font-ui)");
+    expect(css(field, "height")).toBe("2.5rem");
+    expect(css(field, "min-width")).toBe("min(23.75rem, 100%)");
+    expect(css(field?.querySelector("b") ?? null, "font-weight")).toBe("600");
+    expect(within(field!).getByText("· current").className).toBe("psl-profile-muted");
+    // The native select lies over the field, so it opens the season list.
+    expect(css(field?.querySelector("select") ?? null, "opacity")).toBe("0");
+
+    const current = screen.getByRole("region", { name: "Current season" });
+    const deckValue = within(current).getByText("Current deck").nextElementSibling;
+    expect(css(deckValue, "font-weight")).toBe("400");
+    expect(css(current.querySelector(".psl-profile-chart-grid"), "border-top")).toBe("1px dashed rgba(201, 163, 95, 0.15)");
+    expect(css(current.querySelector(".psl-meter > i"), "border-radius")).toBe("0");
+    const week = within(current).getByRole("table", { name: "Season matches" });
+    expect(css(week.querySelector("th.psl-profile-go-cell"), "text-align")).toBe("right");
+    expect(css(week.querySelector("td.psl-profile-recent-match-deck"), "color")).toBe("var(--psl-text-muted)");
+    // The tables fit a phone, with no header row and their hidden words kept inside them.
+    expect(css(week, "min-width", PHONE_VIEWPORT)).toBe("0");
+    expect(css(week.querySelector("th"), "font-size", PHONE_VIEWPORT)).toBe("0");
+    expect(css(week.querySelector("th"), "padding", PHONE_VIEWPORT)).toBe("0");
+    expect(css(week.closest(".table-container"), "position")).toBe("relative");
+    // Strip cells as the mockup's phone strips.
+    expect(css(current.querySelector(".psl-profile-strip > div"), "padding", PHONE_VIEWPORT)).toBe("0.75rem 1rem");
+    expect(css(current.querySelector(".psl-profile-strip > div"), ["border-bottom", "border-bottom-width"], PHONE_VIEWPORT)).toBe("0");
+
+    const past = screen.getByRole("region", { name: "Past seasons" });
+    const button = within(past).getByRole("button", { name: "View Season 3" });
+    expect(css(button.closest("td"), "text-align")).toBe("right");
+    expect(css(button, "box-shadow")).toBe("none");
+  });
+
+  it("draws a finished season's open row, its decks and the no-season block as frame 2", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season&season=season-3");
+    const past = screen.getByRole("region", { name: "Past seasons" });
+    const open = within(past).getByText("Showing").closest("tr");
+    expect(css(open?.querySelector("td") ?? null, "background")).toBe("var(--psl-chip-done-bg)");
+    expect(css(open?.querySelector("td") ?? null, "box-shadow")).toBe("inset 3px 0 0 var(--accent-gold-hover)");
+    expect(css(within(past).getByText("Showing").closest("td"), "text-align")).toBe("right");
+    cleanup();
+
+    globalThis.fetch = profileServer({
+      profile: profileBody({ current_season: { state: "none", season_id: null, season_name: null }, season_history: [] })
+    }).fetch as unknown as typeof fetch;
+    await openedProfile("/profile?tab=season");
+    const block = screen.getByText("No active season").parentElement;
+    expect(css(block, "font-family")).toBe("var(--psl-font-ui)");
+    expect(css(block, "font-size")).toBe("1rem");
+    expect(css(block, "color")).toBe("var(--text-primary)");
+    expect(css(block, "text-align")).toBe("left");
+    expect(css(block, "padding")).toBe("0.75rem 1rem");
+  });
+
+  it("draws frame 3: the filter fields, the deck table's sizes, the current row and the open row", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=decks");
+    const table = await screen.findByRole("table", { name: "Season decks" });
+    for (const name of ["Season", "Sort"]) {
+      const field = screen.getByRole("combobox", { name }).closest("label");
+      expect(field?.classList.contains("psl-profile-field"), name).toBe(true);
+      expect(css(field, "height"), name).toBe("2.25rem");
+    }
+    expect(css(screen.getByRole("button", { name: "Sort direction: descending" }), "box-shadow")).toBe("none");
+    expect(css(table, "font-size")).toBe("0.875rem");
+    expect(css(table, "min-width")).toBe("0");
+    const header = within(table).getByRole("columnheader", { name: "Matches" });
+    expect(css(header, "padding")).toBe("0.5625rem 0.75rem");
+    expect(css(header, "font-size")).toBe("0.78125rem");
+    expect(css(header, "text-align")).toBe("right");
+    const toggle = within(table).getByRole("button", { name: "Matches with Bridge Crew" });
+    const row = toggle.closest("tr")!;
+    const cell = row.querySelector("td");
+    expect(css(cell, "padding")).toBe("0 0.75rem");
+    expect(css(cell, "height")).toBe("2.875rem");
+    expect(css(cell, "background")).toBe("var(--psl-row-own-bg)");
+    expect(css(cell, "box-shadow")).toBe("inset 3px 0 0 var(--accent-gold)");
+    expect(css(row.querySelector("td.psl-deck-library-table-number"), "text-align")).toBe("right");
+    expect(toggle.className).toBe("psl-profile-deck-toggle");
+    expect(css(toggle, "color")).toBe("var(--accent-gold-hover)");
+    expect(css(toggle.closest("td"), "width")).toBe("3.6875rem");
+    expect(css(toggle.closest("td"), "text-align")).toBe("right");
+    const expanded = table.querySelector(".psl-profile-deck-expand > td");
+    expect(css(expanded, "padding")).toBe("0.5rem 0.75rem 0.625rem 4.75rem");
+    expect(css(expanded, "background")).toBe("transparent");
+    const result = within(table).getByText("W 2-0");
+    expect(result.className).toBe("");
+    expect(css(result, "color")).toBe("var(--text-primary)");
+    expect(css(result, "font-weight")).toBe("600");
+  });
+
+  it("draws frame 4: message rows, the read dot, the detail, and the Settings card", async () => {
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread"), notice(2, "read")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    await user.click(screen.getByRole("button", { name: "All" }));
+    const list = await screen.findByRole("list", { name: "Messages" });
+    await waitFor(() => expect(within(list).getAllByRole("button")).toHaveLength(2));
+    const [first, read] = within(list).getAllByRole("button");
+    expect(css(first, "border-bottom")).toBe("1px solid var(--psl-row-line)");
+    expect(css(read.querySelector(".psl-notification-dot.is-read"), "visibility")).toBe("hidden");
+    await user.click(first);
+    const message = await screen.findByRole("article", { name: "Message" });
+    expect(css(within(message).getByRole("heading"), "font-family")).toBe("var(--psl-font-ui)");
+    const open = within(message).getByRole("link", { name: "Open match" });
+    expect(css(open, "box-shadow")).toBe("none");
+    // A phone shows the message under its row without a second heading, and Open match across it.
+    expect(css(open, "flex", PHONE_VIEWPORT)).toBe("1");
+    expect(css(within(message).getByRole("heading"), "display", PHONE_VIEWPORT)).toBe("none");
+    cleanup();
+
+    globalThis.fetch = profileServer({ profile: profileBody({ timezone: "America/Chicago" }) }).fetch as unknown as typeof fetch;
+    await openedProfile("/profile?tab=settings");
+    const card = document.querySelector(".psl-profile-settings");
+    expect(css(card, "max-width")).toBe("42.9375rem");
+    expect(css(screen.getByRole("heading", { name: "Password" }), "font-weight")).toBe("700");
+    expect(css(screen.getByLabelText("Time zone").closest(".select"), "width")).toBe("100%");
+    expect(css(screen.getByLabelText("Price currency").closest(".select"), "width")).toBe("13.75rem");
+    expect(css(screen.getByLabelText("Time zone").closest(".select"), "height")).toBe("auto");
+    expect(css(screen.getByText("Saved: Central (America/Chicago)"), "color")).toBe("#8fc79a");
+    expect(css(screen.getByRole("button", { name: "Change password" }), "box-shadow")).toBe("none");
+  });
+
+  it("draws frame 5: the edit band centered, 200px fields and the picture's overlay inside its border", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+
+    expect(css(document.querySelector(".psl-profile-hero.is-editing"), "align-items")).toBe("center");
+    const field = screen.getByLabelText("Username").closest(".psl-profile-edit-field");
+    expect(css(field, "flex")).toBe("0 0 12.5rem");
+    expect(css(document.querySelector(".psl-profile-edit-field .select"), "height")).toBe("auto");
+    const overlay = document.querySelector(".psl-profile-avatar-overlay");
+    expect(css(overlay, "inset")).toBe("2px");
+    expect(css(overlay, "padding")).toBe("0");
   });
 });

@@ -402,9 +402,8 @@ describe("mockup fonts and buttons (#784)", () => {
       [".psl-vault-inline-select-label", "400", "var(--psl-label-size)"],
       [".psl-vault-mana-choice", "400", undefined],
       [".psl-folder-tab", "400", undefined],
-      // Copy, like the sign-in card's .ac-sub and the profile's .strip small: Cormorant at the element's weight.
+      // Copy, like the sign-in card's .ac-sub: Cormorant regular. The profile's labels are Inter (#707).
       [".psl-auth-card .psl-auth-sub", "400", "1.0625rem"],
-      [".psl-profile-strip dt", undefined, "var(--psl-label-size)"],
       // Panel titles, like the mockups' .ph3: Cinzel regular at 15px.
       [".psl-season-panel-title", "400", "0.9375rem"],
       [".psl-vault-pane-heading", "400", "0.9375rem"],

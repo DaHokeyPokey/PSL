@@ -4,8 +4,7 @@ import { Link } from "react-router-dom";
 
 import { ApiClientError } from "../../api/client";
 import { loadProfileSeasonDecks, type ProfileDeckRecord } from "../../api/profile";
-import { formatRelativeTime } from "../../app/formatTime";
-import { appNow } from "../../app/sandboxClock";
+import { formatMatchMoment } from "../../app/formatTime";
 import { DeckMatchesPanel } from "./DeckMatchesPanel";
 import { DeckCover, NO_VALUE, ProfileEmpty } from "./ProfileDashboardPanels";
 
@@ -122,12 +121,13 @@ export function ProfileDecksTab({
 
   return (
     <div className="box psl-season-panel">
+      {/* The mockup's fields, the name and value inside; the native select over them opens the list (#707). */}
       <div className="psl-profile-deck-filters">
-        <label className="psl-vault-inline-select-label">
-          <span>Season</span>
+        <label className="psl-profile-field">
+          <small aria-hidden="true">Season</small>
+          <span aria-hidden="true">{seasons.find((season) => season.id === filter)?.name ?? "All seasons"}</span>
           <select
             aria-label="Season"
-            className="select psl-vault-inline-select"
             onChange={(event) => onSeasonFilter(event.target.value || null)}
             value={filter ?? ""}
           >
@@ -140,11 +140,11 @@ export function ProfileDecksTab({
           </select>
         </label>
         <div className="psl-deck-library-sort-group">
-          <label className="psl-vault-inline-select-label psl-deck-library-sort-control">
-            <span>Sort</span>
+          <label className="psl-profile-field">
+            <small aria-hidden="true">Sort</small>
+            <span aria-hidden="true">{SORT_OPTIONS.find((option) => option.value === sort)?.label}</span>
             <select
               aria-label="Sort"
-              className="select psl-vault-inline-select"
               onChange={(event) => setSort(event.target.value as DeckSort)}
               value={sort}
             >
@@ -246,13 +246,13 @@ export function ProfileDecksTab({
                           {deck.stats.gameWinRate ?? NO_VALUE}
                         </td>
                         <td className="psl-deck-library-table-number psl-profile-hide-phone">
-                          {deck.stats.lastPlayedAt ? formatRelativeTime(deck.stats.lastPlayedAt, appNow()) : NO_VALUE}
+                          {deck.stats.lastPlayedAt ? formatMatchMoment(deck.stats.lastPlayedAt, "date") : NO_VALUE}
                         </td>
                         <td className="psl-profile-go-cell">
                           <button
                             aria-expanded={open}
                             aria-label={`Matches with ${deck.name}`}
-                            className="button psl-button-icon psl-button-mini is-ghost"
+                            className="psl-profile-deck-toggle"
                             onClick={() =>
                               setToggled((current) => {
                                 const next = new Set(current);

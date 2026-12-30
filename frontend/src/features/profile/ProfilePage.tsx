@@ -30,7 +30,7 @@ import {
   updateProfile
 } from "../../api/profile";
 import { useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
-import { formatLogTime } from "../../app/formatTime";
+import { formatMatchTime } from "../../app/formatTime";
 import { appNow } from "../../app/sandboxClock";
 import { openViewerWindow } from "../../app/viewerWindows";
 import { hasPermission } from "../../auth/permissions";
@@ -208,24 +208,32 @@ export function ProfilePage() {
   // Set while the timezone or price currency form holds a value that isn't saved.
   const [isTimezoneUnsaved, setIsTimezoneUnsaved] = useState(false);
   const [isCurrencyUnsaved, setIsCurrencyUnsaved] = useState(false);
-  // An unsaved profile summary edit, a typed password or an unsaved setting warns before leaving (#361). The edit
-  // form and the password are kept by the page across tabs; leaving the Settings tab drops its two forms (#707).
+  // Leaving the Settings tab drops what its forms hold, the typed password too (#707): the leave warning asked first.
+  const [settingsTab, setSettingsTab] = useState(activeTab);
+  if (settingsTab !== activeTab) {
+    setSettingsTab(activeTab);
+    if (settingsTab === "settings") {
+      setCurrentPassword("");
+      setNewPassword("");
+      setPasswordChangeError(null);
+    }
+  }
+  // Leaving warns exactly when it drops typed changes (#361, #707): leaving the page drops them all, and leaving the
+  // Settings tab drops its forms. The profile edit sits in the band over every tab, so a tab switch keeps it.
   const isProfileSummaryDirty =
     isEditingProfileSummary &&
     profile !== null &&
     (draftUsername.trim() !== profile.username || (draftTitleId || null) !== (profile.selectedTitle?.id ?? null));
   const isPasswordTyped = currentPassword !== "" || newPassword !== "";
-  const isSettingUnsaved = isTimezoneUnsaved || isCurrencyUnsaved;
-  const unsavedSettingLabel = isTimezoneUnsaved ? "your timezone" : "your price currency";
+  const isSettingUnsaved = isPasswordTyped || isTimezoneUnsaved || isCurrencyUnsaved;
+  const unsavedSettingLabel = isPasswordTyped
+    ? "your password change"
+    : isTimezoneUnsaved
+      ? "your time zone"
+      : "your price currency";
   const leaveWarning = useUnsavedChangesWarning(
-    isProfileSummaryDirty || isPasswordTyped || isSettingUnsaved,
-    activeTab === "settings" && isSettingUnsaved
-      ? unsavedSettingLabel
-      : isProfileSummaryDirty
-        ? "your profile summary"
-        : isPasswordTyped
-          ? "your password change"
-          : unsavedSettingLabel,
+    isProfileSummaryDirty || isSettingUnsaved,
+    isSettingUnsaved ? unsavedSettingLabel : "your profile summary",
     undefined,
     (currentLocation, nextLocation) =>
       isSettingUnsaved &&
@@ -886,7 +894,9 @@ export function ProfilePage() {
             currentDeckId={currentSeason.seasonProgress?.currentDeck?.deckId ?? null}
             onSeasonFilter={(season) => setSearchParams(season ? { tab: "decks", season } : { tab: "decks" })}
             seasonFilter={seasonParam}
-            seasons={seasonOptions.map((option) => ({ id: option.id, name: option.title }))}
+            seasons={seasonOptions
+              .filter((option) => !option.isUpcoming)
+              .map((option) => ({ id: option.id, name: option.title }))}
           />
         ) : activeTab === "notifications" ? (
           <ProfileNotificationsPanel
@@ -938,13 +948,14 @@ export function ProfilePage() {
               <div className="psl-profile-column">
                 <DashboardLeaguePanel
                   insights={profile.leagueInsights}
+                  isPhone={isPhone}
                   leagueStats={profile.leagueStats}
                   playoffStats={profile.playoffStats}
                   spotlight={profile.deckSpotlight}
                 />
               </div>
               <div className="psl-profile-column">
-                <DashboardRecentFormPanel matches={profile.recentMatches} streak={profile.streak} />
+                <DashboardRecentFormPanel isPhone={isPhone} matches={profile.recentMatches} streak={profile.streak} />
                 <DashboardDeckSpotlightPanel setName={spotlightSetName} spotlight={profile.deckSpotlight} />
               </div>
             </div>
@@ -1143,8 +1154,8 @@ function TimezoneSettingsForm({
       ? (TIME_ZONE_OPTIONS.find((option) => option.value === draftTimezone)?.label ?? draftTimezone)
       : `your browser's time zone (${browserTimezone})`;
     confirmAction({
-      confirmLabel: "Save timezone",
-      message: `Save your timezone as ${draftLabel}?`,
+      confirmLabel: "Save time zone",
+      message: `Save your time zone as ${draftLabel}?`,
       run: async () => {
         setIsSaving(true);
         try {
@@ -1152,13 +1163,13 @@ function TimezoneSettingsForm({
           setDraftTimezone(updatedProfile.timezone ?? "");
           onSaved(updatedProfile);
         } catch (caught) {
-          throw new Error(safeProfileError(caught, "We could not save your timezone."));
+          throw new Error(safeProfileError(caught, "We could not save your time zone."));
         } finally {
           setIsSaving(false);
         }
       },
-      success: "Timezone saved.",
-      title: "Save timezone"
+      success: "Time zone saved.",
+      title: "Save time zone"
     });
   }
 
@@ -1168,7 +1179,7 @@ function TimezoneSettingsForm({
       <h3 className="psl-season-panel-title">Time zone</h3>
       <div className="field">
         <label className="label" htmlFor="profile-timezone">
-          Timezone
+          Time zone
         </label>
         <div className="control">
           <div className="select">
@@ -1189,7 +1200,7 @@ function TimezoneSettingsForm({
             </select>
           </div>
         </div>
-        <p className="help" id="profile-timezone-saved">
+        <p className="help psl-profile-saved" id="profile-timezone-saved">
           {savedTimezone
             ? `Saved: ${savedOption?.label ?? savedTimezone}`
             : `Saved: your browser's time zone (${browserTimezone} right now)`}
@@ -1198,7 +1209,7 @@ function TimezoneSettingsForm({
       </div>
       <div>
         <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
-          {isSaving ? "Saving timezone" : "Save timezone"}
+          {isSaving ? "Saving time zone" : "Save time zone"}
         </button>
       </div>
     </form>
@@ -1263,7 +1274,7 @@ function PriceCurrencySettingsForm({
           Price currency
         </label>
         <div className="control">
-          <div className="select">
+          <div className="select psl-profile-currency">
             <select
               aria-describedby="profile-price-currency-help"
               disabled={isSaving}
@@ -1345,10 +1356,11 @@ function ProfileNotificationsPanel({
       onInviteAction={onInviteAction}
     />
   ) : null;
-  // A phone opens the message under its row, so the row stays there after the Unread list drops it as read. It is
-  // only drawn: the list, and Load more's offset, go without it (#641).
+  // The picked message's row stays where it was after the Unread list drops it as read, highlighted, as the mockup
+  // keeps it; a phone opens the message under it. It is only drawn: the list, and Load more's offset, go without it
+  // (#641, #707).
   const rows =
-    isPhone && selectedNotification && !notifications.some((item) => item.id === selectedNotification.id)
+    selectedNotification && !notifications.some((item) => item.id === selectedNotification.id)
       ? [...notifications.slice(0, selectedIndex), selectedNotification, ...notifications.slice(selectedIndex)]
       : notifications;
   const emptyText =
@@ -1375,6 +1387,7 @@ function ProfileNotificationsPanel({
             <ul aria-label="Messages" className="psl-profile-notification-list">
               {rows.map((notification) => {
                 const isSelected = notification.id === selectedNotification?.id;
+                const row = notificationRow(notification, viewerId);
                 return (
                   <li key={notification.id}>
                     <button
@@ -1384,14 +1397,14 @@ function ProfileNotificationsPanel({
                       onClick={() => onSelectNotification(notification)}
                       type="button"
                     >
-                      {/* Who did what, the server's own sentence in full (it names the match from the reader's side),
-                          then the season and when (#697). */}
+                      {/* Who did what, then the season and when, in the mockup's two lines (#697, #707); the server's
+                          own sentence is in the message. */}
                       <NotificationItem
                         createdAt={notification.createdAt}
                         isUnread={notification.status === "unread"}
-                        lines={[notification.body, notification.seasonName]}
+                        lines={row.lines}
                         now={now}
-                        title={notificationPhrase(notification, viewerId)}
+                        title={row.title}
                       />
                     </button>
                     {isPhone && isSelected ? detail : null}
@@ -1399,9 +1412,11 @@ function ProfileNotificationsPanel({
                 );
               })}
             </ul>
-          ) : (
+          ) : null}
+          {/* Said also under a picked row that is drawn after the list dropped it. */}
+          {isLoading || notifications.length === 0 ? (
             <p className="psl-profile-notifications-empty">{emptyText}</p>
-          )}
+          ) : null}
           {!isLoading && hasMore ? (
             <div className="psl-profile-load-more">
               <button
@@ -1443,7 +1458,7 @@ function NotificationDetail({
         {notification.createdAt ? (
           <>
             {" · "}
-            <time dateTime={notification.createdAt}>{formatLogTime(notification.createdAt)}</time>
+            <time dateTime={notification.createdAt}>{formatMatchTime(notification.createdAt)}</time>
           </>
         ) : null}
       </small>
@@ -1494,10 +1509,13 @@ function isAnswerableInvite(notification: SeasonNotification): boolean {
   );
 }
 
-// "Friday Sealed – Match time"; an app-wide notice is just "PSL".
+// "Friday Sealed – Match time"; an app-wide notice is just "PSL". A kind that carries several events names its own
+// ("Season 4 – Match result confirmed"), by the stored title the phrases know it by.
 function notificationSubject(notification: SeasonNotification): string {
+  const entry = NOTIFICATION_PHRASES[notification.type];
+  const isTitledEvent = entry !== undefined && !Array.isArray(entry) && Object.hasOwn(entry, notification.title);
   // A type newer than this page keeps its own title.
-  const heading = NOTIFICATION_HEADINGS[notification.type] ?? notification.title;
+  const heading = isTitledEvent ? notification.title : (NOTIFICATION_HEADINGS[notification.type] ?? notification.title);
   return notification.type === "system" ? heading : `${notification.seasonName ?? "PSL"} – ${heading}`;
 }
 
@@ -1530,7 +1548,7 @@ const NOTIFICATION_PHRASES: Partial<Record<NotificationType, NotificationPhrase 
   },
   season_finalized: ["finalized the season", "The season was finalized"],
   season_settings_updated: ["changed the pack totals", "The pack totals changed"],
-  season_rules_updated: ["updated the rules", "The rules were updated"],
+  season_rules_updated: ["updated the rules", "Season rules were updated"],
   weekly_add_reopened: {
     "Weekly Add reopened": ["reopened your Weekly Add", "Your Weekly Add was reopened"],
     "Weekly Add closed": ["closed your Weekly Add", "Your Weekly Add was closed"]
@@ -1562,6 +1580,18 @@ function notificationPhrase(notification: SeasonNotification, viewerId: string):
   }
   const sender = notification.actorUserId !== null && notification.actorUserId === viewerId ? "You" : notification.actorName;
   return sender ? `${sender} ${phrase[0]}` : phrase[1];
+}
+
+// A list row's two lines (#707): what happened, then its season. An invite reads as the mockup's "You're invited to
+// Season 5", from whoever sent it.
+function notificationRow(notification: SeasonNotification, viewerId: string): { lines: (string | null)[]; title: string } {
+  if (notification.type === "season_invite") {
+    return {
+      lines: [`From ${notificationSender(notification)}`],
+      title: `You're invited to ${notification.seasonName ?? "a season"}`
+    };
+  }
+  return { lines: [notification.seasonName], title: notificationPhrase(notification, viewerId) };
 }
 
 // The sender's display name, else username, as the server names them; PSL when no one sent it.

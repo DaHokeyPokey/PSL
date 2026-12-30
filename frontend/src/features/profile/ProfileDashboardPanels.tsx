@@ -81,7 +81,7 @@ export function StandingValue({ standing }: { standing: string | null }) {
   const [place, field] = standing.split(" of ");
   return field ? (
     <>
-      {place} <small className="psl-profile-strip-unit">of {field}</small>
+      <b>{place}</b> <small className="psl-profile-strip-unit">of {field}</small>
     </>
   ) : (
     <>{standing}</>
@@ -236,17 +236,33 @@ function numberOrNone(value: number | null): string {
 // League with Insights (#707, D-264): finished seasons, so it can differ from Recent form, which counts this one too.
 export function DashboardLeaguePanel({
   insights,
+  isPhone = false,
   leagueStats,
   playoffStats,
   spotlight
 }: Pick<ProfileDetail, "leagueStats" | "playoffStats"> & {
   insights: ProfileLeagueInsights;
+  // A phone shows the mockup's short League: the career ring, the record and the best finish (frame 6).
+  isPhone?: boolean;
   spotlight: ProfileDeckSpotlight | null;
 }) {
   const careerMatches = leagueStats.careerWins + leagueStats.careerLosses;
   const playoffMatches = playoffStats.wins + playoffStats.losses;
+  const careerRecord = record(leagueStats.careerWins, leagueStats.careerLosses);
+  const bestFinish = leagueStats.bestRegularSeasonFinish ?? NO_VALUE;
+  const careerRows = isPhone
+    ? [
+        { label: "Career", value: careerRecord },
+        { label: "Best finish", value: bestFinish }
+      ]
+    : [
+        { label: "Career record", value: careerRecord },
+        { label: "Most wins in a season", value: careerMatches === 0 ? NO_VALUE : numberOrNone(leagueStats.mostWinsInASeason) },
+        { label: "Best regular season finish", value: bestFinish },
+        { label: "Longest win streak", value: careerMatches === 0 ? NO_VALUE : numberOrNone(leagueStats.longestWinStreak) }
+      ];
   return (
-    <ProfilePanel note="Finished seasons, playoffs included" title="League">
+    <ProfilePanel note={isPhone ? undefined : "Finished seasons, playoffs included"} title="League">
       <div className="psl-profile-ring-row">
         <WinRateRing
           caption="win rate"
@@ -254,38 +270,34 @@ export function DashboardLeaguePanel({
           matches={careerMatches}
           rate={leagueStats.careerWinRate}
         />
-        <SeasonInfoList
-          className="psl-profile-kv"
-          rows={[
-            { label: "Career record", value: record(leagueStats.careerWins, leagueStats.careerLosses) },
-            { label: "Most wins in a season", value: careerMatches === 0 ? NO_VALUE : numberOrNone(leagueStats.mostWinsInASeason) },
-            { label: "Best regular season finish", value: leagueStats.bestRegularSeasonFinish ?? NO_VALUE },
-            { label: "Longest win streak", value: careerMatches === 0 ? NO_VALUE : numberOrNone(leagueStats.longestWinStreak) }
-          ]}
-        />
+        <SeasonInfoList className="psl-profile-kv" rows={careerRows} />
       </div>
-      <div className="psl-profile-ring-row">
-        <WinRateRing
-          caption="playoffs"
-          label={`Playoff win rate ${playoffStats.winRate} with record ${playoffStats.wins}-${playoffStats.losses}`}
-          matches={playoffMatches}
-          rate={playoffStats.winRate}
-        />
-        <SeasonInfoList
-          className="psl-profile-kv"
-          rows={[
-            { label: "Playoff appearances", value: numberOrNone(playoffStats.appearances) },
-            { label: "Playoff record", value: record(playoffStats.wins, playoffStats.losses) },
-            { label: "Championships", value: numberOrNone(playoffStats.championships) },
-            // The server has sent it all along; nothing showed it before #707.
-            { label: "Best playoff finish", value: playoffStats.bestPlayoffFinish ?? NO_VALUE }
-          ]}
-        />
-      </div>
-      <div className="psl-profile-block">
-        <h3 className="psl-profile-block-title">Insights</h3>
-        <DashboardLeagueInsights insights={insights} spotlight={spotlight} />
-      </div>
+      {isPhone ? null : (
+        <>
+          <div className="psl-profile-ring-row">
+            <WinRateRing
+              caption="playoffs"
+              label={`Playoff win rate ${playoffStats.winRate} with record ${playoffStats.wins}-${playoffStats.losses}`}
+              matches={playoffMatches}
+              rate={playoffStats.winRate}
+            />
+            <SeasonInfoList
+              className="psl-profile-kv"
+              rows={[
+                { label: "Playoff appearances", value: numberOrNone(playoffStats.appearances) },
+                { label: "Playoff record", value: record(playoffStats.wins, playoffStats.losses) },
+                { label: "Championships", value: numberOrNone(playoffStats.championships) },
+                // The server has sent it all along; nothing showed it before #707.
+                { label: "Best playoff finish", value: playoffStats.bestPlayoffFinish ?? NO_VALUE }
+              ]}
+            />
+          </div>
+          <div className="psl-profile-block">
+            <h3 className="psl-profile-block-title">Insights</h3>
+            <DashboardLeagueInsights insights={insights} spotlight={spotlight} />
+          </div>
+        </>
+      )}
     </ProfilePanel>
   );
 }
@@ -335,9 +347,22 @@ export function DashboardLeagueInsights({
 }
 
 // The last 10 results with the streaks, then the latest matches; all seasons, playoffs included.
-export function DashboardRecentFormPanel({ matches, streak }: { matches: ProfileRecentMatch[]; streak: ProfileStreak }) {
+export function DashboardRecentFormPanel({
+  isPhone = false,
+  matches,
+  streak
+}: {
+  // A phone shows the results strip alone, with the current streak in the head (frame 6).
+  isPhone?: boolean;
+  matches: ProfileRecentMatch[];
+  streak: ProfileStreak;
+}) {
+  const currentStreak = streak.currentStreakResult ? `${streak.currentStreakResult}${streak.currentStreak}` : null;
   return (
-    <ProfilePanel note="All seasons, playoffs included" title="Recent form">
+    <ProfilePanel
+      note={isPhone ? (currentStreak ? `${currentStreak} current` : undefined) : "All seasons, playoffs included"}
+      title="Recent form"
+    >
       {streak.recentResults.length === 0 && matches.length === 0 ? (
         <ProfileEmpty>No counted matches yet.</ProfileEmpty>
       ) : (
@@ -355,25 +380,25 @@ export function DashboardRecentFormPanel({ matches, streak }: { matches: Profile
                   </li>
                 ))}
               </ol>
-              <dl className="psl-profile-streak-stats">
-                <div>
-                  <dt>current</dt>
-                  <dd>
-                    {streak.currentStreakResult ? `${streak.currentStreakResult}${streak.currentStreak}` : NO_VALUE}
-                  </dd>
-                </div>
-                <div>
-                  <dt>best win</dt>
-                  <dd>{streak.bestWinStreak}</dd>
-                </div>
-                <div>
-                  <dt>worst losing</dt>
-                  <dd>{streak.worstLosingStreak}</dd>
-                </div>
-              </dl>
+              {isPhone ? null : (
+                <dl className="psl-profile-streak-stats">
+                  <div>
+                    <dt>current</dt>
+                    <dd>{currentStreak ?? NO_VALUE}</dd>
+                  </div>
+                  <div>
+                    <dt>best win</dt>
+                    <dd>{streak.bestWinStreak}</dd>
+                  </div>
+                  <div>
+                    <dt>worst losing</dt>
+                    <dd>{streak.worstLosingStreak}</dd>
+                  </div>
+                </dl>
+              )}
             </div>
           ) : null}
-          {matches.length > 0 ? (
+          {!isPhone && matches.length > 0 ? (
             <div className="psl-season-table-wrap">
               <div className="table-container">
                 <table aria-label="Recent matches" className="table is-fullwidth psl-season-table is-tight psl-profile-table">

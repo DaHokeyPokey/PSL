@@ -24,7 +24,8 @@ export function DeckMatchesPanel({ matches, seasonId }: { matches: readonly Seas
             <li className="psl-deck-matches-row" key={match.matchId}>
               <span>{roundLabel(match)}</span>
               <span>vs {match.opponentDisplayName}</span>
-              <b className={match.won ? "psl-result-win" : "psl-result-loss"}>
+              {/* The mockup's .sub-rows b: the letter tells the result, in the text color. */}
+              <b>
                 {match.won ? "W" : "L"} {match.gameWins}-{match.gameLosses}
               </b>
               <CardGoLink
