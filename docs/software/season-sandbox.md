@@ -112,13 +112,13 @@ Pick the dates before you start. The example uses the default start date for a d
 | Week starts on | Saturday (the default); the season must start on this day | |
 | Regular season end date | Start + 48 days (seven weeks less a day) | 2027-01-15 |
 | Playoff start date | Start + 56 days (a week after the end) | 2027-01-23 |
-| Playoff end date | Playoff start + 15 days | 2027-02-07 |
+| Playoff end date | Playoff start + 20 days | 2027-02-12 |
 
 Why these dates:
 
 - A season needs as many weeks as the schedule has rounds: players − 1 for an even count, or the player count for an odd one (each round has a bye). In a week with no round, Complete this week stops with "Generate and publish the regular-season schedule, then complete this week." Rounds after the end date are never played.
 - The gap before the playoffs gives the toolbar a **Regular season over** jump. With the form's default playoff start (the day after the regular season ends), the last regular week lands on Playoffs start instead. That still works: you generate and publish the bracket there.
-- Every player makes the playoffs, so eight players make three weekly rounds: the quarterfinals on the playoff start date, the semifinals and 5th-place semifinals a week later, and the final and placement matches a week after that. An odd count adds a play-in week first. The backend's own playoff end date is the last round plus one day, so enter that. An end date before the final's day ends the playoffs early; generating the bracket moves a too-early end date later.
+- Every player makes the playoffs, so eight players make three weekly rounds: the quarterfinals on the playoff start date, the semifinals and 5th-place semifinals a week later, and the final and placement matches a week after that. An odd count adds a play-in week first. The finalists may play on any of the final round's seven days, so the backend's own playoff end date is the last of them (the last round's start + 6 days); enter that. An end date before it ends the playoffs while the final can still be played; generating the bracket moves a too-early end date later.
 
 ### Create and publish the season
 
