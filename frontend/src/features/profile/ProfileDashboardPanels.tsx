@@ -1,145 +1,305 @@
+import { type CSSProperties, type ReactNode, useId } from "react";
 import { Link } from "react-router-dom";
 
 import type { SeasonDeckStats } from "../../api/decks";
-import { countLabel, formatCount } from "../../app/formatCount";
 import type {
+  ProfileCurrentSeason,
+  ProfileDeckRecord,
   ProfileDeckSpotlight,
+  ProfileDetail,
   ProfileLeagueInsights,
   ProfileRecentMatch,
-  ProfileSeasonHistoryRow,
   ProfileSeasonMatch,
-  ProfileSeasonProgress,
-  ProfileSeasonTrendPoint,
   ProfileStreak,
   ProfileVaultSummary
 } from "../../api/profile";
+import { countLabel, formatCount } from "../../app/formatCount";
+import { formatNearbyDate } from "../../app/formatTime";
+import { playerName } from "../../app/playerName";
+import { todayDateString } from "../../app/sandboxClock";
+import { CardGoLink } from "../../components/CardGoLink";
 import { ResultDeckCurrentName } from "../results/ResultDeckName";
 import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
+import { SeasonInfoList } from "../seasons/SeasonInfoList";
 import { COLOR_LABELS } from "../vault/DeckBoxCard";
 import { CardImage, vaultCardArtUri } from "../vault/VaultCardPresentation";
 
-const NO_VALUE = "—";
+export const NO_VALUE = "—";
 const VAULT_VALUE_NOT_AVAILABLE = "Not available";
 
-export function DashboardMetricSectionHeader({ id, title }: { id: string; title: string }) {
+// The Season and Decks tabs' addresses, for the Dashboard's links to them (#707, AID-912).
+export const SEASON_TAB_PATH = "/profile?tab=season";
+export const DECKS_TAB_PATH = "/profile?tab=decks";
+
+// A panel in the mockups' look: its title over a divider, with a note or a link at the end (#707).
+export function ProfilePanel({
+  action,
+  children,
+  className,
+  note,
+  title
+}: {
+  action?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  note?: ReactNode;
+  title: string;
+}) {
+  const headingId = useId();
   return (
-    <div className="psl-profile-section-header">
-      <div className="psl-profile-section-title-group">
-        <h2 id={id}>{title}</h2>
+    <section
+      aria-labelledby={headingId}
+      className={className ? `box psl-season-panel ${className}` : "box psl-season-panel"}
+    >
+      <div className="psl-season-panel-head">
+        <h2 className="psl-season-panel-title" id={headingId}>
+          {title}
+        </h2>
+        {note ? <small className="psl-season-panel-note">{note}</small> : null}
+        {action ? <span className="psl-season-panel-action">{action}</span> : null}
       </div>
-    </div>
+      {children}
+    </section>
   );
 }
 
-export function LeagueStat({ label, value }: { label: string; value: string }) {
+export function ProfileEmpty({ children }: { children: ReactNode }) {
+  return <p className="psl-profile-empty">{children}</p>;
+}
+
+// "W 2-1" in green, "L Forfeit" in red: a result's own color, the mockups' .res-w and .res-l.
+export function ResultText({ children, won }: { children: ReactNode; won: boolean | null }) {
   return (
-    <div className="psl-profile-league-stat">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
-    </div>
+    <span className={won === null ? "psl-result-none" : won ? "psl-result-win" : "psl-result-loss"}>{children}</span>
   );
 }
 
-function DashboardEmpty({ children }: { children: string }) {
-  return <p className="psl-profile-league-insights-empty">{children}</p>;
-}
-
-export function DashboardVaultSummaryPanel({ summary }: { summary: ProfileVaultSummary }) {
-  return (
-    <div className="psl-profile-panel-section">
-      <DashboardMetricSectionHeader id="dashboard-vault-summary-heading" title="Vault Summary" />
-      {summary.cardsAvailable === 0 && summary.decksCreated === 0 ? (
-        <DashboardEmpty>Your Vault has no cards or decks yet.</DashboardEmpty>
-      ) : (
-        <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
-          <LeagueStat label="Cards Available" value={formatCount(summary.cardsAvailable)} />
-          <LeagueStat label="Unique Printings" value={formatCount(summary.uniquePrintings)} />
-          <LeagueStat label="Decks Created" value={formatCount(summary.decksCreated)} />
-          {/* The backend does not price cards yet. */}
-          {summary.totalVaultValueDisplay !== VAULT_VALUE_NOT_AVAILABLE ? (
-            <LeagueStat label="Total Vault Value" value={summary.totalVaultValueDisplay} />
-          ) : null}
-        </dl>
-      )}
-    </div>
+// "4th of 9": the place bold and the field muted beside it.
+export function StandingValue({ standing }: { standing: string | null }) {
+  if (!standing) {
+    return <>{NO_VALUE}</>;
+  }
+  const [place, field] = standing.split(" of ");
+  return field ? (
+    <>
+      <b>{place}</b> <small className="psl-profile-strip-unit">of {field}</small>
+    </>
+  ) : (
+    <>{standing}</>
   );
 }
 
-export function DashboardStreakPanel({ streak }: { streak: ProfileStreak }) {
+// The Dashboard's one line about the season (#707, D-263): the current season, standing, record and this week's match,
+// or the season the player waits for, or none.
+export function DashboardSummaryRow({ summary }: { summary: ProfileCurrentSeason }) {
+  const headingId = useId();
+  const seasonName = [summary.seasonName, summary.allowedSet?.name].filter(Boolean).join(" · ");
+  const separator = (
+    <span aria-hidden="true" className="psl-profile-sep">
+      ·
+    </span>
+  );
+  let facts: ReactNode;
+  if (summary.state === "upcoming" && summary.seasonName) {
+    facts = (
+      <>
+        {separator}
+        <span>
+          {summary.startDate ? `Starts ${formatNearbyDate(summary.startDate, todayDateString())}` : "Start date not set"}
+        </span>
+      </>
+    );
+  } else if (
+    summary.state === "current" &&
+    summary.seasonName &&
+    // A player in the season: their progress, or at least this week's pairing.
+    (summary.seasonProgress || summary.opponent || summary.hasBye)
+  ) {
+    facts = (
+      <>
+        {separator}
+        <span>
+          <StandingValue standing={summary.currentStanding} />
+        </span>
+        {separator}
+        <b>{summary.currentRecord ?? "0-0"}</b>
+        {separator}
+        <span>
+          <ThisWeek summary={summary} />
+        </span>
+      </>
+    );
+  } else if (summary.state === "current" && summary.seasonName) {
+    // A season the player only oversees, such as an admin's "Admin access.".
+    facts = summary.message ? (
+      <>
+        {separator}
+        <span>{summary.message}</span>
+      </>
+    ) : null;
+  }
   return (
-    <div className="psl-profile-panel-section">
-      <DashboardMetricSectionHeader id="dashboard-streak-heading" title="Recent Form" />
-      {streak.recentResults.length === 0 ? (
-        <DashboardEmpty>No counted matches yet.</DashboardEmpty>
+    <section
+      aria-label={facts === undefined ? "Season" : undefined}
+      aria-labelledby={facts === undefined ? undefined : headingId}
+      className="box psl-profile-summary-row"
+    >
+      {facts === undefined ? (
+        <span className="psl-profile-muted">Not in a season right now</span>
       ) : (
         <>
-          <ol aria-label="Last 10 results, oldest to newest" className="psl-profile-streak-strip">
-            {streak.recentResults.map((result, index) => (
-              <li
-                className={`psl-profile-streak-chip ${result === "W" ? "is-win" : "is-loss"}`}
-                key={index}
-                title={result === "W" ? "Win" : "Loss"}
-              >
-                {result}
-              </li>
-            ))}
-          </ol>
-          <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
-            <LeagueStat
-              label="Current Streak"
-              value={
-                streak.currentStreakResult
-                  ? `${streak.currentStreakResult}${streak.currentStreak}`
-                  : NO_VALUE
-              }
-            />
-            <LeagueStat label="Best Win Streak" value={String(streak.bestWinStreak)} />
-            <LeagueStat label="Worst Losing Streak" value={String(streak.worstLosingStreak)} />
-          </dl>
-          <p className="psl-profile-dashboard-note">All seasons, playoffs included.</p>
+          <h2 className="psl-season-panel-title" id={headingId}>
+            {seasonName}
+          </h2>
+          {facts}
         </>
       )}
+      <CardGoLink className="psl-profile-summary-link" to={SEASON_TAB_PATH}>
+        Season details
+      </CardGoLink>
+    </section>
+  );
+}
+
+// "W 2-1", "L Forfeit", "No result yet"; a bye has none.
+export function seasonMatchResult(match: ProfileSeasonMatch): string {
+  if (match.result === null) {
+    return match.isBye ? "" : "No result yet";
+  }
+  // A forfeit plays no games.
+  return `${match.result} ${match.isForfeit ? "Forfeit" : `${match.gameWins}-${match.gameLosses}`}`;
+}
+
+// This week's opponent and the match's result; it stays after the match is played (#708).
+export function thisWeekMatch({ opponent, seasonProgress }: ProfileCurrentSeason) {
+  return opponent ? (seasonProgress?.matches.find((candidate) => candidate.matchId === opponent.matchId) ?? null) : null;
+}
+
+function ThisWeek({ summary }: { summary: ProfileCurrentSeason }) {
+  if (!summary.opponent) {
+    return <>{summary.hasBye ? "Bye this week" : "This week: Not available"}</>;
+  }
+  const match = thisWeekMatch(summary);
+  return (
+    <>
+      This week vs {playerName(summary.opponent)}
+      {match ? (
+        <>
+          {": "}
+          <ResultText won={match.result === null ? null : match.result === "W"}>{seasonMatchResult(match)}</ResultText>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function ringStyle(winRate: string): CSSProperties {
+  return { "--psl-win-rate": winRate } as CSSProperties;
+}
+
+// A win-rate ring; with no matches it is neutral and says so, with no "0%" (#681).
+export function WinRateRing({
+  caption,
+  label,
+  matches,
+  rate
+}: {
+  caption: string;
+  label: string;
+  matches: number;
+  rate: string;
+}) {
+  if (matches === 0) {
+    return (
+      <div aria-label={`${label}: no matches yet`} className="psl-profile-ring is-empty" role="img">
+        <span>No matches yet</span>
+      </div>
+    );
+  }
+  return (
+    <div aria-label={label} className="psl-profile-ring" role="img" style={ringStyle(rate)}>
+      <span>
+        {rate}
+        <small>{caption}</small>
+      </span>
     </div>
   );
 }
 
-export function DashboardRecentMatchesPanel({ matches }: { matches: ProfileRecentMatch[] }) {
+function record(wins: number, losses: number): string {
+  return wins + losses === 0 ? NO_VALUE : `${wins}W - ${losses}L`;
+}
+
+function numberOrNone(value: number | null): string {
+  return value === null ? NO_VALUE : String(value);
+}
+
+// League with Insights (#707, D-264): finished seasons, so it can differ from Recent form, which counts this one too.
+export function DashboardLeaguePanel({
+  insights,
+  isPhone = false,
+  leagueStats,
+  playoffStats,
+  spotlight
+}: Pick<ProfileDetail, "leagueStats" | "playoffStats"> & {
+  insights: ProfileLeagueInsights;
+  // A phone shows the mockup's short League: the career ring, the record and the best finish (frame 6).
+  isPhone?: boolean;
+  spotlight: ProfileDeckSpotlight | null;
+}) {
+  const careerMatches = leagueStats.careerWins + leagueStats.careerLosses;
+  const playoffMatches = playoffStats.wins + playoffStats.losses;
+  const careerRecord = record(leagueStats.careerWins, leagueStats.careerLosses);
+  const bestFinish = leagueStats.bestRegularSeasonFinish ?? NO_VALUE;
+  const careerRows = isPhone
+    ? [
+        { label: "Career", value: careerRecord },
+        { label: "Best finish", value: bestFinish }
+      ]
+    : [
+        { label: "Career record", value: careerRecord },
+        { label: "Most wins in a season", value: careerMatches === 0 ? NO_VALUE : numberOrNone(leagueStats.mostWinsInASeason) },
+        { label: "Best regular season finish", value: bestFinish },
+        { label: "Longest win streak", value: careerMatches === 0 ? NO_VALUE : numberOrNone(leagueStats.longestWinStreak) }
+      ];
   return (
-    <div className="psl-profile-panel-section">
-      <DashboardMetricSectionHeader id="dashboard-recent-matches-heading" title="Recent Matches" />
-      {matches.length === 0 ? (
-        <DashboardEmpty>No counted matches yet.</DashboardEmpty>
-      ) : (
-        <ol className="psl-profile-recent-matches">
-          {matches.map((match) => (
-            <li key={match.matchId}>
-              <Link
-                className="psl-profile-recent-match"
-                to={`/seasons/${match.seasonId}/matches/${match.matchId}`}
-              >
-                <span className="psl-profile-recent-match-round">
-                  {match.seasonName} · {formatScheduleWeekLabel(match.roundLabel)}
-                </span>
-                <span className="psl-profile-recent-match-opponent">
-                  vs {match.opponentDisplayName}
-                </span>
-                <span
-                  className={`psl-profile-recent-match-result ${match.won ? "is-win" : "is-loss"}`}
-                >
-                  {match.won ? "W" : "L"}{" "}
-                  {/* A forfeit plays no games. */}
-                  {match.isForfeit ? "Forfeit" : `${match.gameWins}-${match.gameLosses}`}
-                </span>
-                <span className="psl-profile-recent-match-deck">
-                  {match.deckName ?? "No deck"}
-                  <ResultDeckCurrentName currentName={match.currentDeckName} name={match.deckName} />
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ol>
+    <ProfilePanel note={isPhone ? undefined : "Finished seasons, playoffs included"} title="League">
+      <div className="psl-profile-ring-row">
+        <WinRateRing
+          caption="win rate"
+          label={`Career win rate ${leagueStats.careerWinRate} with ${countLabel(leagueStats.careerWins, "win")} and ${countLabel(leagueStats.careerLosses, "loss", "losses")}`}
+          matches={careerMatches}
+          rate={leagueStats.careerWinRate}
+        />
+        <SeasonInfoList className="psl-profile-kv" rows={careerRows} />
+      </div>
+      {isPhone ? null : (
+        <>
+          <div className="psl-profile-ring-row">
+            <WinRateRing
+              caption="playoffs"
+              label={`Playoff win rate ${playoffStats.winRate} with record ${playoffStats.wins}-${playoffStats.losses}`}
+              matches={playoffMatches}
+              rate={playoffStats.winRate}
+            />
+            <SeasonInfoList
+              className="psl-profile-kv"
+              rows={[
+                { label: "Playoff appearances", value: numberOrNone(playoffStats.appearances) },
+                { label: "Playoff record", value: record(playoffStats.wins, playoffStats.losses) },
+                { label: "Championships", value: numberOrNone(playoffStats.championships) },
+                // The server has sent it all along; nothing showed it before #707.
+                { label: "Best playoff finish", value: playoffStats.bestPlayoffFinish ?? NO_VALUE }
+              ]}
+            />
+          </div>
+          <div className="psl-profile-block">
+            <h3 className="psl-profile-block-title">Insights</h3>
+            <DashboardLeagueInsights insights={insights} spotlight={spotlight} />
+          </div>
+        </>
       )}
-    </div>
+    </ProfilePanel>
   );
 }
 
@@ -159,353 +319,220 @@ export function DashboardLeagueInsights({
   // The spotlight deck is the most-played deck.
   spotlight: ProfileDeckSpotlight | null;
 }) {
-  if (
-    !spotlight &&
-    !insights.mostPlayedColor &&
-    !insights.toughestOpponent &&
-    !insights.sweepRate
-  ) {
-    return (
-      <div className="psl-profile-league-insights-panel">
-        <DashboardEmpty>Insights appear after your first counted matches.</DashboardEmpty>
-      </div>
-    );
+  if (!spotlight && !insights.mostPlayedColor && !insights.toughestOpponent && !insights.sweepRate) {
+    return <ProfileEmpty>Insights appear after your first counted matches.</ProfileEmpty>;
   }
-
   const opponent = insights.toughestOpponent;
   return (
-    <dl className="psl-profile-league-stat-list psl-profile-league-insights-panel">
-      <LeagueStat
-        label="Most-Played Deck"
-        value={
-          spotlight
-            ? `${spotlight.name ?? "Unnamed deck"} · ${matchCount(spotlight.stats.matchesPlayed)}`
-            : NO_VALUE
-        }
-      />
-      <LeagueStat
-        label="Most-Played Color"
-        value={
-          insights.mostPlayedColor
+    <SeasonInfoList
+      className="psl-profile-kv"
+      rows={[
+        {
+          label: "Most-played deck",
+          value: spotlight ? `${spotlight.name ?? "Unnamed deck"} · ${matchCount(spotlight.stats.matchesPlayed)}` : NO_VALUE
+        },
+        {
+          label: "Most-played color",
+          value: insights.mostPlayedColor
             ? `${colorLabel(insights.mostPlayedColor)} · ${matchCount(insights.mostPlayedColorMatches)}`
             : NO_VALUE
+        },
+        { label: "Toughest opponent", value: opponent ? `${opponent.displayName} · ${opponent.wins}-${opponent.losses}` : NO_VALUE },
+        {
+          label: "2-0 sweep rate",
+          value: insights.sweepRate ? `${insights.sweepRate} · ${insights.sweeps} of ${insights.sweepMatches}` : NO_VALUE
         }
-      />
-      <LeagueStat
-        label="Toughest Opponent"
-        value={opponent ? `${opponent.displayName} · ${opponent.wins}-${opponent.losses}` : NO_VALUE}
-      />
-      <LeagueStat
-        label="2-0 Sweep Rate"
-        value={
-          insights.sweepRate
-            ? `${insights.sweepRate} · ${insights.sweeps} of ${insights.sweepMatches}`
-            : NO_VALUE
-        }
-      />
-    </dl>
+      ]}
+    />
   );
 }
 
-// A season deck's record (#253): match win rate first, game win rate next to it.
-function DeckRecordStats({ stats }: { stats: SeasonDeckStats }) {
-  return (
-    <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
-      <LeagueStat label="Record" value={`${stats.matchWins}W - ${stats.matchLosses}L`} />
-      <LeagueStat label="Match Win Rate" value={stats.matchWinRate ?? NO_VALUE} />
-      <LeagueStat label="Game Win Rate" value={stats.gameWinRate ?? NO_VALUE} />
-    </dl>
-  );
-}
-
-export function DashboardDeckSpotlightPanel({ spotlight }: { spotlight: ProfileDeckSpotlight | null }) {
-  const spotlightCard = spotlight?.representativeCard ?? null;
-  const imageUrl = spotlightCard ? vaultCardArtUri(spotlightCard.imageUris) : null;
-
-  return (
-    <div className="psl-profile-panel-section">
-      <DashboardMetricSectionHeader id="dashboard-deck-spotlight-heading" title="Deck Spotlight" />
-      {spotlight ? (
-        <div className="psl-profile-deck-spotlight">
-          {spotlightCard && imageUrl ? (
-            // The spotlight's card has no mana cost, so a failed picture shows the name alone (#683).
-            <CardImage
-              alt={spotlightCard.name}
-              className="psl-profile-deck-spotlight-art"
-              loading="lazy"
-              name={spotlightCard.name}
-              src={imageUrl}
-            />
-          ) : (
-            <span className="psl-profile-deck-spotlight-art is-empty">No representative art</span>
-          )}
-          <div className="psl-profile-current-season-details">
-            <div className="psl-profile-current-season-heading">
-              <h3>{spotlight.name ?? "Unnamed deck"}</h3>
-              {spotlight.seasonName ? <span>{spotlight.seasonName}</span> : null}
-            </div>
-            <DeckRecordStats stats={spotlight.stats} />
-          </div>
-        </div>
-      ) : (
-        <DashboardEmpty>No season deck has a counted match yet.</DashboardEmpty>
-      )}
-    </div>
-  );
-}
-
-const CHART_WIDTH = 320;
-const CHART_HEIGHT = 160;
-const CHART_LEFT = 40;
-const CHART_RIGHT = 12;
-const CHART_TOP = 12;
-const CHART_BOTTOM = 12;
-const CHART_TICKS = [100, 50, 0];
-
-interface WinRatePoint {
-  key: string;
-  matchWins: number;
-  matchLosses: number;
-  // The point's hover tooltip.
-  title: string;
-}
-
-// Hand-rolled SVG (AID-169): match win rate on a 0 to 100% axis, oldest point first.
-function WinRateChart({ label, points }: { label: string; points: WinRatePoint[] }) {
-  const plotWidth = CHART_WIDTH - CHART_LEFT - CHART_RIGHT;
-  const plotHeight = CHART_HEIGHT - CHART_TOP - CHART_BOTTOM;
-  const y = (percent: number) => CHART_TOP + ((100 - percent) / 100) * plotHeight;
-  const placed = points.map((point, index) => ({
-    point,
-    x:
-      points.length === 1
-        ? CHART_LEFT + plotWidth / 2
-        : CHART_LEFT + (index / (points.length - 1)) * plotWidth,
-    y: y((point.matchWins / (point.matchWins + point.matchLosses)) * 100)
-  }));
-
-  return (
-    <svg
-      aria-label={label}
-      className="psl-profile-trend-chart"
-      role="img"
-      viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-    >
-      {CHART_TICKS.map((tick) => (
-        <g key={tick}>
-          <line
-            className="psl-profile-trend-grid"
-            x1={CHART_LEFT}
-            x2={CHART_WIDTH - CHART_RIGHT}
-            y1={y(tick)}
-            y2={y(tick)}
-          />
-          <text className="psl-profile-trend-tick" x={CHART_LEFT - 6} y={y(tick)}>
-            {tick}%
-          </text>
-        </g>
-      ))}
-      {placed.length > 1 ? (
-        <polyline
-          className="psl-profile-trend-line"
-          points={placed.map((place) => `${place.x},${place.y}`).join(" ")}
-        />
-      ) : null}
-      {placed.map((place) => (
-        <g key={place.point.key}>
-          <circle className="psl-profile-trend-point" cx={place.x} cy={place.y} r={4} />
-          {/* A larger invisible target carries the hover tooltip. */}
-          <circle className="psl-profile-trend-hit" cx={place.x} cy={place.y} r={12}>
-            <title>{place.point.title}</title>
-          </circle>
-        </g>
-      ))}
-    </svg>
-  );
-}
-
-// The season history table below is its data table.
-export function DashboardWinRateTrend({ history }: { history: ProfileSeasonHistoryRow[] }) {
-  const seasons = history.filter((row) => row.matchWins + row.matchLosses > 0);
-
-  return (
-    <div className="psl-profile-panel-section">
-      <DashboardMetricSectionHeader id="dashboard-win-rate-trend-heading" title="Win Rate By Season" />
-      {seasons.length === 0 ? (
-        <DashboardEmpty>No finished seasons yet.</DashboardEmpty>
-      ) : (
-        <WinRateChart
-          label={`Match win rate by season, oldest first: ${seasons
-            .map((row) => `${row.seasonName} ${row.matchWinRate ?? NO_VALUE}`)
-            .join(", ")}`}
-          points={seasons.map((row) => ({
-            key: row.seasonId,
-            matchWins: row.matchWins,
-            matchLosses: row.matchLosses,
-            title: `${row.seasonName}: ${row.matchWinRate ?? NO_VALUE}`
-          }))}
-        />
-      )}
-    </div>
-  );
-}
-
-export function seasonMatchResult(match: ProfileSeasonMatch): string {
-  if (match.result === null) {
-    return match.isBye ? "" : "No result yet";
-  }
-  // A forfeit plays no games.
-  return `${match.result} ${match.isForfeit ? "Forfeit" : `${match.gameWins}-${match.gameLosses}`}`;
-}
-
-function weekScore(point: ProfileSeasonTrendPoint): string {
-  return point.isForfeit ? "Forfeit" : `${point.gameWins}-${point.gameLosses}`;
-}
-
-// The player's current season so far, shown under the current season panel (#261).
-export function DashboardSeasonProgress({
-  progress,
-  seasonId
+// The last 10 results with the streaks, then the latest matches; all seasons, playoffs included.
+export function DashboardRecentFormPanel({
+  isPhone = false,
+  matches,
+  streak
 }: {
-  progress: ProfileSeasonProgress;
-  seasonId: string;
+  // A phone shows the results strip alone, with the current streak in the head (frame 6).
+  isPhone?: boolean;
+  matches: ProfileRecentMatch[];
+  streak: ProfileStreak;
 }) {
-  const deck = progress.currentDeck;
-  const pool = progress.poolProgress;
-
+  const currentStreak = streak.currentStreakResult ? `${streak.currentStreakResult}${streak.currentStreak}` : null;
   return (
-    <>
-      <div className="psl-profile-panel-section">
-        <DashboardMetricSectionHeader
-          id="dashboard-season-matches-heading"
-          title="This Season's Matches"
-        />
-        {progress.matches.length === 0 ? (
-          <DashboardEmpty>No matches scheduled yet.</DashboardEmpty>
-        ) : (
-          <ol aria-labelledby="dashboard-season-matches-heading" className="psl-profile-recent-matches">
-            {progress.matches.map((match) => {
-              const row = (
-                <>
-                  <span className="psl-profile-recent-match-round">{formatScheduleWeekLabel(match.roundLabel)}</span>
-                  <span className="psl-profile-recent-match-opponent">
-                    {match.isBye ? "Bye" : `vs ${match.opponentDisplayName}`}
-                  </span>
-                  <span className="psl-profile-recent-match-result">{seasonMatchResult(match)}</span>
-                  <span className="psl-profile-recent-match-deck">
-                    {match.result ? (
-                      <>
-                        {match.deckName ?? "No deck"}
-                        <ResultDeckCurrentName currentName={match.currentDeckName} name={match.deckName} />
-                      </>
-                    ) : null}
-                  </span>
-                </>
-              );
-              return (
-                <li key={match.matchId}>
-                  {/* A bye has no match page. */}
-                  {match.isBye ? (
-                    <div className="psl-profile-recent-match">{row}</div>
-                  ) : (
-                    <Link
-                      className="psl-profile-recent-match"
-                      to={`/seasons/${seasonId}/matches/${match.matchId}`}
-                    >
-                      {row}
-                    </Link>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-        )}
-      </div>
-      <div className="psl-profile-panel-section">
-        <DashboardMetricSectionHeader id="dashboard-season-form-heading" title="Season Form" />
-        <dl className="psl-profile-league-stat-list psl-profile-dashboard-tile-list">
-          <LeagueStat
-            label="Season Streak"
-            value={
-              progress.currentStreakResult
-                ? `${progress.currentStreakResult}${progress.currentStreak}`
-                : NO_VALUE
-            }
-          />
-          <LeagueStat
-            label="Pool Progress"
-            value={pool ? `${formatCount(pool.ownedCardNames)} of ${countLabel(pool.totalCardNames, "card")}` : NO_VALUE}
-          />
-        </dl>
-        {progress.trend.length === 0 ? (
-          <DashboardEmpty>No played weeks yet.</DashboardEmpty>
-        ) : (
-          <WinRateChart
-            label={`Match win rate by week, oldest first: ${progress.trend
-              .map((point) => `${formatScheduleWeekLabel(point.roundLabel)} ${point.matchWinRate} (${weekScore(point)})`)
-              .join(", ")}`}
-            points={progress.trend.map((point) => ({
-              key: `${point.isPlayoff ? "playoff" : "regular"}-${point.roundLabel}`,
-              matchWins: point.matchWins,
-              matchLosses: point.matchLosses,
-              title: `${formatScheduleWeekLabel(point.roundLabel)}: ${point.matchWinRate} · ${weekScore(point)}`
-            }))}
-          />
-        )}
-      </div>
-      <div className="psl-profile-panel-section">
-        <DashboardMetricSectionHeader id="dashboard-current-deck-heading" title="Current Deck" />
-        {deck ? (
-          <div className="psl-profile-current-season-details">
-            <div className="psl-profile-current-season-heading">
-              <h3>{deck.name}</h3>
+    <ProfilePanel
+      note={isPhone ? (currentStreak ? `${currentStreak} current` : undefined) : "All seasons, playoffs included"}
+      title="Recent form"
+    >
+      {streak.recentResults.length === 0 && matches.length === 0 ? (
+        <ProfileEmpty>No counted matches yet.</ProfileEmpty>
+      ) : (
+        <>
+          {streak.recentResults.length > 0 ? (
+            <div className="psl-profile-block psl-profile-form-row">
+              <ol aria-label="Last 10 results, oldest to newest" className="psl-profile-streak-strip">
+                {streak.recentResults.map((result, index) => (
+                  <li
+                    className={`psl-profile-streak-chip ${result === "W" ? "is-win" : "is-loss"}`}
+                    key={index}
+                    title={result === "W" ? "Win" : "Loss"}
+                  >
+                    {result}
+                  </li>
+                ))}
+              </ol>
+              {isPhone ? null : (
+                <dl className="psl-profile-streak-stats">
+                  <div>
+                    <dt>current</dt>
+                    <dd>{currentStreak ?? NO_VALUE}</dd>
+                  </div>
+                  <div>
+                    <dt>best win</dt>
+                    <dd>{streak.bestWinStreak}</dd>
+                  </div>
+                  <div>
+                    <dt>worst losing</dt>
+                    <dd>{streak.worstLosingStreak}</dd>
+                  </div>
+                </dl>
+              )}
             </div>
-            <DeckRecordStats stats={deck.stats} />
-          </div>
-        ) : (
-          <DashboardEmpty>Shown when your latest submitted result names a deck.</DashboardEmpty>
-        )}
-      </div>
-    </>
+          ) : null}
+          {!isPhone && matches.length > 0 ? (
+            <div className="psl-season-table-wrap">
+              <div className="table-container">
+                <table aria-label="Recent matches" className="table is-fullwidth psl-season-table is-tight psl-profile-table">
+                  <tbody>
+                    {matches.map((match) => {
+                      const round = `${match.seasonName} · ${formatScheduleWeekLabel(match.roundLabel)}`;
+                      return (
+                        <tr key={match.matchId}>
+                          <td className="psl-profile-muted">{round}</td>
+                          <td>vs {match.opponentDisplayName}</td>
+                          <td>
+                            {/* A forfeit plays no games. */}
+                            <ResultText won={match.won}>
+                              {match.won ? "W" : "L"} {match.isForfeit ? "Forfeit" : `${match.gameWins}-${match.gameLosses}`}
+                            </ResultText>
+                          </td>
+                          <td className="psl-profile-muted psl-profile-recent-match-deck">
+                            {match.deckName ?? "No deck"}
+                            <ResultDeckCurrentName currentName={match.currentDeckName} name={match.deckName} />
+                          </td>
+                          <td className="psl-profile-go-cell">
+                            <Link
+                              aria-label={`Match details: ${round} vs ${match.opponentDisplayName}`}
+                              className="psl-card-go-link"
+                              to={`/seasons/${encodeURIComponent(match.seasonId)}/matches/${encodeURIComponent(match.matchId)}`}
+                            >
+                              ›
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
+    </ProfilePanel>
   );
 }
 
-export function DashboardSeasonHistoryPanel({ history }: { history: ProfileSeasonHistoryRow[] }) {
+// "7W - 3L · match win rate 70% · game win rate 61%": a season deck's record (#253).
+export function deckRecordLine(stats: SeasonDeckStats, long = true): string {
+  return [
+    `${stats.matchWins}W - ${stats.matchLosses}L`,
+    `${long ? "match win rate" : "match"} ${stats.matchWinRate ?? NO_VALUE}`,
+    `${long ? "game win rate" : "games"} ${stats.gameWinRate ?? NO_VALUE}`
+  ].join(" · ");
+}
+
+// A deck's cover: its card's art, else the card's name in a frame (#683), else none.
+export function DeckCover({
+  card,
+  className = "psl-profile-deck-cover"
+}: {
+  card: ProfileDeckSpotlight["representativeCard"];
+  className?: string;
+}) {
+  const imageUrl = card ? vaultCardArtUri(card.imageUris) : null;
+  return card && imageUrl ? (
+    <CardImage alt={card.name} className={className} loading="lazy" name={card.name} src={imageUrl} />
+  ) : (
+    <span className={`${className} is-empty`}>No representative art</span>
+  );
+}
+
+// One deck record's own key. A deleted deck has no id, and two deleted ones can share a season and a name, so it goes
+// by one of its matches, which no other record holds (#707).
+export function deckRecordKey(deck: ProfileDeckRecord): string {
+  return deck.deckId ?? deck.matches[0]?.matchId ?? `${deck.seasonId}:${deck.name}`;
+}
+
+export function DashboardDeckSpotlightPanel({
+  setName,
+  spotlight
+}: {
+  // The spotlight season's set, from the season history.
+  setName?: string | null;
+  spotlight: ProfileDeckSpotlight | null;
+}) {
   return (
-    <div className="psl-profile-panel-section">
-      <DashboardMetricSectionHeader id="dashboard-season-history-heading" title="Season History" />
-      {history.length === 0 ? (
-        <DashboardEmpty>No finished seasons yet.</DashboardEmpty>
-      ) : (
-        <div className="psl-profile-history-table-wrap">
-          <table aria-labelledby="dashboard-season-history-heading" className="psl-profile-history-table">
-            <thead>
-              <tr>
-                <th scope="col">Season</th>
-                <th scope="col">Set</th>
-                <th scope="col">Finish</th>
-                <th scope="col">Record</th>
-                <th scope="col">Match Win Rate</th>
-                <th scope="col">Game Win Rate</th>
-                <th scope="col">Playoffs</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((row) => (
-                <tr key={row.seasonId}>
-                  <td>{row.seasonName}</td>
-                  <td>{row.setName ?? NO_VALUE}</td>
-                  <td>{row.finish ?? NO_VALUE}</td>
-                  <td>{`${row.matchWins}-${row.matchLosses}`}</td>
-                  <td>{row.matchWinRate ?? NO_VALUE}</td>
-                  <td>{row.gameWinRate ?? NO_VALUE}</td>
-                  <td>{row.playoffResult ?? NO_VALUE}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <ProfilePanel
+      action={<CardGoLink to={DECKS_TAB_PATH}>All decks</CardGoLink>}
+      note="Most-played season deck"
+      title="Deck spotlight"
+    >
+      {spotlight ? (
+        <div className="psl-profile-block psl-profile-deck-mini is-spotlight">
+          <DeckCover card={spotlight.representativeCard} />
+          <div>
+            <b>{spotlight.name ?? "Unnamed deck"}</b>
+            {spotlight.seasonName ? <small>{[spotlight.seasonName, setName].filter(Boolean).join(" · ")}</small> : null}
+            <small>{deckRecordLine(spotlight.stats)}</small>
+          </div>
         </div>
+      ) : (
+        <ProfileEmpty>No season deck has a counted match yet.</ProfileEmpty>
       )}
-    </div>
+    </ProfilePanel>
+  );
+}
+
+export function DashboardVaultSummaryPanel({ summary }: { summary: ProfileVaultSummary }) {
+  // The value shows once the server knows it.
+  const hasValue = summary.totalVaultValueDisplay !== VAULT_VALUE_NOT_AVAILABLE;
+  return (
+    <ProfilePanel action={<CardGoLink to="/vault">Open Vault</CardGoLink>} title="Vault">
+      {summary.cardsAvailable === 0 && summary.decksCreated === 0 ? (
+        <ProfileEmpty>Your Vault has no cards or decks yet.</ProfileEmpty>
+      ) : (
+        <dl className={`psl-stat-strip psl-profile-strip ${hasValue ? "is-four" : ""} psl-profile-strip-last`}>
+          <div>
+            <dt>Cards available</dt>
+            <dd>{formatCount(summary.cardsAvailable)}</dd>
+          </div>
+          <div>
+            <dt>Unique printings</dt>
+            <dd>{formatCount(summary.uniquePrintings)}</dd>
+          </div>
+          <div>
+            <dt>Decks created</dt>
+            <dd>{formatCount(summary.decksCreated)}</dd>
+          </div>
+          {hasValue ? (
+            <div>
+              <dt>Total value</dt>
+              <dd>{summary.totalVaultValueDisplay}</dd>
+            </div>
+          ) : null}
+        </dl>
+      )}
+    </ProfilePanel>
   );
 }

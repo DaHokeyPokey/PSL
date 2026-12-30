@@ -289,6 +289,8 @@ def test_profile_current_season_response_serializes_the_season_progress() -> Non
         ],
         "current_streak_result": "W",
         "current_streak": 1,
+        # The season's longest win streak, for the Season tab (#707).
+        "best_win_streak": 1,
         "trend": [
             {
                 "round_label": "Week 1",
@@ -367,6 +369,7 @@ def test_profile_response_serializes_the_dashboard() -> None:
                 season_id=season_id,
                 season_name="Spring League",
                 set_name="Dominaria United",
+                set_code="dmu",
                 finish="2nd of 8",
                 record=SeasonDeckStats(match_wins=3, match_losses=1, game_wins=6, game_losses=3),
                 playoff_result="Champion",
@@ -424,6 +427,7 @@ def test_profile_response_serializes_the_dashboard() -> None:
             "season_id": str(season_id),
             "season_name": "Spring League",
             "set_name": "Dominaria United",
+            "set_code": "dmu",
             "finish": "2nd of 8",
             "match_wins": 3,
             "match_losses": 1,

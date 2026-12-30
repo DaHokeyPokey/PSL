@@ -697,6 +697,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/profile/me/season-decks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Profile Season Decks */
+        get: operations["get_profile_season_decks_api_v1_profile_me_season_decks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/me/seasons/{season_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Profile Season */
+        get: operations["get_profile_season_api_v1_profile_me_seasons__season_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profile/me/vault": {
         parameters: {
             query?: never;
@@ -3175,6 +3209,8 @@ export interface components {
             id: string;
             /** Invite Actionable */
             invite_actionable: boolean | null;
+            /** Match Label */
+            match_label: string | null;
             /** Metadata */
             metadata: {
                 [key: string]: unknown;
@@ -3193,6 +3229,8 @@ export interface components {
             /** Title */
             title: string;
             type: components["schemas"]["NotificationType"];
+            /** Viewer In Match */
+            viewer_in_match: boolean | null;
         };
         /** NotificationsResponse */
         NotificationsResponse: {
@@ -3441,6 +3479,16 @@ export interface components {
             /** Participant Limit */
             participant_limit: number | null;
             /**
+             * Remaining Cards
+             * @description packs_remaining's cards, as a number.
+             */
+            remaining_cards: number | null;
+            /**
+             * Remaining Packs
+             * @description packs_remaining's packs, as a number.
+             */
+            remaining_packs: number | null;
+            /**
              * Running Season Name
              * @description The season running now, for a player who joined only the next season; null when no season runs, and for everyone else.
              */
@@ -3449,6 +3497,11 @@ export interface components {
             season_id: string | null;
             /** Season Name */
             season_name: string | null;
+            /**
+             * Season Pack Count
+             * @description The season packs packs_remaining counts down from.
+             */
+            season_pack_count: number | null;
             /** @description The player's season so far; only for a player in the current season. */
             season_progress: components["schemas"]["ProfileSeasonProgressResponse"] | null;
             /** Start Date */
@@ -3581,6 +3634,39 @@ export interface components {
         ProfileDeckListEnvelope: {
             /** Decks */
             decks: components["schemas"]["ProfileDeckResponse"][];
+        };
+        /** ProfileDeckRecordResponse */
+        ProfileDeckRecordResponse: {
+            /**
+             * Deck Id
+             * @description Null once the deck is deleted.
+             */
+            deck_id: string | null;
+            /**
+             * Matches
+             * @description By week then time; playoff rounds after the regular season.
+             */
+            matches: components["schemas"]["SeasonDeckMatchResponse"][];
+            /**
+             * Name
+             * @description The deck's name now; once it is gone, the name its last result kept.
+             */
+            name: string | null;
+            /**
+             * Played As
+             * @description The name its last result kept, when the deck has been renamed since.
+             */
+            played_as: string | null;
+            representative_card: components["schemas"]["ProfileDeckCardSummaryResponse"] | null;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string | null;
+            /** @description Counted matches, playoffs included; forfeits play no games and don't count. */
+            stats: components["schemas"]["SeasonDeckStatsResponse"];
         };
         /** ProfileDeckResponse */
         ProfileDeckResponse: {
@@ -3862,6 +3948,54 @@ export interface components {
             username: string;
             vault_summary: components["schemas"]["ProfileVaultSummaryResponse"];
         };
+        /** ProfileSeasonDecksEnvelope */
+        ProfileSeasonDecksEnvelope: {
+            /**
+             * Decks
+             * @description Last played first.
+             */
+            decks: components["schemas"]["ProfileDeckRecordResponse"][];
+        };
+        /** ProfileSeasonDetailEnvelope */
+        ProfileSeasonDetailEnvelope: {
+            season: components["schemas"]["ProfileSeasonDetailResponse"];
+        };
+        /** ProfileSeasonDetailResponse */
+        ProfileSeasonDetailResponse: {
+            allowed_set: components["schemas"]["CardSetSummary"] | null;
+            /** Allowed Set Display */
+            allowed_set_display: string | null;
+            /**
+             * Decks Used
+             * @description Most played first.
+             */
+            decks_used: components["schemas"]["ProfileDeckRecordResponse"][];
+            /**
+             * Final Standing
+             * @description The League Table finish once the regular season is finalized.
+             */
+            final_standing: string | null;
+            /**
+             * Playoff Result
+             * @description The finalized bracket's label for the player.
+             */
+            playoff_result: string | null;
+            /**
+             * Pool Cards
+             * @description The cards in the player's Season Pool.
+             */
+            pool_cards: number;
+            /**
+             * Season Id
+             * Format: uuid
+             */
+            season_id: string;
+            /** Season Name */
+            season_name: string;
+            /** Season Pack Count */
+            season_pack_count: number;
+            season_progress: components["schemas"]["ProfileSeasonProgressResponse"];
+        };
         /** ProfileSeasonHistoryResponse */
         ProfileSeasonHistoryResponse: {
             /**
@@ -3890,6 +4024,8 @@ export interface components {
             season_id: string;
             /** Season Name */
             season_name: string;
+            /** Set Code */
+            set_code: string | null;
             /** Set Name */
             set_name: string | null;
         };
@@ -3938,6 +4074,11 @@ export interface components {
         };
         /** ProfileSeasonProgressResponse */
         ProfileSeasonProgressResponse: {
+            /**
+             * Best Win Streak
+             * @description This season's longest win streak, playoffs and forfeits included.
+             */
+            best_win_streak: number;
             /** @description The deck on the player's latest submission this season, with its record. */
             current_deck: components["schemas"]["ProfileCurrentDeckResponse"] | null;
             /**
@@ -11469,6 +11610,246 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProfileDeckListEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_profile_season_decks_api_v1_profile_me_season_decks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSeasonDecksEnvelope"];
+                };
+            };
+            /** @description PSL error envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description PSL error envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+        };
+    };
+    get_profile_season_api_v1_profile_me_seasons__season_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                season_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSeasonDetailEnvelope"];
                 };
             };
             /** @description PSL error envelope. */

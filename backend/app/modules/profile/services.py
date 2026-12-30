@@ -50,7 +50,9 @@ from app.modules.vault.services import SeasonCardAllowance, load_season_card_all
 if TYPE_CHECKING:
     from app.modules.profile.dashboard import (
         ProfileDashboard,
+        ProfileDeckRecord,
         ProfileMatchRecord,
+        ProfileSeasonDetail,
         ProfileSeasonProgress,
     )
 
@@ -111,6 +113,10 @@ class CurrentSeasonSummary:
     current_standing: str | None = None
     current_win_rate: str | None = None
     packs_remaining: str | None = None
+    # packs_remaining as numbers, for the Season tab's meter (#707).
+    remaining_packs: int | None = None
+    remaining_cards: int | None = None
+    season_pack_count: int | None = None
     opponent: ProfileOpponentSummary | None = None
     has_bye: bool = False
     message: str | None = None
@@ -190,6 +196,17 @@ class ProfileNotFoundError(ProfileServiceError):
             status_code=404,
             code="profile_not_found",
             message="Profile not found.",
+        )
+
+
+class ProfileSeasonNotFoundError(ProfileServiceError):
+    """A season that doesn't exist and one the player wasn't in read the same (#707)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=404,
+            code="profile_season_not_found",
+            message="Season not found.",
         )
 
 
@@ -730,10 +747,14 @@ async def _build_current_season(
         allowed_set=allowed_set,
         start_date=season.season_start_date,
         deck_size=season.deck_minimum_size,
+        participant_limit=season.participant_limit,
         current_record=f"{wins}-{losses}",
         current_standing=standing_display,
         current_win_rate=_format_win_rate(wins, losses),
         packs_remaining=_packs_remaining(allowance, season_pack_count=season.season_pack_count),
+        remaining_packs=allowance.remaining_packs,
+        remaining_cards=allowance.remaining_cards,
+        season_pack_count=season.season_pack_count,
         opponent=opponent,
         has_bye=has_bye,
         season_progress=progress,
@@ -983,6 +1004,33 @@ async def get_profile(
         settings=settings,
         actor_global_roles=actor_global_roles,
     )
+
+
+async def get_profile_season(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+) -> ProfileSeasonDetail:
+    """The profile's Season tab: a season the player is an active member of (#707, AID-910)."""
+    # Imported here: the dashboard reads deck stats, and decks/services imports this module.
+    from app.modules.profile.dashboard import build_profile_season_detail
+
+    detail = await build_profile_season_detail(db, user_id=user_id, season_id=season_id)
+    if detail is None:
+        raise ProfileSeasonNotFoundError()
+    return detail
+
+
+async def get_profile_season_decks(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+) -> tuple[ProfileDeckRecord, ...]:
+    """The profile's Decks tab: the player's own season decks with matches (#707, AID-911)."""
+    from app.modules.profile.dashboard import build_profile_season_decks
+
+    return await build_profile_season_decks(db, user_id=user_id)
 
 
 async def get_profile_vault(
@@ -1314,6 +1362,7 @@ __all__ = [
     "ProfileDbSession",
     "ProfileNotFoundError",
     "ProfileOpponentSummary",
+    "ProfileSeasonNotFoundError",
     "ProfileServiceError",
     "ProfileTitleOption",
     "ProfileValidationError",
@@ -1325,6 +1374,8 @@ __all__ = [
     "VaultSummary",
     "get_avatar_file",
     "get_profile",
+    "get_profile_season",
+    "get_profile_season_decks",
     "get_profile_vault",
     "inspect_avatar_upload",
     "normalize_avatar_upload",

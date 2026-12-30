@@ -841,6 +841,10 @@ class NotificationResponse(BaseModel):
     # display name, else username; null without a season or sender.
     season_name: str | None
     actor_name: str | None
+    # Only the notification list fills these in, for a match's notification (#707): the match's
+    # week, else its playoff round, and whether the viewer plays in it; null for anything else.
+    match_label: str | None
+    viewer_in_match: bool | None
     metadata: dict[str, object]
     read_at: datetime | None
     archived_at: datetime | None
@@ -854,6 +858,8 @@ class NotificationResponse(BaseModel):
         invite_actionable: bool | None = None,
         season_name: str | None = None,
         actor_name: str | None = None,
+        match_label: str | None = None,
+        viewer_in_match: bool | None = None,
     ) -> Self:
         return cls(
             id=notification.id,
@@ -868,6 +874,8 @@ class NotificationResponse(BaseModel):
             invite_actionable=invite_actionable,
             season_name=season_name,
             actor_name=actor_name,
+            match_label=match_label,
+            viewer_in_match=viewer_in_match,
             metadata=dict(notification.metadata_json),
             read_at=notification.read_at,
             archived_at=notification.archived_at,
@@ -898,6 +906,18 @@ class NotificationsResponse(BaseModel):
                     actor_name=(
                         page.actor_names.get(notification.actor_user_id)
                         if notification.actor_user_id is not None
+                        else None
+                    ),
+                    match_label=(
+                        page.match_labels.get(notification.resource_id)
+                        if notification.resource_type == "season_match"
+                        and notification.resource_id is not None
+                        else None
+                    ),
+                    viewer_in_match=(
+                        notification.resource_id in page.played_match_ids
+                        if notification.resource_type == "season_match"
+                        and notification.resource_id in page.match_labels
                         else None
                     ),
                 )

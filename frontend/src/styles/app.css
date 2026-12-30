@@ -317,7 +317,6 @@ a:focus-visible {
 .content h6 {
   color: var(--psl-text-strong);
 }
-
 h1,
 h2,
 h3,
@@ -325,8 +324,7 @@ h3,
 .heading,
 .psl-brand,
 .league-navbar strong,
-.psl-eyebrow,
-.psl-profile-sidebar-item {
+.psl-eyebrow {
   font-family: var(--psl-font-display);
   letter-spacing: 0;
 }
@@ -789,156 +787,6 @@ textarea,
   opacity: 0.65;
 }
 
-.psl-profile-theme-item {
-  justify-content: space-between;
-}
-
-.psl-profile-theme-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.psl-profile-theme-toggle {
-  display: inline-flex;
-  width: 2rem;
-  height: 1rem;
-  align-items: center;
-  padding: 0.1rem;
-  border: 1px solid var(--psl-border);
-  border-radius: 999px;
-  background: var(--psl-surface-soft);
-}
-
-.psl-profile-theme-toggle span {
-  width: 0.65rem;
-  height: 0.65rem;
-  border-radius: 999px;
-  background: var(--psl-text-muted);
-  transition:
-    margin-left 140ms ease,
-    background 140ms ease;
-}
-
-.psl-profile-theme-item[aria-checked="true"] .psl-profile-theme-toggle {
-  border-color: var(--psl-blue);
-  background: var(--psl-blue-soft);
-}
-
-.psl-profile-theme-item[aria-checked="true"] .psl-profile-theme-toggle span {
-  margin-left: 0.85rem;
-  background: var(--psl-blue);
-}
-
-.psl-profile-notifications {
-  display: grid;
-  gap: 0.6rem;
-  padding: 0.45rem;
-}
-
-.psl-profile-notifications-header,
-.psl-profile-notifications-title {
-  display: flex;
-  align-items: center;
-}
-
-.psl-profile-notifications-header {
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.psl-profile-notifications-title {
-  gap: 0.5rem;
-  color: var(--psl-text-strong);
-  font-weight: 700;
-}
-
-.psl-notification-badge {
-  display: inline-grid;
-  min-width: 1.5rem;
-  min-height: 1.5rem;
-  place-items: center;
-  padding: 0 0.4rem;
-  border-radius: 999px;
-  background: var(--psl-red);
-  color: var(--psl-cream);
-  font-size: 0.75rem;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.psl-profile-notifications-status,
-.psl-profile-notifications-error,
-.psl-profile-notifications-success,
-.psl-profile-notifications-empty {
-  margin: 0;
-  color: var(--psl-text-muted);
-  font-size: 0.85rem;
-}
-
-.psl-profile-notifications-error {
-  color: #ff8d8d;
-}
-
-.psl-profile-notifications-success {
-  color: #86df9f;
-}
-
-.psl-profile-notification-groups,
-.psl-profile-notification-list,
-.psl-profile-notification-actions {
-  display: grid;
-  gap: 0.6rem;
-}
-
-.psl-profile-notification-group-title {
-  margin: 0 0 0.45rem;
-  color: var(--psl-text-strong);
-  font-size: 0.82rem;
-  font-weight: 600;
-  letter-spacing: 0;
-  text-transform: uppercase;
-}
-
-.psl-profile-notification-item {
-  display: grid;
-  gap: 0.6rem;
-  padding: 0.65rem;
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface-raised);
-}
-
-.psl-profile-notification-copy {
-  display: grid;
-  gap: 0.25rem;
-}
-
-.psl-profile-notification-copy h4,
-.psl-profile-notification-copy p {
-  margin: 0;
-}
-
-.psl-profile-notification-copy h4 {
-  color: var(--psl-text-strong);
-  font-size: 0.92rem;
-  font-weight: 700;
-}
-
-.psl-profile-notification-copy p {
-  color: var(--psl-text-muted);
-  font-size: 0.85rem;
-}
-
-.psl-profile-notification-actions {
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-}
-
-.psl-profile-notification-actions .button {
-  justify-content: center;
-  width: 100%;
-}
-
 .psl-session-label {
   color: var(--psl-text-muted);
   font-size: 0.9rem;
@@ -970,87 +818,6 @@ textarea,
   color: var(--psl-text-muted);
 }
 
-.psl-profile-hero {
-  display: grid;
-  align-items: end;
-  grid-template-columns: 7rem minmax(0, 1fr);
-  gap: 1rem 1.25rem;
-}
-
-.psl-profile-hero h1 {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--psl-text-strong);
-  font-size: clamp(2.5rem, 5.5vw, 4.25rem);
-  line-height: 0.95;
-}
-
-.psl-profile-picture {
-  aspect-ratio: 1;
-  place-items: center;
-  font-size: 2rem;
-  font-weight: 700;
-}
-
-.psl-profile-record {
-  display: grid;
-  gap: 0.4rem;
-  align-self: end;
-  padding-bottom: 0.2rem;
-}
-
-.psl-profile-record p {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  align-items: baseline;
-  margin: 0;
-  color: var(--psl-text-strong);
-  font-weight: 700;
-}
-
-.psl-profile-record-overall {
-  color: var(--psl-text-muted);
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.psl-profile-record-rule {
-  width: 100%;
-  height: 1px;
-  background: var(--psl-border);
-}
-
-.psl-profile-sidebar {
-  align-content: start;
-}
-
-.psl-profile-sidebar-item {
-  width: 100%;
-  cursor: pointer;
-  font: inherit;
-}
-
-.psl-profile-sidebar-item:hover,
-.psl-profile-sidebar-item:focus-visible,
-.psl-profile-sidebar-item[aria-pressed="true"] {
-  background: var(--psl-surface-soft);
-  color: var(--psl-cream);
-}
-
-.psl-profile-section-page {
-  min-width: 0;
-}
-
-.psl-profile-section-page h2 {
-  line-height: 1.1;
-}
-
-.psl-profile-section-page p {
-  margin: 0;
-  color: var(--psl-text-muted);
-}
-
 .psl-mana-row {
   flex-wrap: wrap;
 }
@@ -1058,58 +825,6 @@ textarea,
 .psl-mana-row .ms-cost {
   color: #151515;
   line-height: 1.35em;
-}
-
-.psl-profile-sidebar-panel,
-.psl-profile-section-page {
-  border: 1px solid var(--psl-border-soft);
-  border-radius: 8px;
-  background: var(--psl-surface);
-}
-
-.psl-profile-sidebar-panel {
-  display: grid;
-  gap: 0.85rem;
-}
-
-.psl-profile-sidebar-panel h2 {
-  line-height: 1.05;
-  overflow-wrap: anywhere;
-}
-
-.psl-profile-display-name {
-  margin: -0.45rem 0 0;
-  color: var(--psl-text-muted);
-  font-weight: 700;
-}
-
-.psl-profile-stat-grid {
-  display: grid;
-}
-
-.psl-profile-stat-grid div {
-  display: grid;
-  gap: 0.2rem;
-}
-
-.psl-profile-stat-grid span {
-  font-family: var(--psl-font-display);
-  font-weight: 700;
-  line-height: 1;
-}
-
-.psl-profile-stat-grid strong {
-  color: var(--psl-text-muted);
-  font-size: 0.85rem;
-}
-
-.psl-profile-sidebar-item {
-  display: flex;
-  align-items: center;
-}
-
-.psl-profile-section-page {
-  display: grid;
 }
 
 .psl-auth-form {
@@ -4831,7 +4546,8 @@ button.psl-season-seat {
   gap: 0.375rem;
 }
 
-.psl-season-match-link {
+/* The mockups' .link: a card's or panel's "Action ›" (components/CardGoLink, #707). */
+.psl-card-go-link {
   color: var(--accent-gold-hover);
   font-size: 0.8125rem;
   white-space: nowrap;
@@ -7315,7 +7031,10 @@ button.psl-season-seat {
     text-decoration-line: none;
   }
 
-  .psl-season-table-wrap::after {
+  /* One right-edge fade for whatever scrolls sideways on a phone: Season's tables (#677), Profile's tabs and
+     tables (#707). Its box holds still while the content inside scrolls. */
+  .psl-season-table-wrap::after,
+  .psl-scroll-fade::after {
     content: "";
     position: absolute;
     top: 0;
@@ -8532,13 +8251,9 @@ html.psl-document-vault {
   max-height: 40dvh;
   overflow-y: auto;
 }
-
 .league-title,
 .psl-brand,
-.league-navbar strong,
-.psl-profile-sidebar-item,
-.psl-profile-sidebar-panel h2,
-.psl-profile-section-page h2 {
+.league-navbar strong {
   font-family: var(--psl-font-display);
   letter-spacing: 0;
   text-transform: uppercase;
@@ -8551,9 +8266,7 @@ html.psl-document-vault {
     0 1px 0 rgba(255, 248, 230, 0.18),
     0 0 22px rgba(214, 168, 73, 0.22);
 }
-
-.league-subtitle,
-.psl-profile-heading .subtitle {
+.league-subtitle {
   color: var(--text-secondary);
   font-family: var(--psl-font-body);
   font-size: 1.25rem;
@@ -8573,16 +8286,6 @@ html.psl-document-vault {
 .psl-mana-icon {
   flex: 0 0 auto;
   font-size: var(--mana-size);
-}
-
-.psl-profile-sidebar-panel,
-.psl-profile-section-page {
-  border: 1px solid var(--border-color);
-  border-radius: 22px;
-  background: var(--card-bg);
-  color: var(--text-primary);
-  box-shadow: 0 18px 50px var(--shadow-color);
-  backdrop-filter: blur(14px);
 }
 
 .psl-auth-form {
@@ -9670,160 +9373,6 @@ html.psl-document-vault {
   --mana-glow: rgba(141, 104, 204, 0.62);
 }
 
-.psl-profile-page {
-  min-width: 0;
-  padding-top: 2rem;
-  padding-bottom: 4rem;
-}
-
-.psl-profile-heading {
-  margin-bottom: 3rem;
-}
-
-.psl-profile-heading .league-title {
-  margin-bottom: 0.75rem;
-}
-
-.psl-profile-workspace {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 1.5rem;
-  align-items: start;
-  margin-top: 0;
-}
-
-.psl-profile-sidebar-panel {
-  position: sticky;
-  top: 1rem;
-  padding: 2rem;
-  text-align: center;
-}
-
-.psl-profile-sidebar-edit-button {
-  position: absolute;
-  top: 1rem;
-  right: 1rem;
-}
-
-.psl-profile-picture {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 6rem;
-  height: 6rem;
-  margin: 0 auto 1.25rem;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background:
-    radial-gradient(circle at center, rgba(248, 231, 185, 0.26), transparent 60%),
-    rgba(0, 0, 0, 0.16);
-  color: var(--text-primary);
-  padding: 0.75rem;
-  box-sizing: border-box;
-  box-shadow: 0 0 30px rgba(214, 168, 73, 0.22);
-}
-
-.psl-profile-picture-symbol {
-  --psl-mana-token-box-size: 4.35rem;
-  --psl-mana-token-font-size: 2.4rem;
-}
-
-.psl-profile-picture-edit-trigger {
-  padding: 0.75rem;
-  overflow: hidden;
-  appearance: none;
-  cursor: pointer;
-}
-
-.psl-profile-picture-edit-trigger .psl-profile-picture-symbol {
-  transition:
-    filter 140ms ease,
-    opacity 140ms ease;
-}
-
-.psl-profile-picture-edit-trigger:hover .psl-profile-picture-symbol,
-.psl-profile-picture-edit-trigger:focus-visible .psl-profile-picture-symbol {
-  filter: grayscale(1);
-  opacity: 0.34;
-}
-
-.psl-profile-picture-edit-overlay {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 0.75rem;
-  border-radius: 999px;
-  background: rgba(20, 20, 20, 0.7);
-  color: #fff8e6;
-  font-family: var(--psl-font-body);
-  font-size: 0.85rem;
-  font-weight: 600;
-  line-height: 1.1;
-  opacity: 0;
-  pointer-events: none;
-  text-align: center;
-  transition: opacity 140ms ease;
-}
-
-.psl-profile-picture-edit-trigger:hover .psl-profile-picture-edit-overlay,
-.psl-profile-picture-edit-trigger:focus-visible .psl-profile-picture-edit-overlay {
-  opacity: 1;
-}
-
-.psl-profile-sidebar-panel h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-family: var(--psl-font-display);
-  font-size: 1.35rem;
-  font-weight: 700;
-}
-
-.psl-profile-title {
-  margin-top: 0.35rem;
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.psl-profile-title-empty {
-  min-height: 1.15rem;
-}
-
-.psl-profile-summary-editor {
-  display: grid;
-  gap: 0.55rem;
-  margin-top: 0.35rem;
-}
-
-.psl-profile-field-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-.psl-profile-sidebar-input,
-.psl-profile-sidebar-select select {
-  width: 100%;
-}
-
-.psl-profile-sidebar-input:focus,
-.psl-profile-sidebar-select select:focus {
-  border-color: var(--accent-gold);
-  box-shadow: 0 0 0 0.125em rgba(214, 168, 73, 0.22);
-}
-
-.psl-profile-sidebar-select,
-.psl-profile-sidebar-select select {
-  width: 100%;
-}
-
 .psl-profile-picture-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -9932,144 +9481,6 @@ html.psl-document-vault {
   text-align: center;
 }
 
-.psl-profile-stat-grid {
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.75rem;
-  margin: 1.5rem 0;
-}
-
-.psl-profile-stat-grid div {
-  padding: 0.75rem 0.5rem;
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
-  background: rgba(0, 0, 0, 0.08);
-}
-
-.psl-profile-stat-grid span {
-  color: var(--accent-gold);
-  font-size: 1.45rem;
-}
-
-.psl-profile-sidebar-item {
-  min-height: 2.8rem;
-  padding: 0.55rem 0.65rem;
-  border: 1px solid rgba(184, 134, 47, 0.72);
-  border-radius: 14px;
-  background: rgba(44, 34, 31, 0.82);
-  color: #fff8e6;
-  font-family: var(--psl-font-display);
-  font-size: 0.82rem;
-  font-weight: 600;
-  justify-content: center;
-  text-align: center;
-  text-transform: uppercase;
-}
-
-.psl-profile-sidebar-item:hover,
-.psl-profile-sidebar-item:focus-visible,
-.psl-profile-sidebar-item[aria-pressed="true"],
-.psl-profile-sidebar-item.is-active {
-  border-color: var(--accent-gold);
-  background: rgba(57, 43, 37, 0.96);
-  box-shadow: 0 0 20px rgba(214, 168, 73, 0.22);
-  color: #fff3c9;
-}
-
-.psl-profile-sidebar-item:disabled {
-  cursor: not-allowed;
-  opacity: 0.8;
-}
-
-.psl-profile-sidebar {
-  display: grid;
-  gap: 0.45rem;
-  width: 100%;
-  margin-top: 0.75rem;
-}
-
-.psl-profile-section-page {
-  gap: 1.05rem;
-  padding: 2rem 1.6rem;
-  border-color: rgba(184, 134, 47, 0.72);
-  border-radius: 22px;
-  background: var(--card-bg);
-}
-
-.psl-profile-notifications-layout {
-  display: grid;
-  grid-template-columns: minmax(15rem, 0.8fr) minmax(0, 1.2fr);
-  gap: 1rem;
-  align-items: start;
-}
-
-.psl-profile-notification-detail {
-  display: grid;
-  min-height: 12rem;
-  align-content: start;
-  gap: 1rem;
-  padding: 1rem;
-  border: 1px solid rgba(184, 134, 47, 0.42);
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.12);
-}
-
-.psl-profile-notification-item {
-  width: 100%;
-  cursor: pointer;
-  color: inherit;
-  text-align: left;
-  /* The unread dot's column, kept for read ones too so every line starts in one place (#697). */
-  grid-template-columns: 0.5rem minmax(0, 1fr);
-}
-
-.psl-profile-notification-item > .psl-profile-notification-copy {
-  grid-column: 2;
-}
-
-/* The count badge's red, so the dots and the count read as one signal (#697). */
-.psl-profile-notification-unread {
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-top: 0.35rem;
-  border-radius: 50%;
-  background: #cc3535;
-}
-
-.psl-profile-notification-copy time {
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-}
-
-/* A list item leads with who did what, in bold (#697); the detail pane's heading stays as it is. */
-.psl-profile-notification-item h3 {
-  font-weight: 700;
-}
-
-.psl-profile-notification-copy h3 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 1.02rem;
-  line-height: 1.2;
-}
-
-.psl-profile-notification-from {
-  color: var(--accent-gold);
-  font-weight: 600;
-}
-
-.psl-profile-section-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.psl-profile-section-title-group {
-  display: grid;
-  min-width: 0;
-  gap: 0.35rem;
-}
-
 .psl-profile-edit-button {
   display: inline-grid;
   place-items: center;
@@ -10097,483 +9508,6 @@ html.psl-document-vault {
   filter:
     drop-shadow(0 0 7px rgba(214, 168, 73, 0.7))
     drop-shadow(0 0 18px rgba(214, 168, 73, 0.5));
-}
-
-.psl-profile-section-page h2 {
-  margin: 0;
-  color: #fff8e6;
-  font-family: var(--psl-font-display);
-  font-size: 1.08rem;
-  font-weight: 700;
-  text-transform: uppercase;
-}
-
-.psl-profile-section-summary,
-.psl-profile-section-page p {
-  max-width: 43rem;
-  color: #f3dca7;
-  font-family: var(--psl-font-body);
-  font-size: 1.12rem;
-  line-height: 1.28;
-}
-
-.psl-profile-season-panel {
-  display: grid;
-  gap: 1rem;
-  justify-items: center;
-  text-align: center;
-}
-
-.psl-profile-upcoming-season-panel {
-  grid-template-columns: 10.5rem minmax(0, 1fr);
-  align-items: start;
-  justify-items: stretch;
-  text-align: left;
-}
-
-.psl-profile-season-panel-empty {
-  min-height: 8rem;
-  align-content: center;
-}
-
-/* Scoped to its panel so it outranks .psl-profile-section-page p (#699). */
-.psl-profile-season-panel .psl-profile-season-kicker {
-  margin: 0;
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: var(--psl-section-cap-size);
-  font-weight: 400;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-profile-season-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.5rem;
-}
-
-.psl-profile-season-panel h3 {
-  margin: 0;
-  color: #fff8e6;
-  font-family: var(--psl-font-body);
-  font-size: clamp(1.65rem, 3vw, 2.25rem);
-  font-weight: 700;
-  line-height: 1.05;
-}
-
-.psl-profile-season-panel h3 span {
-  color: #f3dca7;
-  font-size: 0.58em;
-  font-style: italic;
-  font-weight: 700;
-}
-
-.psl-profile-season-stat-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.85rem;
-  margin: 0.2rem 0 0;
-}
-
-.psl-profile-season-stat {
-  display: grid;
-  gap: 0.15rem;
-  justify-items: center;
-}
-
-.psl-profile-season-stat dt,
-.psl-profile-season-stat dd {
-  margin: 0;
-}
-
-.psl-profile-season-stat dt {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: var(--psl-label-size);
-  font-weight: 400;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-profile-season-stat dd {
-  color: #fff8e6;
-  font-family: var(--psl-font-body);
-  font-size: 1.22rem;
-  font-weight: 600;
-  line-height: 1.15;
-}
-
-.psl-profile-dashboard-stack {
-  display: grid;
-  gap: 1.25rem;
-}
-
-.psl-profile-current-season-heading {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.5rem;
-  text-align: center;
-}
-
-.psl-profile-current-season-heading h3 {
-  margin: 0;
-  color: #fff8e6;
-  font-family: var(--psl-font-body);
-  font-size: 1.55rem;
-  font-weight: 700;
-  line-height: 1.05;
-}
-
-.psl-profile-current-season-heading span {
-  color: #f3dca7;
-  font-family: var(--psl-font-body);
-  font-size: 1.05rem;
-  font-style: italic;
-  font-weight: 700;
-}
-
-.psl-profile-dashboard-metric-layout {
-  display: grid;
-  grid-template-columns: 10.5rem minmax(0, 1fr);
-  align-items: start;
-  gap: 1.35rem;
-}
-
-.psl-profile-current-season-summary,
-.psl-profile-current-season-details {
-  display: grid;
-  min-width: 0;
-}
-
-.psl-profile-current-season-summary {
-  gap: 1.35rem;
-  justify-items: center;
-  text-align: center;
-}
-
-.psl-profile-current-season-summary h2 {
-  margin: 0;
-  white-space: nowrap;
-}
-
-.psl-profile-current-season-panel .psl-profile-win-rate-ring {
-  margin-top: 2.75rem;
-}
-
-.psl-profile-current-season-details {
-  gap: 0.85rem;
-}
-
-.psl-profile-current-season-stat-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.psl-profile-upcoming-season-stat-list {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-.psl-profile-win-rate-ring {
-  --psl-win-rate: 60%;
-  display: grid;
-  width: 9rem;
-  height: 9rem;
-  place-items: center;
-  border: 1px solid rgba(184, 134, 47, 0.78);
-  border-radius: 999px;
-  background:
-    radial-gradient(circle at center, rgba(44, 34, 31, 0.96) 0 56%, transparent 57%),
-    conic-gradient(#5fa96d 0 var(--psl-win-rate), #a24f45 var(--psl-win-rate) 100%);
-  box-shadow:
-    0 0 24px rgba(95, 169, 109, 0.16),
-    0 0 28px rgba(214, 168, 73, 0.14);
-}
-
-.psl-profile-win-rate-center {
-  display: grid;
-  place-items: center;
-  place-content: center;
-  gap: 0.08rem;
-  width: 6.15rem;
-  height: 6.15rem;
-  border: 1px solid rgba(184, 134, 47, 0.4);
-  border-radius: 999px;
-  background: var(--card-bg);
-  text-align: center;
-}
-
-.psl-profile-win-rate-center strong {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: 1.75rem;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.psl-profile-win-rate-center span {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-body);
-  font-size: 1rem;
-  font-weight: 500;
-  line-height: 1;
-}
-
-.psl-profile-league-stat-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.85rem;
-  margin: 0;
-}
-
-.psl-profile-panel-section {
-  display: grid;
-  gap: 0.85rem;
-}
-
-.psl-profile-panel-section + .psl-profile-panel-section {
-  padding-top: 1rem;
-  border-top: 1px solid var(--psl-border-soft);
-}
-
-.psl-profile-league-stat {
-  display: grid;
-  gap: 0.18rem;
-  min-height: 4.55rem;
-  align-content: center;
-  padding: 0.8rem;
-  border: 1px solid rgba(184, 134, 47, 0.42);
-  border-radius: 14px;
-  background: rgba(0, 0, 0, 0.08);
-  text-align: center;
-}
-
-.psl-profile-league-stat dt,
-.psl-profile-league-stat dd {
-  margin: 0;
-}
-
-.psl-profile-league-stat dt {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: var(--psl-label-size);
-  font-weight: 400;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-profile-league-stat dd {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-body);
-  font-size: 1.3rem;
-  font-weight: 600;
-  line-height: 1.1;
-}
-
-.psl-profile-league-insights-empty {
-  margin: 0;
-  color: #f3dca7;
-  font-family: var(--psl-font-body);
-  font-size: 1.08rem;
-  font-weight: 400;
-  line-height: 1.35;
-  text-align: left;
-}
-
-.psl-profile-dashboard-tile-list {
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-}
-
-.psl-profile-dashboard-note {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-}
-
-.psl-profile-streak-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.psl-profile-streak-chip {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 999px;
-  color: #fff8e6;
-  font-family: var(--psl-font-display);
-  font-weight: 700;
-}
-
-.psl-profile-streak-chip.is-win {
-  background: #2f6e40;
-}
-
-.psl-profile-streak-chip.is-loss {
-  background: #a24f45;
-}
-
-.psl-profile-recent-matches {
-  display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.psl-profile-recent-match {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) auto minmax(0, 1.5fr);
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 0.8rem;
-  border: 1px solid rgba(184, 134, 47, 0.42);
-  border-radius: 14px;
-  background: rgba(0, 0, 0, 0.08);
-  color: var(--text-primary);
-}
-
-.psl-profile-recent-match:hover,
-.psl-profile-recent-match:focus-visible {
-  border-color: var(--accent-gold);
-}
-
-.psl-profile-recent-match-result {
-  font-weight: 700;
-}
-
-.psl-profile-recent-match-deck {
-  color: var(--text-secondary);
-  text-align: right;
-}
-
-.psl-profile-deck-spotlight {
-  display: grid;
-  grid-template-columns: 10.5rem minmax(0, 1fr);
-  align-items: start;
-  gap: 1.35rem;
-}
-
-.psl-profile-deck-spotlight-art {
-  display: grid;
-  width: 100%;
-  min-height: 6rem;
-  place-items: center;
-  border-radius: 10px;
-}
-
-.psl-profile-deck-spotlight-art.is-empty {
-  border: 1px dashed rgba(184, 134, 47, 0.42);
-  color: var(--text-secondary);
-  font-size: 0.85rem;
-  text-align: center;
-}
-
-.psl-profile-trend-chart {
-  --psl-profile-trend-line: #5fa96d;
-  display: block;
-  width: 100%;
-  max-width: 32rem;
-  height: auto;
-}
-
-:root[data-psl-theme="light"] .psl-profile-trend-chart {
-  --psl-profile-trend-line: #3d8a51;
-}
-
-.psl-profile-trend-grid {
-  stroke: var(--psl-border-soft);
-  stroke-width: 1;
-}
-
-.psl-profile-trend-tick {
-  fill: var(--text-secondary);
-  font-size: 0.7rem;
-  dominant-baseline: middle;
-  text-anchor: end;
-}
-
-.psl-profile-trend-line {
-  fill: none;
-  stroke: var(--psl-profile-trend-line);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-
-.psl-profile-trend-point {
-  fill: var(--psl-profile-trend-line);
-  stroke: var(--card-bg);
-  stroke-width: 2;
-}
-
-.psl-profile-trend-hit {
-  fill: transparent;
-}
-
-.psl-profile-history-table-wrap {
-  overflow-x: auto;
-}
-
-.psl-profile-history-table {
-  width: 100%;
-  border-collapse: collapse;
-  color: var(--text-primary);
-}
-
-.psl-profile-history-table th,
-.psl-profile-history-table td {
-  padding: 0.45rem 0.6rem;
-  border-bottom: 1px solid var(--psl-border-soft);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.psl-profile-history-table th {
-  color: var(--psl-text-strong);
-  font-family: var(--psl-font-display);
-  font-size: var(--psl-label-size);
-  font-weight: 600;
-  letter-spacing: var(--psl-label-tracking);
-  text-transform: uppercase;
-}
-
-.psl-profile-detail-list {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0.45rem 0 0;
-}
-
-.psl-profile-detail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.12rem;
-  color: #fff8e6;
-  font-family: var(--psl-font-body);
-  font-size: 1.05rem;
-  line-height: 1.3;
-}
-
-.psl-profile-detail dt,
-.psl-profile-detail dd {
-  margin: 0;
-}
-
-.psl-profile-detail dt {
-  font-weight: 700;
-}
-
-.psl-profile-detail dd {
-  color: #fff8e6;
-  font-weight: 600;
 }
 
 .psl-vault-page {
@@ -12947,19 +11881,18 @@ td > .psl-included-tag {
   text-align: right;
 }
 
+/* A season deck's matches, under its row on the Profile's Decks tab (#707): the mockup's .expand. */
 .psl-deck-matches {
-  margin-bottom: 0.75rem;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  margin: 0;
 }
 
 .psl-deck-matches-title {
-  margin: 0 0 0.3rem;
+  margin: 0 0 0.375rem;
   color: var(--accent-gold);
-  font-size: 0.85rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-family: var(--psl-font-display);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
 }
 
@@ -12987,41 +11920,26 @@ td > .psl-included-tag {
 }
 
 .psl-deck-matches-list {
+  display: grid;
+  gap: 0.25rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-/* Week, opponent, result and score line up as columns; the opponent takes the slack. */
+/* The round, the opponent, the result, then Match details ›: the mockup's .sub-rows. */
 .psl-deck-matches-row {
   display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr) 2.5rem 2.5rem;
+  grid-template-columns: 4.375rem minmax(0, 1fr) 5rem minmax(0, 1fr);
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.25rem 0.2rem;
-  border-top: 1px solid var(--border-color);
-  color: inherit;
-  font-size: 0.82rem;
+  gap: 0.25rem 0.75rem;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
   font-variant-numeric: lining-nums tabular-nums;
 }
 
-.psl-deck-matches-row:hover,
-.psl-deck-matches-row:focus-visible {
-  color: var(--accent-gold);
-}
-
-.psl-deck-matches-opponent {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.psl-deck-matches-result-won {
-  font-weight: 700;
-}
-
-.psl-deck-matches-score {
-  text-align: right;
+.psl-deck-matches-row > .psl-card-go-link {
+  justify-self: start;
 }
 
 .button.psl-deck-home-button {
@@ -14713,16 +13631,6 @@ html:has(.psl-viewer-window.has-own-header) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .psl-profile-workspace {
-    grid-template-columns: 1fr;
-  }
-
-  .psl-profile-sidebar-panel {
-    position: static;
-    max-width: 420px;
-    margin: 0 auto;
-  }
-
   .psl-vault-mobile-pane-switcher {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -14990,67 +13898,6 @@ html:has(.psl-viewer-window.has-own-header) {
 }
 
 @media (max-width: 768px) {
-  .psl-profile-hero {
-    grid-template-columns: 5.5rem minmax(0, 1fr);
-    gap: 0.85rem;
-  }
-
-  .psl-profile-picture {
-    width: 5.5rem;
-    height: 5.5rem;
-  }
-
-  .psl-profile-picture-symbol {
-    --psl-mana-token-box-size: 4rem;
-    --psl-mana-token-font-size: 2.15rem;
-  }
-
-  .psl-profile-workspace {
-    grid-template-columns: 1fr;
-    gap: 1rem;
-  }
-
-  .psl-profile-sidebar-panel {
-    position: static;
-  }
-
-  .psl-profile-sidebar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .psl-profile-dashboard-metric-layout {
-    grid-template-columns: 1fr;
-    justify-items: center;
-  }
-
-  .psl-profile-upcoming-season-panel {
-    grid-template-columns: 1fr;
-    justify-items: center;
-  }
-
-  .psl-profile-current-season-summary,
-  .psl-profile-current-season-details {
-    width: 100%;
-  }
-
-  .psl-profile-current-season-heading {
-    justify-content: center;
-    text-align: center;
-  }
-
-  .psl-profile-league-stat-list {
-    grid-template-columns: 1fr;
-  }
-
-  .psl-profile-deck-spotlight,
-  .psl-profile-recent-match {
-    grid-template-columns: 1fr;
-  }
-
-  .psl-profile-recent-match-deck {
-    text-align: left;
-  }
-
   .psl-vault-action-button {
     justify-content: center;
     width: 100%;
@@ -15222,7 +14069,1440 @@ html:has(.psl-viewer-window.has-own-header) {
   .psl-season-schedule-card {
     grid-column: auto;
   }
+}
 
+/* The Profile page (#707, mockup v2): the header band and its tabs, then the open tab. The panels are the Season
+   page's .psl-season-panel with its head; these rules place and size what only the Profile draws. */
+.psl-profile-page,
+.psl-profile-tab-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  min-width: 0;
+}
+
+.psl-profile-page {
+  padding-bottom: 1.625rem;
+}
+
+/* The grid's gap spaces the panels, not Bulma's box margin. */
+.psl-profile-page .box:not(:last-child) {
+  margin-bottom: 0;
+}
+
+.box.psl-profile-band,
+.box.psl-profile-summary-row {
+  border: 1px solid var(--border-color-strong);
+  border-radius: var(--radius-panel);
+  background: var(--psl-panel-bg);
+}
+
+.box.psl-profile-band {
+  overflow: hidden;
+  padding: 0;
+}
+
+/* The mockup's .phero: the avatar, the name with its chips, then Edit profile at the end. */
+.psl-profile-hero {
+  display: flex;
+  align-items: center;
+  gap: 1.125rem;
+  padding: 1rem 1.25rem;
+}
+
+.psl-profile-avatar,
+.psl-profile-avatar-button {
+  flex: 0 0 4.75rem;
+  width: 4.75rem;
+  height: 4.75rem;
+  border-radius: 50%;
+}
+
+.psl-profile-avatar {
+  display: block;
+  border: 2px solid var(--accent-gold);
+  object-fit: cover;
+}
+
+.psl-profile-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.psl-profile-name h2 {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-family: var(--psl-font-display);
+  font-size: 1.625rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  /* The mockup's .pname b, at its font's own line height in every frame. */
+  line-height: normal;
+  overflow-wrap: anywhere;
+}
+
+.psl-profile-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* The mockup's .chip: the player's title. */
+.psl-profile-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.625rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 13px;
+  background: var(--psl-chip-done-bg);
+  color: var(--text-primary);
+  font-size: 0.78125rem;
+}
+
+/* Off the Dashboard the band keeps the avatar, the name and Edit profile, smaller (frames 2 and 3). */
+.psl-profile-band.is-compact .psl-profile-hero {
+  padding: 0.75rem 1.25rem;
+}
+
+.psl-profile-band.is-compact .psl-profile-avatar,
+.psl-profile-band.is-compact .psl-profile-avatar-button {
+  flex-basis: 3.25rem;
+  width: 3.25rem;
+  height: 3.25rem;
+}
+
+.psl-profile-band.is-compact .psl-profile-name h2 {
+  font-size: 1.3125rem;
+}
+
+/* Edit mode: the picture's button with its always-on overlay, then Username, Title, Cancel and Save in one row. */
+.psl-profile-hero.is-editing {
+  align-items: center;
+}
+
+.psl-profile-avatar-button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.psl-profile-avatar-button .psl-profile-avatar {
+  width: 100%;
+  height: 100%;
+}
+
+/* Inside the picture's 2px ring, as the mockup's .cam. */
+.psl-profile-avatar-overlay {
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(13, 11, 10, 0.9);
+  color: #f4e6c8;
+  font-size: 0.71875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.psl-profile-edit-form {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+.psl-profile-edit-field {
+  display: flex;
+  flex: 0 0 12.5rem;
+  flex-direction: column;
+  gap: 0.3125rem;
+  min-width: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+  line-height: normal;
+}
+
+.psl-profile-edit-field .select,
+.psl-profile-edit-field select {
+  width: 100%;
+}
+
+/* The Title wrapper fits its select, not Bulma's taller control. */
+.psl-profile-edit-field .select {
+  height: auto;
+}
+
+/* The mockup's .field.select arrow, 10px in, with the words clear of it (its 7px arrow and 6px gap); Settings' too. */
+.psl-profile-edit-field .select:not(.is-multiple) select,
+.psl-profile-form .select:not(.is-multiple) select {
+  padding-right: 1.4375rem;
+}
+
+.psl-profile-edit-field .select:not(.is-multiple):not(.is-loading)::after,
+.psl-profile-form .select:not(.is-multiple):not(.is-loading)::after {
+  right: 0.625rem;
+}
+
+/* The mockup's buttons draw no shadow; the picture dialog keeps its own. */
+.psl-profile-hero > .button,
+.psl-profile-editbar .button,
+.psl-profile-table .button,
+.psl-profile-load-more .button,
+.psl-profile-notification-actions .button,
+.psl-profile-deck-filters .button,
+.psl-profile-form .button {
+  box-shadow: none;
+}
+
+.psl-profile-editbar {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* The shared tabs (components/Tabs): underlined, the open one in gold, as the mockup's .ptabs. */
+.psl-tabs {
+  display: flex;
+  gap: 0.125rem;
+}
+
+.psl-tab {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.75rem 0.875rem 0.625rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--psl-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.psl-tab:hover {
+  color: var(--text-primary);
+}
+
+.psl-tab[aria-selected="true"] {
+  border-bottom-color: var(--accent-gold);
+  color: var(--accent-gold-hover);
+}
+
+/* The unread count at the mockup's tab size. Its 20px box overhangs the tab's line instead of stretching the row, so
+   the tabs stay the mockup's 44px. */
+.psl-tab .psl-home-badge {
+  min-width: 1.125rem;
+  min-height: 1.125rem;
+  margin-block: -0.0625rem;
+  padding: 0 0.3125rem;
+  font-size: 0.6875rem;
+}
+
+.psl-profile-tabs-wrap {
+  border-top: 1px solid var(--border-color);
+}
+
+.psl-profile-tabs {
+  padding: 0 1.25rem;
+}
+
+/* The mockup's .ptabs span is 14px, over the small tab size every [role="tab"] has, at its font's own line height. */
+.psl-profile-tabs .psl-tab {
+  font-size: 0.875rem;
+  line-height: normal;
+}
+
+/* The Dashboard: the season's summary row, League beside Recent form and the Deck spotlight, then the Vault. */
+.box.psl-profile-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+  padding: 0.75rem 1rem;
+  font-size: 0.90625rem;
+  line-height: normal;
+}
+
+.psl-profile-summary-row b {
+  font-weight: 600;
+}
+
+/* "4th of 9": the place in bold, the field at the row's own size and color. */
+.psl-profile-summary-row .psl-profile-strip-unit {
+  color: var(--text-primary);
+  font-size: 0.90625rem;
+  font-weight: 400;
+}
+
+.psl-profile-sep {
+  color: var(--psl-text-disabled);
+}
+
+.psl-profile-summary-link {
+  margin-left: auto;
+}
+
+/* The mockup's .main: League a little wider than Recent form and the Deck spotlight. */
+.psl-season-main.psl-profile-main {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.psl-profile-column {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+/* A panel's note sits by its title when a link takes the end, as the Deck spotlight's head. */
+.psl-season-panel-head > .psl-season-panel-note:has(+ .psl-season-panel-action) {
+  margin-left: 0;
+}
+
+/* The mockup's .phead: a 10px gap, and its title, notes and links at their font's own line height, so a head is 46px. */
+.psl-profile-page .psl-season-panel-head {
+  gap: 0.625rem;
+}
+
+.psl-profile-page .psl-season-panel-title,
+.psl-profile-page .psl-season-panel-note,
+.psl-profile-page .psl-card-go-link {
+  line-height: normal;
+}
+
+/* An action in the head is as tall as its link or control, without a 24px line of its own around it. */
+.psl-profile-page .psl-season-panel-action {
+  display: inline-flex;
+}
+
+.psl-profile-muted {
+  color: var(--psl-text-muted);
+}
+
+/* The mockup's .blk: its 13.5px words in the panel's 22px line, so the row is 46px. */
+.psl-profile-empty {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  color: var(--psl-text-muted);
+  font-size: 0.84375rem;
+  line-height: 1.375rem;
+}
+
+.psl-profile-error {
+  margin: 0;
+  color: var(--psl-error-text);
+}
+
+/* A panel holds its space while it loads. */
+.psl-profile-loading {
+  min-height: 8rem;
+}
+
+/* The mockups' .ringrow and .ring: a win rate around its number, neutral with no matches (#681). */
+.psl-profile-ring-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-profile-ring {
+  --psl-win-rate: 0%;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  flex: 0 0 4.875rem;
+  place-items: center;
+  width: 4.875rem;
+  height: 4.875rem;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent-gold) var(--psl-win-rate), var(--surface-overlay) 0);
+  color: var(--psl-text-strong);
+}
+
+.psl-profile-ring::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0.5rem;
+  border-radius: 50%;
+  background: var(--card-bg);
+}
+
+.psl-profile-ring > span {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.psl-profile-ring small {
+  display: block;
+  color: var(--psl-text-muted);
+  font-size: 0.65625rem;
+  font-weight: 500;
+}
+
+.psl-profile-ring.is-empty {
+  background: var(--surface-overlay);
+}
+
+.psl-profile-ring.is-empty > span {
+  color: var(--psl-text-muted);
+  font-size: 0.71875rem;
+  font-weight: 500;
+}
+
+/* The mockup's .kv2: two label-over-value columns beside a ring and in Insights. */
+.psl-profile-kv {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.psl-profile-kv .psl-season-info-item {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.psl-profile-kv dt {
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-ui);
+  font-size: 0.71875rem;
+  letter-spacing: normal;
+  line-height: normal;
+  text-transform: none;
+}
+
+.psl-profile-kv dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: normal;
+}
+
+/* Over the season panel's plain info values. */
+.psl-season-panel .psl-profile-kv .psl-season-info-item dd {
+  font-weight: 600;
+}
+
+/* The mockup's .blk, with its small gold cap. */
+.psl-profile-block {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-profile-block:last-child {
+  border-bottom: 0;
+}
+
+.psl-profile-block-title {
+  margin: 0 0 0.5rem;
+  color: var(--accent-gold);
+  font-family: var(--psl-font-display);
+  font-size: var(--psl-section-cap-size);
+  font-weight: 600;
+  letter-spacing: var(--psl-label-tracking);
+  line-height: normal;
+  text-transform: uppercase;
+}
+
+/* Recent form: the last 10 results, then the streaks. */
+.psl-profile-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+.psl-profile-streak-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psl-profile-streak-chip {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  color: #fff8e6;
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+/* The mockup's .wl chips in the dark theme; the light theme keeps solid fills under light text. */
+.psl-profile-streak-chip.is-win {
+  background: rgba(80, 125, 88, 0.5);
+  color: #dff0e2;
+}
+
+.psl-profile-streak-chip.is-loss {
+  background: rgba(135, 59, 44, 0.6);
+  color: #f6d9cf;
+}
+
+:root[data-psl-theme="light"] .psl-profile-streak-chip.is-win {
+  background: #2f6e40;
+  color: #fff8e6;
+}
+
+:root[data-psl-theme="light"] .psl-profile-streak-chip.is-loss {
+  background: #a24f45;
+  color: #fff8e6;
+}
+
+.psl-profile-streak-stats {
+  display: flex;
+  gap: 1rem;
+  margin: 0 0 0 auto;
+  line-height: normal;
+}
+
+/* Each number reads above its label, as the mockup's .stat3. */
+.psl-profile-streak-stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.psl-profile-streak-stats dt {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-profile-streak-stats dd {
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* A result's own color, the mockups' .res-w, .res-l and .res-n. */
+.psl-result-win,
+.psl-result-loss {
+  font-weight: 700;
+}
+
+.psl-result-win {
+  color: #8fc79a;
+}
+
+.psl-result-loss {
+  color: #ec9a80;
+}
+
+.psl-result-none {
+  color: var(--psl-text-muted);
+}
+
+:root[data-psl-theme="light"] .psl-result-win {
+  color: #2f6e40;
+}
+
+:root[data-psl-theme="light"] .psl-result-loss {
+  color: #a24f45;
+}
+
+/* The Profile's tables in the Season page's look (#677), at the mockup's tight row height. */
+.psl-profile-table th,
+.psl-profile-table td {
+  text-align: left;
+}
+
+/* The mockup's .st th: 34.5px, at its font's own line height. */
+.psl-profile-table th {
+  line-height: normal;
+}
+
+.psl-profile-table td {
+  height: 2.375rem;
+  vertical-align: middle;
+}
+
+.psl-profile-table th.psl-season-number-cell,
+.psl-profile-table td.psl-season-number-cell {
+  text-align: right;
+}
+
+.psl-profile-recent-match-deck {
+  color: var(--psl-text-muted);
+}
+
+.psl-profile-go-cell {
+  text-align: right;
+}
+
+/* Over the tables' own text color and Bulma's inherited alignment. */
+.psl-profile-table td.psl-profile-muted,
+.psl-profile-table td.psl-profile-recent-match-deck,
+.psl-profile-table td.psl-result-none {
+  color: var(--psl-text-muted);
+}
+
+.psl-profile-table th.psl-profile-go-cell,
+.psl-profile-table td.psl-profile-go-cell {
+  text-align: right;
+}
+
+/* The season shown from Past seasons, as the mockup's .st tr.open. */
+.psl-profile-table tr.is-open > td {
+  background: var(--psl-chip-done-bg);
+}
+
+.psl-profile-table tr.is-open > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-gold-hover);
+}
+
+/* The hidden header words stay inside the scrolling table, so they never widen the page. */
+.psl-profile-page .table-container {
+  position: relative;
+}
+
+/* A season deck: its cover, then its name over its record (the mockup's .dmini). */
+.psl-profile-deck-mini {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  line-height: normal;
+}
+
+.psl-profile-deck-mini + .psl-profile-deck-mini {
+  margin-top: 0.375rem;
+}
+
+.psl-profile-deck-mini b,
+.psl-profile-deck-name {
+  display: block;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.psl-profile-deck-mini small {
+  display: block;
+  color: var(--psl-text-muted);
+  font-size: 0.78125rem;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.psl-profile-deck-cover {
+  flex: 0 0 3.375rem;
+  width: 3.375rem;
+  height: 2.5rem;
+  border: 1px solid var(--border-color-strong);
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.psl-profile-deck-cover.is-empty {
+  display: grid;
+  place-items: center;
+  padding: 0.125rem;
+  background: var(--surface-overlay);
+  color: var(--psl-text-muted);
+  font-size: 0.5625rem;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.psl-profile-deck-mini.is-spotlight .psl-profile-deck-cover {
+  flex-basis: 5.25rem;
+  width: 5.25rem;
+  height: 3.75rem;
+}
+
+/* The mockup's .strip: label over value, side by side, on the shared stat strip (Commissioner, Admin). */
+.psl-stat-strip.psl-profile-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.psl-stat-strip.psl-profile-strip.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.psl-stat-strip.psl-profile-strip.is-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.psl-stat-strip.psl-profile-strip.is-five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.psl-stat-strip.psl-profile-strip-last {
+  border-bottom: 0;
+}
+
+.psl-profile-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  border-right: 1px solid var(--psl-row-line);
+}
+
+/* One divider between cells: the shared strip's left line goes. */
+.psl-stat-strip.psl-profile-strip > div + div {
+  border-left: 0;
+}
+
+.psl-profile-strip > div:last-child {
+  border-right: 0;
+}
+
+.psl-profile-strip dt {
+  color: var(--psl-text-muted);
+  font-family: var(--psl-font-ui);
+  font-size: var(--psl-label-size);
+  letter-spacing: normal;
+  line-height: normal;
+  text-transform: none;
+}
+
+/* The mockup's .strip b: one line, at the font's own line height. */
+.psl-profile-strip dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--psl-text-strong);
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A deck or a chart in a strip: its own sizes and weights, not a value's, in the mockup's strip column (3px apart). */
+.psl-profile-strip dd.is-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
+  overflow: visible;
+  font-size: 1rem;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.psl-profile-strip dd.is-small {
+  font-size: 0.9375rem;
+}
+
+.psl-profile-strip-unit {
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.psl-profile-strip .psl-meter {
+  height: 6px;
+  margin-top: 0.25rem;
+}
+
+/* The mockup's .meter i: square ends. */
+.psl-profile-strip .psl-meter > i {
+  border-radius: 0;
+}
+
+.psl-profile-strip dd .psl-profile-deck-mini {
+  margin-top: 0.25rem;
+}
+
+.psl-profile-strip dd .psl-profile-deck-mini + .psl-profile-deck-mini {
+  margin-top: 0.375rem;
+}
+
+.psl-profile-strip dd .psl-card-go-link {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 0.375rem;
+}
+
+/* The Season tab: the picker over the picked season, then Win rate by season and Past seasons. */
+.psl-profile-season-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+/* The mockup's .field.select: its name and value inside a field. The native select lies over it, unseen, and opens the
+   list. */
+.psl-profile-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.25rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-control);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.psl-profile-field:hover {
+  border-color: var(--border-color-strong);
+}
+
+.psl-profile-field:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.psl-profile-field small {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+}
+
+.psl-profile-field > span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* The mockup's arrow. */
+.psl-profile-field::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 0.375rem;
+  border-right: 2px solid var(--psl-text-muted);
+  border-bottom: 2px solid var(--psl-text-muted);
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.psl-profile-field > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* The mockup's .field.spick: 40px, the season in bold, "· current" muted, the arrow at the end. */
+.psl-profile-field.psl-profile-season-picker {
+  min-width: min(23.75rem, 100%);
+  height: 2.5rem;
+  font-size: 0.9375rem;
+}
+
+.psl-profile-season-picker b {
+  font-weight: 600;
+}
+
+.psl-profile-season-picker::after {
+  margin-left: auto;
+}
+
+.psl-profile-state {
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* The mockup's upcoming season draws its head's line on the strip's top instead. */
+.psl-profile-upcoming > .psl-season-panel-head {
+  border-bottom: 0;
+}
+
+.psl-profile-upcoming > .psl-profile-strip {
+  border-top: 1px solid var(--border-color);
+}
+
+/* No season: the mockup's .blk, its words in the page's sans at full size, from the left. */
+.psl-season-panel .psl-season-empty.psl-profile-state {
+  gap: 0;
+  padding: 0.75rem 1rem;
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 1rem;
+  text-align: left;
+}
+
+.psl-season-empty.psl-profile-state span {
+  color: var(--psl-text-muted);
+  font-size: 0.84375rem;
+}
+
+.box.psl-profile-state {
+  padding: 0.875rem 1rem;
+}
+
+.psl-profile-state b {
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* The win-rate charts: the gold line on a dashed grid, its labels in the page beside it (the mockup's .chart). */
+.psl-profile-chart {
+  --psl-profile-trend-line: #c9a35f;
+  position: relative;
+  margin: 0.375rem 0 0.25rem;
+  border-bottom: 1px solid var(--border-color);
+  border-left: 1px solid var(--border-color);
+}
+
+:root[data-psl-theme="light"] .psl-profile-chart {
+  --psl-profile-trend-line: #8a6420;
+}
+
+.psl-profile-strip .psl-profile-chart {
+  margin: 0.375rem 0 0 1.875rem;
+}
+
+.psl-profile-chart-grid {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px dashed rgba(201, 163, 95, 0.15);
+  color: var(--psl-text-muted);
+  font-size: 0.65625rem;
+}
+
+:root[data-psl-theme="light"] .psl-profile-chart-grid {
+  border-top-color: var(--border-color);
+}
+
+.psl-profile-chart-grid span {
+  position: absolute;
+  top: -0.4375rem;
+  left: -2.125rem;
+}
+
+.psl-profile-trend-chart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.psl-profile-trend-line {
+  fill: none;
+  stroke: var(--psl-profile-trend-line);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.psl-profile-trend-point {
+  fill: var(--psl-profile-trend-line);
+}
+
+.psl-profile-trend-hit {
+  fill: transparent;
+}
+
+.psl-profile-season-chart {
+  padding: 0.75rem 1rem 0.625rem 3.25rem;
+}
+
+.psl-profile-chart-x {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 0.25rem;
+  color: var(--psl-text-muted);
+  font-size: 0.71875rem;
+}
+
+/* The Decks tab: Season and Sort, then each deck's row; an open row shows its matches under it. */
+.psl-profile-deck-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem 0.625rem;
+}
+
+/* The mockup's .filters .field.select. */
+.psl-profile-deck-filters .psl-profile-field {
+  gap: 0.375rem;
+  padding: 0 0.5rem 0 0.625rem;
+}
+
+.psl-profile-deck-filters .psl-profile-field::after {
+  margin-left: 0.125rem;
+}
+
+.psl-profile-deck-count {
+  margin-left: auto;
+  font-size: 0.84375rem;
+}
+
+/* The mockup's .st: 14px, 46px rows, numbers to the right, and no deck library minimum width. */
+.psl-profile-deck-table {
+  width: 100%;
+}
+
+.psl-deck-library-table.psl-profile-deck-table {
+  min-width: 0;
+  font-size: 0.875rem;
+}
+
+.psl-deck-library-table.psl-profile-deck-table th {
+  padding: 0.5625rem 0.75rem;
+  font-size: 0.78125rem;
+  line-height: normal;
+}
+
+.psl-deck-library-table.psl-profile-deck-table td {
+  height: 2.875rem;
+  padding: 0 0.75rem;
+  vertical-align: middle;
+}
+
+.psl-profile-deck-table th.psl-deck-library-table-number,
+.psl-profile-deck-table td.psl-deck-library-table-number {
+  text-align: right;
+}
+
+/* The current deck's row, as the mockup's .st tr.me. */
+.psl-profile-deck-table tr.is-viewer > td {
+  background: var(--psl-row-own-bg);
+}
+
+.psl-profile-deck-table tr.is-viewer > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent-gold);
+}
+
+.psl-profile-deck-table td.psl-profile-go-cell {
+  width: 3.6875rem;
+  text-align: right;
+}
+
+.psl-profile-deck-table .psl-profile-deck-name {
+  font-size: 0.875rem;
+}
+
+/* The open or closed arrow, a bare glyph in gold at the cell's end, 12px in as the mockup's. */
+.psl-profile-deck-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 1.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-gold-hover);
+  cursor: pointer;
+}
+
+.psl-deck-library-table.psl-profile-deck-table .psl-profile-deck-expand > td {
+  height: auto;
+  padding: 0.5rem 0.75rem 0.625rem 4.75rem;
+  background: transparent;
+  text-align: left;
+}
+
+/* A match's result in the text color; its letter tells the result (the mockup's .sub-rows b). */
+.psl-deck-matches-row b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* The mockup's .sub-rows, at their font's own line height. */
+.psl-profile-deck-expand .psl-deck-matches {
+  line-height: normal;
+}
+
+/* The Notifications tab: the list beside the picked message; Unread / All in the head. The rows' fills reach the
+   panel's rounded corners. */
+.psl-profile-notifications {
+  overflow: hidden;
+}
+
+.psl-profile-notifications-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.psl-profile-notification-column {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  border-right: 1px solid var(--border-color);
+}
+
+.psl-profile-notification-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The mockup's .nrow: the dot, who did what over the message and season, then when. */
+.psl-profile-notification-item {
+  display: grid;
+  grid-template-columns: 0.75rem minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.625rem;
+  width: 100%;
+  padding: 0.6875rem 1rem;
+  border: 0;
+  border-bottom: 1px solid var(--psl-row-line);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  line-height: normal;
+  text-align: left;
+}
+
+.psl-profile-notification-item.is-selected {
+  background: rgba(201, 163, 95, 0.09);
+  box-shadow: inset 3px 0 0 var(--accent-gold);
+}
+
+.psl-profile-notification-item .psl-notification-item-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.psl-profile-notification-item time {
+  color: var(--psl-text-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.psl-profile-notification-pane {
+  min-width: 0;
+}
+
+/* The mockup's .ndetail. */
+.psl-profile-notification-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 1rem 1.125rem;
+}
+
+.psl-profile-notification-detail h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--psl-font-ui);
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.psl-profile-notification-detail p {
+  margin: 0;
+  color: var(--psl-text-muted);
+  font-size: 0.875rem;
+}
+
+.psl-profile-notification-from {
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+  line-height: normal;
+}
+
+.psl-profile-notification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.psl-profile-notifications-empty {
+  margin: 0;
+  padding: 0.875rem 1rem;
+  color: var(--psl-text-muted);
+  font-size: 0.84375rem;
+}
+
+.psl-profile-notifications-error {
+  margin: 0.75rem 1rem 0;
+  color: var(--psl-error-text);
+}
+
+.psl-profile-load-more {
+  padding: 0.75rem 1rem;
+}
+
+.psl-profile-load-more .button {
+  justify-content: center;
+  width: 100%;
+}
+
+/* The shared message row (components/NotificationItem), Home's and the Profile's. */
+.psl-notification-dot {
+  width: 0.5625rem;
+  height: 0.5625rem;
+  margin-top: 0.375rem;
+  border-radius: 50%;
+  background: var(--accent-gold);
+}
+
+/* A read message shows no dot; the column stays, so the rows line up. */
+.psl-notification-dot.is-read {
+  visibility: hidden;
+}
+
+.psl-notification-item-copy {
+  display: grid;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.psl-notification-item-line {
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+}
+
+/* The Settings tab: Password, Time zone and Prices, one form each over a divider (the mockup's .form). */
+.psl-profile-settings > .psl-profile-form + .psl-profile-form {
+  border-top: 1px solid var(--border-color);
+}
+
+.psl-profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem 1rem;
+}
+
+.psl-profile-form .field:not(:last-child) {
+  margin-bottom: 0;
+}
+
+.psl-profile-form .label {
+  margin-bottom: 0.3125rem;
+  color: var(--psl-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: normal;
+}
+
+/* The mockup's .help and .saved: right under the field, at their font's own line height. */
+.psl-profile-form .help {
+  margin-top: 0;
+  font-size: 0.78125rem;
+  line-height: normal;
+}
+
+/* The mockup's .form h3, .field at the card's width (the currency's narrower) and .saved. */
+.psl-profile-form .psl-season-panel-title {
+  font-weight: 700;
+}
+
+.box.psl-profile-settings {
+  max-width: 42.9375rem;
+}
+
+.psl-profile-form .select,
+.psl-profile-form .select select {
+  width: 100%;
+}
+
+/* The wrapper fits its 36px select. */
+.psl-profile-form .select {
+  height: auto;
+}
+
+.psl-profile-form .select.psl-profile-currency {
+  width: 13.75rem;
+}
+
+.psl-profile-form .psl-profile-saved {
+  color: #8fc79a;
+}
+
+:root[data-psl-theme="light"] .psl-profile-form .psl-profile-saved {
+  color: #2f6e40;
+}
+
+@media screen and (max-width: 768px) {
+  /* The mockup's phone .phero: 12px in, its 18px gap kept. */
+  .psl-profile-hero {
+    padding: 0.75rem;
+  }
+
+  .psl-profile-avatar,
+  .psl-profile-avatar-button {
+    flex-basis: 3.25rem;
+    width: 3.25rem;
+    height: 3.25rem;
+  }
+
+  .psl-profile-name h2 {
+    font-size: 1.25rem;
+  }
+
+  /* Off the Dashboard a phone shows only the tabs (frame 6); an open edit stays. */
+  .psl-profile-band.is-compact .psl-profile-hero:not(.is-editing) {
+    display: none;
+  }
+
+  .psl-profile-band.is-compact .psl-profile-tabs-wrap {
+    border-top: 0;
+  }
+
+  .psl-scroll-fade {
+    position: relative;
+  }
+
+  .psl-profile-tabs {
+    overflow-x: auto;
+    padding: 0 0.5rem;
+    scrollbar-width: none;
+  }
+
+  .psl-profile-edit-form {
+    flex-basis: 100%;
+  }
+
+  .psl-profile-edit-field {
+    flex: 1 1 10rem;
+  }
+
+  .box.psl-profile-summary-row {
+    gap: 0.25rem 0.5rem;
+    padding: 0.75rem;
+  }
+
+  .psl-profile-summary-row > h2,
+  .psl-profile-summary-link {
+    flex-basis: 100%;
+  }
+
+  .psl-profile-summary-link {
+    margin-top: 0.25rem;
+    margin-left: 0;
+  }
+
+  /* The facts' line starts without a separator. */
+  .psl-profile-summary-row > h2 + .psl-profile-sep {
+    display: none;
+  }
+
+  .psl-season-main.psl-profile-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .psl-profile-ring-row > .psl-profile-ring {
+    flex-basis: 4rem;
+    width: 4rem;
+    height: 4rem;
+  }
+
+  .psl-profile-ring-row > .psl-profile-ring > span {
+    font-size: 0.875rem;
+  }
+
+  .psl-profile-ring-row > .psl-profile-ring small {
+    display: none;
+  }
+
+  .psl-stat-strip.psl-profile-strip.is-five {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .psl-stat-strip.psl-profile-strip.is-two,
+  .psl-stat-strip.psl-profile-strip.is-four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .psl-profile-strip > div {
+    padding: 0.75rem 1rem;
+    border-bottom: 0;
+  }
+
+  .psl-profile-season-picker {
+    flex-basis: 100%;
+  }
+
+  .psl-profile-field.psl-profile-season-picker {
+    font-size: 0.875rem;
+  }
+
+  /* The tables fit the phone, without their header row; screen readers still hear its words. */
+  .psl-season-table.psl-profile-table {
+    min-width: 0;
+  }
+
+  .psl-season-table.psl-profile-table thead th {
+    height: 0;
+    padding: 0;
+    border: 0;
+    border-width: 0;
+    font-size: 0;
+    line-height: 0;
+  }
+
+  .psl-profile-season-chart {
+    padding: 0.625rem 0.75rem 0.5rem 2.75rem;
+  }
+
+  .psl-profile-hide-phone {
+    display: none;
+  }
+
+  .psl-deck-library-table.psl-profile-deck-table .psl-profile-deck-expand > td {
+    padding-left: 0.75rem;
+  }
+
+  .psl-profile-notifications-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .psl-profile-notification-column {
+    border-right: 0;
+  }
+
+  /* The picked message opens under its row (#709), without a line of its own, as the mockup's. */
+  .psl-profile-notification-list .psl-profile-notification-detail {
+    align-items: stretch;
+    background: rgba(13, 11, 10, 0.45);
+  }
+
+  :root[data-psl-theme="light"] .psl-profile-notification-list .psl-profile-notification-detail {
+    background: var(--surface-overlay);
+  }
+
+  /* The row above names the message, and Open match spans it (frame 6). */
+  .psl-profile-notification-detail h3 {
+    display: none;
+  }
+
+  .psl-profile-notification-actions .button {
+    flex: 1;
+  }
 }
 
 /* Design-foundation accessibility contract (#684) at the mockups' sizes (D-213): buttons and fields 36px, menu items 30px

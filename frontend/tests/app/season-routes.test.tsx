@@ -3849,24 +3849,24 @@ describe("season routes", () => {
       await waitFor(() => expect(paths.at(-1)).toBe("/profile"));
 
       // An unsaved timezone on Profile, then the generation finishes.
-      await user.click(await screen.findByRole("button", { name: "Settings" }));
-      await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
+      await user.click(await screen.findByRole("tab", { name: "Settings" }));
+      await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
       const draft = playoffBracketEnvelope("draft") as { playoff_bracket: Record<string, unknown> };
       await act(async () => {
         answerGenerate(jsonResponse({ playoff_bracket: { ...draft.playoff_bracket, id: "bracket-2" } }, { status: 201 }));
       });
 
-      // It doesn't take the commissioner back to the playoffs (#746).
+      // It doesn't take the commissioner back to the playoffs (#746); Profile's Settings tab has its own address (#707).
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(paths.at(-1)).toBe("/profile");
+      expect(paths.at(-1)).toBe("/profile?tab=settings");
 
       // Profile's own warning still guards its edits: Stay keeps them on Profile.
       await user.click(screen.getByRole("button", { name: "Leave Profile" }));
       const leaveDialog = await findLeaveDialog();
-      expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+      expect(within(leaveDialog).getByText("You have unsaved changes to your time zone. Leave without saving?")).toBeTruthy();
       await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
-      expect(paths.at(-1)).toBe("/profile");
-      expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+      expect(paths.at(-1)).toBe("/profile?tab=settings");
+      expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
     });
   });
 
@@ -7182,7 +7182,7 @@ function inviteCard(): HTMLElement {
 
 function expectOpenNotifications(): void {
   expect(within(inviteCard()).getByRole("link", { name: "Open notifications" }).getAttribute("href")).toBe(
-    "/profile?view=notifications"
+    "/profile?tab=notifications"
   );
 }
 
@@ -10446,7 +10446,9 @@ describe("season page redesign (#704)", () => {
     const playerCell = within(standings).getAllByRole("row")[2].querySelector(".psl-season-player-cell") as HTMLElement;
     expect(cascadedValue(playerCell, "position", [], PHONE_VIEWPORT)).toBe("sticky");
     expect(cascadedValue(playerCell, "left", [], PHONE_VIEWPORT)).toBe("0");
-    const fade = cssRules().find((rule) => rule.selector === ".psl-season-table-wrap::after")?.body ?? "";
+    // One fade rule for the Season page's tables and the Profile's scrolling rows (#707).
+    const fade =
+      cssRules().find((rule) => rule.selector.split(/,\s*/).includes(".psl-season-table-wrap::after"))?.body ?? "";
     expect(fade).toContain("linear-gradient(90deg, transparent, var(--psl-surface))");
     expect(fade).toContain("pointer-events: none;");
     // The wide table scrolls inside its wrapper: neither the wrapper nor the panel's column grows to fit it.
@@ -10723,7 +10725,7 @@ describe("Season page as its mockup (#785)", () => {
     const row = within(screen.getByRole("region", { name: "Week 1 matches" })).getByRole("link", {
       name: "Match details for Planeswalker vs Member"
     });
-    expect(row.className).toBe("psl-season-match-link");
+    expect(row.className).toBe("psl-card-go-link");
     expect(row.textContent).toBe("Match details ›");
 
     const weeklyAdd = card("Weekly Add");
@@ -10998,7 +11000,7 @@ describe("Season page as its mockup (#785)", () => {
     const time = within(own).getByText("Sun, Jun 7 · 4:00 PM EDT");
     expect(wrongLooks(time, [["font-size", "0.78125rem"], ["color", "var(--psl-text-muted)"]])).toEqual([]);
     expect(wrongLooks(part(own, ".psl-season-match-result"), [["gap", "0.375rem"], ["align-items", "flex-end"]])).toEqual([]);
-    expect(wrongLooks(part(own, ".psl-season-match-link"), [["font-size", "0.8125rem"]])).toEqual([]);
+    expect(wrongLooks(part(own, ".psl-card-go-link"), [["font-size", "0.8125rem"]])).toEqual([]);
 
     // On a phone the two players stack, the week's dates leave the head (49) and the bye is one line (48).
     expect(wrongLooks(own, [["grid-template-columns", "2.125rem minmax(0, 1fr)"]], PHONE_VIEWPORT)).toEqual([]);

@@ -301,7 +301,7 @@ function outcomeCard(view: InviteView, signOut: () => void): ReactNode {
     </Link>
   );
   const openNotifications = (
-    <Link className="button psl-button-wide" to="/profile?view=notifications">
+    <Link className="button psl-button-wide" to="/profile?tab=notifications">
       Open notifications
     </Link>
   );

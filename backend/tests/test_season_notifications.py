@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import cast
 
 from app.core.security import utc_now
 from app.modules.seasons import notifications as season_notifications
@@ -13,13 +15,20 @@ from app.modules.seasons.models import (
     Season,
     SeasonInvite,
     SeasonInviteStatus,
+    SeasonMatch,
     SeasonStatus,
 )
-from app.modules.seasons.schemas import NotificationsResponse
-from app.modules.seasons.shared import _business_today
+from app.modules.seasons.schemas import NotificationResponse, NotificationsResponse
+from app.modules.seasons.shared import NotificationPage, SeasonDbSession, _business_today
 from app.modules.users.models import User
 from tests.support.db_fakes import FakeExecuteResult
 from tests.support.season_api_fixtures import _season
+from tests.test_profile_services import (
+    _SEASON_PROGRESS_MODELS,
+    _season_progress_world,
+    _store_rows,
+    _world_match,
+)
 
 
 class FakeNotificationSession:
@@ -193,3 +202,125 @@ def test_list_notifications_names_each_season_and_sender() -> None:
     assert [
         (item.season_name, item.actor_name) for item in NotificationsResponse.from_page(page).items
     ] == [("Friday Sealed", "Commander"), ("Friday Sealed", "bea"), (None, None)]
+
+
+# The Profile's rows name the match: "Data confirmed your Week 1 result" (#707, D-272). These read
+# the matches and their rounds with real SQL, so they run on SQLite.
+_NOTIFICATION_MODELS = (*_SEASON_PROGRESS_MODELS, Notification)
+
+
+def _notice(
+    world: SimpleNamespace,
+    recipient: User,
+    *,
+    minute: int,
+    match_id: uuid.UUID | None = None,
+    notification_type: NotificationType = NotificationType.MATCH_RESULT,
+    resource_type: str | None = "season_match",
+) -> Notification:
+    return Notification(
+        id=uuid.uuid4(),
+        user_id=recipient.id,
+        season_id=world.season.id,
+        actor_user_id=world.ash.id,
+        type=notification_type,
+        status=NotificationStatus.UNREAD,
+        title="Match result confirmed",
+        body="Body",
+        resource_type=resource_type,
+        resource_id=match_id or uuid.uuid4(),
+        metadata_json={},
+        created_at=datetime(2026, 6, 6, 12, minute, tzinfo=UTC),
+    )
+
+
+def _listed(
+    world: SimpleNamespace, viewer: User
+) -> tuple[NotificationPage, list[NotificationResponse]]:
+    world.db.statement_count = 0
+    page = asyncio.run(
+        season_notifications.list_notifications(
+            cast(SeasonDbSession, world.db),
+            actor_user_id=viewer.id,
+            status_filter=None,
+            limit=20,
+            offset=0,
+        )
+    )
+    return page, NotificationsResponse.from_page(page).items
+
+
+def test_list_notifications_names_each_match_by_its_round_and_the_viewers_part() -> None:
+    world = _season_progress_world(models=_NOTIFICATION_MODELS)
+    week_one = _world_match(world, world.weeks[0], world.ash)
+    # A playoff match the viewer (say, a commissioner) is not in.
+    semifinal = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=world.playoff.id,
+        round_id=world.semifinal.id,
+        is_bye=False,
+        player_one_participant_id=world.seats[world.bree.id].id,
+        player_two_participant_id=world.seats[world.cole.id].id,
+        player_one_user_id=world.bree.id,
+        player_two_user_id=world.cole.id,
+    )
+    _store_rows(world, week_one, semifinal)
+    mine = [
+        _notice(world, world.me, minute=5, match_id=week_one.id),
+        _notice(world, world.me, minute=4, match_id=semifinal.id),
+        # A match since deleted: the row keeps today's words.
+        _notice(world, world.me, minute=3),
+        # Not about a match, though it names a resource.
+        _notice(
+            world,
+            world.me,
+            minute=2,
+            notification_type=NotificationType.PLAYOFFS,
+            resource_type="season_playoff_bracket",
+        ),
+        _notice(
+            world, world.me, minute=1, notification_type=NotificationType.SYSTEM, resource_type=None
+        ),
+    ]
+    theirs = _notice(world, world.ash, minute=6, match_id=week_one.id)
+    _store_rows(world, *mine, theirs)
+
+    _, items = _listed(world, world.me)
+    _, ash_items = _listed(world, world.ash)
+
+    # Named as the notices themselves name a match (MatchNotice): a week, else the playoff round.
+    assert [(item.id, item.match_label, item.viewer_in_match) for item in items] == [
+        (mine[0].id, "Week 1", True),
+        (mine[1].id, "Semifinal", False),
+        (mine[2].id, None, None),
+        (mine[3].id, None, None),
+        (mine[4].id, None, None),
+    ]
+    # Still only the viewer's own notifications, each told from the viewer's own part.
+    assert [(item.id, item.match_label, item.viewer_in_match) for item in ash_items] == [
+        (theirs.id, "Week 1", True)
+    ]
+
+
+def test_the_notification_list_runs_the_same_statements_for_one_match_or_five() -> None:
+    def statements(match_count: int) -> int:
+        world = _season_progress_world(models=_NOTIFICATION_MODELS)
+        matches = [_world_match(world, week, world.ash) for week in world.weeks[:match_count]]
+        _store_rows(world, *matches)
+        _store_rows(
+            world,
+            *(
+                _notice(world, world.me, minute=minute, match_id=match.id)
+                for minute, match in enumerate(matches)
+            ),
+        )
+        page, items = _listed(world, world.me)
+        assert len(page.notifications) == match_count
+        assert {item.match_label for item in items} == {
+            f"Week {week.round_number}" for week in world.weeks[:match_count]
+        }
+        return cast(int, world.db.statement_count)
+
+    # The page, its season names, its sender names and its matches: never one per match.
+    assert statements(1) == statements(5) == 4

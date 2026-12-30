@@ -669,7 +669,7 @@ describe("auth route behavior", () => {
 
     await user.click(screen.getByRole("menuitem", { name: "Notifications" }));
     await waitFor(() => {
-      expect(paths.at(-1)).toBe("/profile?view=notifications");
+      expect(paths.at(-1)).toBe("/profile?tab=notifications");
     });
 
     expect(fetchMock).toHaveBeenCalledWith(

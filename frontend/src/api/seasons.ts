@@ -295,6 +295,9 @@ export interface SeasonNotification {
   // The season's name and the sender's name (display name, else username), from the list (#272).
   seasonName: string | null;
   actorName: string | null;
+  // A match's week, else its playoff round, and whether the viewer plays in it, from the list (#707).
+  matchLabel: string | null;
+  viewerInMatch: boolean;
   metadata: Record<string, unknown>;
   readAt: string | null;
   archivedAt: string | null;
@@ -1678,6 +1681,8 @@ function normalizeNotification(value: ApiSchema<"NotificationResponse">): Season
     inviteClosed: notification.invite_actionable === false,
     seasonName: readNullableString(notification, "season_name"),
     actorName: readNullableString(notification, "actor_name"),
+    matchLabel: readNullableString(notification, "match_label"),
+    viewerInMatch: notification.viewer_in_match === true,
     metadata: normalizeMetadata(notification.metadata),
     readAt: readNullableString(notification, "read_at"),
     archivedAt: readNullableString(notification, "archived_at"),

@@ -5,7 +5,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 
+import { CardGoLink } from "../../src/components/CardGoLink";
 import { ConfirmationDialog } from "../../src/components/ConfirmationDialog";
+import { NotificationItem } from "../../src/components/NotificationItem";
+import { SegmentedControl } from "../../src/components/SegmentedControl";
+import { Tabs, tabId, tabPanelId } from "../../src/components/Tabs";
 import { NavigationSuccessToast } from "../../src/components/NavigationSuccessToast";
 import { useConfirmAction } from "../../src/components/useConfirmAction";
 import { currentUnsavedChanges, useUnsavedChangesWarning } from "../../src/components/useUnsavedChangesWarning";
@@ -368,5 +372,198 @@ describe("NavigationSuccessToast", () => {
 
     await user.click(screen.getByRole("button", { name: "Reload" }));
     expect(screen.queryByText("Signed in as ada.")).toBeNull();
+  });
+});
+
+// The page's own rule for a move within it that drops changes, such as leaving Profile's Settings tab (#707).
+function TabbedUnsavedPage() {
+  const warning = useUnsavedChangesWarning(
+    true,
+    "your timezone",
+    undefined,
+    (current, next) => current.search === "?tab=settings" && next.search !== "?tab=settings"
+  );
+  const location = useLocation();
+  return (
+    <>
+      <p>Tab {location.search}</p>
+      <Link to="/profile?tab=notifications">Notifications</Link>
+      <Link to="/profile?tab=settings">Settings</Link>
+      {warning}
+    </>
+  );
+}
+
+describe("useUnsavedChangesWarning within a page", () => {
+  it("asks for a move within the page that the page says drops its changes, and only for that one (#707)", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryDataRouter initialEntries={["/profile?tab=settings"]}>
+        <Routes>
+          <Route element={<TabbedUnsavedPage />} path="/profile" />
+        </Routes>
+      </MemoryDataRouter>
+    );
+
+    await user.click(screen.getByRole("link", { name: "Notifications" }));
+    const dialog = await findLeaveDialog();
+    expect(within(dialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Stay" }));
+    expect(screen.getByText("Tab ?tab=settings")).toBeTruthy();
+
+    await user.click(screen.getByRole("link", { name: "Notifications" }));
+    await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
+    expect(await screen.findByText("Tab ?tab=notifications")).toBeTruthy();
+
+    // Coming back drops nothing.
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByText("Tab ?tab=settings")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+const PROFILE_TABS = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "season", label: "Season" },
+  { id: "settings", label: "Settings" }
+] as const;
+
+function TabsHarness({ onSelect = vi.fn() }: { onSelect?: (id: string) => void }) {
+  const [selected, setSelected] = useState<string>("season");
+  return (
+    <>
+      <Tabs
+        idPrefix="profile"
+        label="Profile sections"
+        onSelect={(id) => {
+          onSelect(id);
+          setSelected(id);
+        }}
+        selected={selected}
+        tabs={PROFILE_TABS}
+      />
+      <div aria-labelledby={tabId("profile", selected)} id={tabPanelId("profile")} role="tabpanel">
+        {selected} panel
+      </div>
+    </>
+  );
+}
+
+describe("Tabs (#707)", () => {
+  it("is a tablist whose open tab names the panel, and a click opens a tab", async () => {
+    const onSelect = vi.fn();
+    const user = userEvent.setup();
+    render(<TabsHarness onSelect={onSelect} />);
+
+    const list = screen.getByRole("tablist", { name: "Profile sections" });
+    const tabs = within(list).getAllByRole("tab");
+    expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("aria-selected"), tab.tabIndex])).toEqual([
+      ["Dashboard", "false", -1],
+      ["Season", "true", 0],
+      ["Settings", "false", -1]
+    ]);
+    expect(tabs[1].getAttribute("aria-controls")).toBe(tabPanelId("profile"));
+    expect(screen.getByRole("tabpanel", { name: "Season" }).textContent).toBe("season panel");
+
+    await user.click(tabs[2]);
+    expect(onSelect).toHaveBeenLastCalledWith("settings");
+    expect(screen.getByRole("tabpanel", { name: "Settings" })).toBeTruthy();
+  });
+
+  it("moves between tabs with the arrow keys, Home and End, opening the one it reaches", async () => {
+    const user = userEvent.setup();
+    render(<TabsHarness />);
+
+    await user.click(screen.getByRole("tab", { name: "Season" }));
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Settings", selected: true }));
+    // Past the last one it wraps to the first, and back.
+    await user.keyboard("{ArrowRight}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Dashboard", selected: true }));
+    await user.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Settings", selected: true }));
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Dashboard", selected: true }));
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Settings", selected: true }));
+  });
+});
+
+describe("SegmentedControl (#707)", () => {
+  it("is a group of pressed buttons and reports the one picked", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <SegmentedControl
+        label="Show"
+        onChange={onChange}
+        options={[
+          { label: "Unread · 3", value: "unread" },
+          { label: "All", value: "all" }
+        ]}
+        value="unread"
+      />
+    );
+
+    const group = screen.getByRole("group", { name: "Show" });
+    expect(group.className).toBe("psl-season-toggle");
+    expect(
+      within(group)
+        .getAllByRole("button")
+        .map((button) => [button.textContent, button.getAttribute("aria-pressed")])
+    ).toEqual([
+      ["Unread · 3", "true"],
+      ["All", "false"]
+    ]);
+    await user.click(within(group).getByRole("button", { name: "All" }));
+    expect(onChange).toHaveBeenCalledWith("all");
+  });
+});
+
+describe("CardGoLink (#707)", () => {
+  it("is a link whose › is for the eye only", () => {
+    render(
+      <MemoryDataRouter>
+        <CardGoLink to="/vault">Open Vault</CardGoLink>
+      </MemoryDataRouter>
+    );
+
+    const link = screen.getByRole("link", { name: "Open Vault" });
+    expect(link.getAttribute("href")).toBe("/vault");
+    expect(link.className).toBe("psl-card-go-link");
+    expect(link.textContent).toBe("Open Vault ›");
+  });
+});
+
+describe("NotificationItem (#707)", () => {
+  it("shows the title, its other lines and a short time with the full time in its title", () => {
+    render(
+      <NotificationItem
+        createdAt="2026-12-15T15:00:00Z"
+        isUnread
+        lines={["Message 0.", "Friday Sealed"]}
+        now={Date.parse("2026-12-15T17:00:00Z")}
+        title="Bea entered a result"
+      />
+    );
+
+    expect(screen.getByText("Unread").className).toBe("is-sr-only");
+    expect(screen.getByText("Bea entered a result").className).toBe("psl-notification-item-title");
+    expect(screen.getByText("Message 0.").className).toBe("psl-notification-item-line");
+    const time = screen.getByText("2h");
+    expect(time.tagName).toBe("TIME");
+    expect(time.getAttribute("dateTime")).toBe("2026-12-15T15:00:00Z");
+    expect(time.getAttribute("title")).toBe("Dec 15, 2026, 10:00 AM EST");
+  });
+
+  it("has no dot for a read message, nor for a list without one", () => {
+    const { container, rerender } = render(
+      <NotificationItem createdAt={null} isUnread={false} now={0} title="Welcome" />
+    );
+    expect(container.querySelector(".psl-notification-dot.is-read")).toBeTruthy();
+    expect(screen.queryByText("Unread")).toBeNull();
+    rerender(<NotificationItem createdAt={null} now={0} title="Welcome" />);
+    expect(container.querySelector(".psl-notification-dot")).toBeNull();
+    expect(container.querySelector("time")).toBeNull();
   });
 });

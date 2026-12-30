@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
+import { unreadBadgeCount } from "../../src/components/UnreadBadge";
+import { loadProfileUnreadBadge } from "../../src/features/profile/profileUnreadBadge";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import {
   DESKTOP_VIEWPORT,
@@ -441,6 +443,11 @@ function mockSeasonProgressProfile(trend: ReturnType<typeof seasonTrendPoint>[])
           }
         }
       });
+    }
+
+    // The Season tab's details read; the current season shows without it.
+    if (url.startsWith("/api/v1/profile/me/seasons/") && method === "GET") {
+      return jsonResponse({ error: { code: "profile_season_not_found", message: "Season not found." } }, { status: 404 });
     }
 
     throw new Error(`Unexpected request: ${method} ${url}`);
@@ -1062,99 +1069,54 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
+    // No picture: the player's initials (#683, #707).
     const profilePicture = screen.getByRole("img", { name: "planeswalker profile picture" });
-    expect(profilePicture).toBeTruthy();
-    expect(profilePicture.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
+    expect(profilePicture.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
     expect(
-      screen.getByRole("img", {
-        name: "Current season win rate 78% with record 7-2"
-      })
-    ).toBeTruthy();
+      within(screen.getByRole("tablist", { name: "Profile" }))
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent)
+    ).toEqual(["Dashboard", "Season", "Decks", "Notifications", "Settings"]);
+    expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
+    // The Dashboard sums the season up in one row; its details are on the Season tab (D-263).
+    const summary = screen.getByRole("region", { name: "League Season Alpha · Foundations" });
+    expect(within(summary).getByRole("link", { name: "Season details" }).getAttribute("href")).toBe("/profile?tab=season");
+    expect(screen.queryByText("Packs remaining")).toBeNull();
     expect(screen.getByRole("img", { name: "Career win rate 60% with 1 win and 1 loss" })).toBeTruthy();
-    expect(screen.getByText("Current Season")).toBeTruthy();
-    expect(screen.getByText("League Season Alpha")).toBeTruthy();
-    expect(screen.getByText("Foundations (FDN)")).toBeTruthy();
-    expect(screen.getByText("Record")).toBeTruthy();
-    expect(screen.getByText("7-2")).toBeTruthy();
-    expect(screen.getByText("This week")).toBeTruthy();
-    expect(screen.getByText("vs Ember Mage")).toBeTruthy();
-    expect(screen.getByText("Standing")).toBeTruthy();
-    expect(screen.getByText("2nd of 13")).toBeTruthy();
-    expect(screen.getByText("Deck Size")).toBeTruthy();
-    expect(screen.getByText("45")).toBeTruthy();
-    expect(screen.getByText("Player Limit")).toBeTruthy();
-    expect(screen.getByText("13")).toBeTruthy();
-    expect(screen.getByText("Packs Remaining")).toBeTruthy();
-    expect(screen.getByText("1")).toBeTruthy();
-    // Without the player's season progress, the panel keeps its existing fields only.
-    expect(screen.queryByText("Game Record")).toBeNull();
-    expect(screen.queryByRole("heading", { name: "This Season's Matches" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Vault" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Vault Summary" })).toBeTruthy();
-    expect(screen.getByText("Cards Available").nextElementSibling?.textContent).toBe("127");
-    expect(screen.getByText("Decks Created").nextElementSibling?.textContent).toBe("3");
+    const vault = screen.getByRole("region", { name: "Vault" });
+    expect(within(vault).getByText("Cards available").nextElementSibling?.textContent).toBe("127");
+    expect(within(vault).getByText("Decks created").nextElementSibling?.textContent).toBe("3");
     // The backend does not price cards yet, so the value stays hidden.
-    expect(screen.queryByText("Total Vault Value")).toBeNull();
+    expect(within(vault).queryByText("Total value")).toBeNull();
     // A profile with no counted matches shows each dashboard panel's empty state.
-    for (const heading of [
-      "Recent Form",
-      "Recent Matches",
-      "Deck Spotlight",
-      "Win Rate By Season",
-      "Season History"
-    ]) {
+    for (const heading of ["League", "Recent form", "Deck spotlight", "Vault"]) {
       expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
     }
-    expect(screen.getAllByText("No counted matches yet.")).toHaveLength(2);
-    expect(screen.getAllByText("No finished seasons yet.")).toHaveLength(2);
-    expect(screen.getByText("League Stats")).toBeTruthy();
-    expect(screen.getByText("Best Regular Season Finish")).toBeTruthy();
-    expect(screen.getByText("Playoff Stats")).toBeTruthy();
-    expect(
-      screen.getByRole("img", {
-        name: "Playoff win rate 70% with record 7-3"
-      })
-    ).toBeTruthy();
-    expect(screen.getByText("Playoff Record")).toBeTruthy();
-    expect(screen.getByText("7W - 3L")).toBeTruthy();
-    expect(screen.getByText("Playoff Win Rate")).toBeTruthy();
-    expect(screen.getAllByText("70%")).toHaveLength(2);
-    expect(screen.getByText("Playoff Appearances")).toBeTruthy();
-    expect(screen.getByText("Championships")).toBeTruthy();
-    expect(screen.queryByText("Best Playoff Finish")).toBeNull();
-    expect(screen.getByText("League Insights")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Win rate by season" })).toBeNull();
+    expect(screen.getAllByText("No counted matches yet.")).toHaveLength(1);
+    expect(screen.getByText("No season deck has a counted match yet.")).toBeTruthy();
+    const league = screen.getByRole("region", { name: "League" });
+    expect(within(league).getByText("Best regular season finish")).toBeTruthy();
+    expect(within(league).getByRole("img", { name: "Playoff win rate 70% with record 7-3" }).textContent).toBe("70%playoffs");
+    expect(within(league).getByText("Playoff record").nextElementSibling?.textContent).toBe("7W - 3L");
+    expect(within(league).getByText("Playoff appearances").nextElementSibling?.textContent).toBe("4");
+    expect(within(league).getByText("Championships").nextElementSibling?.textContent).toBe("2");
+    expect(within(league).getByText("Best playoff finish").nextElementSibling?.textContent).toBe("Champion");
     expect(screen.queryByText("Insights coming soon.")).toBeNull();
     expect(screen.getByText("Insights appear after your first counted matches.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Settings" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("tab", { name: "Settings" }).hasAttribute("disabled")).toBe(false);
     expect(screen.queryByRole("button", { name: "Request a Feature" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Report a Bug" })).toBeNull();
     expect(screen.queryByText("Friday Night Sealed")).toBeNull();
-    expect(screen.queryByText("Title")).toBeNull();
     expect(screen.queryByRole("link", { name: "Return home" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit Profile Picture" })).toBeNull();
-    const profileSummaryEditButton = screen.getByRole("button", { name: "Edit profile summary" });
-    expect(profileSummaryEditButton).toBeTruthy();
-    expect(profileSummaryEditButton.querySelector(".lucide-pencil")).toBeTruthy();
-    expect(profileSummaryEditButton.querySelector(".lucide-save")).toBeNull();
-    // The shared focus ring shows on the toggle, also while the pointer is over it (#699).
-    expect(cascadedValue(profileSummaryEditButton, "outline", [":hover", ":focus-visible"])).toBe(
-      "2px solid var(--focus-ring)"
-    );
+    const profileEditButton = screen.getByRole("button", { name: "Edit profile" });
+    expect(profileEditButton.className).toBe("button");
+    expect(profileEditButton.querySelector(".lucide-pencil")).toBeTruthy();
     const mainNavigation = screen.getByRole("navigation", { name: "main navigation" });
     expect(within(mainNavigation).getByRole("heading", { name: "Profile" }).className).toContain(
       "psl-navbar-page-title"
     );
-    const playoffSection = document.querySelector(".psl-profile-playoff-section");
-    expect(playoffSection?.querySelector(".psl-profile-section-header")).toBeTruthy();
-    expect(
-      playoffSection?.querySelector(".psl-profile-playoff-panel.psl-profile-dashboard-metric-layout")
-    ).toBeTruthy();
-    expect(playoffSection?.querySelector(".psl-profile-playoff-panel > .psl-profile-win-rate-ring")).toBeTruthy();
-    expect(playoffSection?.querySelector(".psl-profile-playoff-panel > .psl-profile-league-stat-list")).toBeTruthy();
-    expect(playoffSection?.querySelector(".psl-profile-current-season-summary")).toBeNull();
-    const leagueInsightsSection = document.querySelector(".psl-profile-league-insights-section");
-    expect(leagueInsightsSection?.querySelector(".psl-profile-section-header")).toBeTruthy();
-    expect(leagueInsightsSection?.querySelectorAll(".psl-profile-league-stat")).toHaveLength(0);
     const profileHomeLink = within(mainNavigation).getByRole("link", { name: "Home" });
     expect(profileHomeLink.querySelector('img[src="/psl-symbol.png"]')).toBeTruthy();
     expect(screen.queryByRole("link", { name: "PSL" })).toBeNull();
@@ -1167,17 +1129,16 @@ describe("AppShell", () => {
     expect(screen.queryByRole("link", { name: "Cards" })).toBeNull();
     const userMenuButton = screen.getByRole("button", { name: "Open user menu" });
     expect(userMenuButton).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Notifications" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /^Notifications/ })).toBeTruthy();
 
     await user.click(userMenuButton);
     // The top bar's links are not in it, and on Profile neither are its Notifications and Settings (#690).
     expect(menuLabels()).toEqual(["Logout"]);
 
-    await user.click(profileSummaryEditButton);
-    expect(screen.getByRole("button", { name: "Save profile summary" }).querySelector(".lucide-save")).toBeTruthy();
+    await user.click(profileEditButton);
     const profilePictureEditButton = screen.getByRole("button", { name: "Edit Profile Picture" });
-    expect(profilePictureEditButton).toBeTruthy();
-    expect(profilePictureEditButton.querySelector(".psl-profile-picture-symbol .ms-w")).toBeTruthy();
+    expect(profilePictureEditButton.querySelector("img.psl-profile-avatar")).toBeTruthy();
+    expect(profilePictureEditButton.textContent).toBe("Change picture");
     await user.click(profilePictureEditButton);
     expect(screen.getByRole("dialog", { name: "Edit Profile Picture" })).toBeTruthy();
     await user.upload(
@@ -1205,18 +1166,22 @@ describe("AppShell", () => {
     const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
     const titleSelect = screen.getByLabelText("Title") as HTMLSelectElement;
     expect(usernameInput.value).toBe("planeswalker");
+    // "No title" is the first Title option (#707).
     expect(Array.from(titleSelect.options).map((option) => option.textContent)).toEqual([
-      "Title",
+      "No title",
       "League Champion",
       "Draft Master"
     ]);
+    // Price currency moved to Settings (#707).
+    expect(screen.queryByLabelText("Price currency")).toBeNull();
 
     await user.clear(usernameInput);
     await user.type(usernameInput, "deckmaster");
     await user.selectOptions(titleSelect, "Draft Master");
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    expect(screen.getByRole("button", { name: "Cancel" }).className).toBe("button is-ghost");
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save.className).toBe("button is-primary");
+    await user.click(save);
     await confirmStep(user, "Save profile summary");
 
     await waitFor(() => {
@@ -1236,8 +1201,8 @@ describe("AppShell", () => {
       });
     });
     expect(screen.getByRole("heading", { name: "deckmaster" })).toBeTruthy();
-    expect(screen.getByText("Draft Master")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Edit profile summary" }).querySelector(".lucide-pencil")).toBeTruthy();
+    expect(screen.getByText("Draft Master").className).toBe("psl-profile-chip");
+    expect(screen.getByRole("button", { name: "Edit profile" }).querySelector(".lucide-pencil")).toBeTruthy();
   });
 
   it("asks the leave warning before signing out with unsaved changes, and Stay keeps the session and the edits", async () => {
@@ -1266,7 +1231,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
     await user.type(screen.getByLabelText("Current password"), "Current1!");
 
     // Unsaved changes: Sign out asks the leave warning instead of "Sign out?" (#361).
@@ -1337,8 +1302,8 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByRole("tabpanel", { name: "Settings" })).toBeTruthy();
     expect(
       screen.getByText("Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.")
     ).toBeTruthy();
@@ -1397,7 +1362,7 @@ describe("AppShell", () => {
     expect(await screen.findByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
   });
 
-  it("shows the price currency in the profile summary form, saves a change and reloads it", async () => {
+  it("shows the price currency in Settings, saves a change and reloads it (#707)", async () => {
     // #283: USD is every account's default; the saved choice comes back with the profile.
     let savedCurrency = "usd";
     const baseFetch = createProfileRouteFetch();
@@ -1416,35 +1381,33 @@ describe("AppShell", () => {
         .filter(([, init]) => init?.method === "PATCH")
         .map(([, init]) => JSON.parse(String(init?.body)) as unknown);
     const currencySelect = () => screen.getByLabelText("Price currency") as HTMLSelectElement;
+    const saveCurrency = () => screen.getByRole("button", { name: "Save currency" }) as HTMLButtonElement;
     const user = userEvent.setup();
 
-    const firstVisit = renderProfileShell();
-    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    const firstVisit = renderProfileShell("/profile?tab=settings");
+    await screen.findByRole("heading", { name: "Prices" });
     expect(Array.from(currencySelect().options).map((option) => [option.value, option.textContent])).toEqual([
       ["usd", "USD ($)"],
       ["eur", "EUR (€)"]
     ]);
     expect(currencySelect().value).toBe("usd");
+    // Saving with nothing changed is off (#685).
+    expect(saveCurrency().disabled).toBe(true);
 
     await user.selectOptions(currencySelect(), "EUR (€)");
-    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
-    const dialog = await findStepDialog("Save profile summary");
-    expect(
-      within(dialog).getByText("Save your profile summary? Username planeswalker, no title, prices in EUR (€).")
-    ).toBeTruthy();
-    await confirmStep(user, "Save profile summary");
-    expect(await screen.findByText("Profile summary saved.")).toBeTruthy();
+    expect(screen.getAllByText("Not saved yet")).toHaveLength(1);
+    await user.click(saveCurrency());
+    const dialog = await findStepDialog("Save currency");
+    expect(within(dialog).getByText("Save your price currency as EUR (€)?")).toBeTruthy();
+    await confirmStep(user, "Save currency");
+    expect(await screen.findByText("Price currency saved.")).toBeTruthy();
     expect(patchBodies()).toEqual([{ price_currency: "eur" }]);
-
-    await user.click(screen.getByRole("button", { name: "Edit profile summary" }));
     expect(currencySelect().value).toBe("eur");
-    // Saving with nothing changed sends nothing.
-    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
-    expect(patchBodies()).toHaveLength(1);
+    expect(saveCurrency().disabled).toBe(true);
 
     firstVisit.unmount();
-    renderProfileShell();
-    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    renderProfileShell("/profile?tab=settings");
+    await screen.findByRole("heading", { name: "Prices" });
     expect(currencySelect().value).toBe("eur");
   });
 
@@ -1463,7 +1426,7 @@ describe("AppShell", () => {
     const user = userEvent.setup();
 
     renderProfileShell();
-    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
     const usernameInput = screen.getByLabelText("Username") as HTMLInputElement;
     await user.clear(usernameInput);
     await user.type(usernameInput, "deckmaster");
@@ -1475,7 +1438,7 @@ describe("AppShell", () => {
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("deckmaster");
 
-    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     const dialog = await findStepDialog("Save profile summary");
     expect(within(dialog).getByText("Save your profile summary? Username deckmaster, no title.")).toBeTruthy();
     expect(patchCount()).toBe(0);
@@ -1484,7 +1447,7 @@ describe("AppShell", () => {
     expect((screen.getByLabelText("Username") as HTMLInputElement).value).toBe("deckmaster");
     expect(patchCount()).toBe(0);
 
-    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await confirmStep(user, "Save profile summary");
     const errorDialog = await findStepDialog("Save profile summary");
     expect(await within(errorDialog).findByText("That username is taken.")).toBeTruthy();
@@ -1510,7 +1473,7 @@ describe("AppShell", () => {
     const user = userEvent.setup();
 
     renderProfileShell();
-    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
     await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
     await user.upload(screen.getByLabelText("Profile picture upload"), new File(["avatar"], "avatar.png", { type: "image/png" }));
     await user.click(screen.getByRole("button", { name: "Upload profile picture" }));
@@ -1561,7 +1524,7 @@ describe("AppShell", () => {
       }) as unknown as typeof fetch;
       const user = userEvent.setup();
       renderProfileShell();
-      await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+      await user.click(await screen.findByRole("button", { name: "Edit profile" }));
       await user.click(avatarButton());
       return { finish: (response: Response) => finish(response), user };
     }
@@ -1751,25 +1714,25 @@ describe("AppShell", () => {
 
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    await user.selectOptions(screen.getByLabelText("Timezone"), "America/Los_Angeles");
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
 
-    // Switching views would drop the selection, so it asks first (#361); Stay keeps the exact zone.
-    for (const name of ["Dashboard", "Notifications"]) {
-      await user.click(screen.getByRole("button", { name }));
+    // Switching tabs would drop the selection, so it asks first (#361, #707); Stay keeps the exact zone.
+    for (const name of ["Dashboard", "Notifications", "Season"]) {
+      await user.click(screen.getByRole("tab", { name: new RegExp(`^${name}`) }));
       const leaveDialog = await findLeaveDialog();
-      expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+      expect(within(leaveDialog).getByText("You have unsaved changes to your time zone. Leave without saving?")).toBeTruthy();
       await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
-      expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+      expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
     }
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
 
     // Leave without saving goes to the Dashboard and drops the selection.
-    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
     await user.click(within(await findLeaveDialog()).getByRole("button", { name: "Leave without saving" }));
-    await waitFor(() => expect(screen.queryByLabelText("Timezone")).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    expect((screen.getByLabelText("Timezone") as HTMLSelectElement).value).toBe("");
+    await waitFor(() => expect(screen.queryByLabelText("Time zone")).toBeNull());
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   });
 
@@ -1778,9 +1741,9 @@ describe("AppShell", () => {
 
     renderProfileShell("/profile?view=settings");
 
-    expect(await screen.findByLabelText("Timezone")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Notifications" }).getAttribute("aria-pressed")).toBe("false");
+    expect(await screen.findByLabelText("Time zone")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: /^Notifications/ }).getAttribute("aria-selected")).toBe("false");
   });
 
   it("warns before leaving or signing out with only an unsaved timezone, and Stay keeps the session and the zone", async () => {
@@ -1795,8 +1758,8 @@ describe("AppShell", () => {
 
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
     expect(leaveWarns()).toBe(false);
     await user.selectOptions(select, "America/Los_Angeles");
 
@@ -1805,21 +1768,21 @@ describe("AppShell", () => {
     await user.click(screen.getByRole("button", { name: "Open user menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
     const signOutLeave = await findStepDialog("Leave without saving");
-    expect(within(signOutLeave).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+    expect(within(signOutLeave).getByText("You have unsaved changes to your time zone. Leave without saving?")).toBeTruthy();
     await user.click(within(signOutLeave).getByRole("button", { name: "Stay" }));
     expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
     expect(select.value).toBe("America/Los_Angeles");
 
     await user.click(screen.getByRole("link", { name: "Go to Home" }));
     const leaveDialog = await findLeaveDialog();
-    expect(within(leaveDialog).getByText("You have unsaved changes to your timezone. Leave without saving?")).toBeTruthy();
+    expect(within(leaveDialog).getByText("You have unsaved changes to your time zone. Leave without saving?")).toBeTruthy();
     await user.click(within(leaveDialog).getByRole("button", { name: "Stay" }));
     expect(select.value).toBe("America/Los_Angeles");
 
     // A saved timezone no longer warns.
-    await user.click(screen.getByRole("button", { name: "Save timezone" }));
-    await confirmStep(user, "Save timezone");
-    expect(await screen.findByText("Timezone saved.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save time zone" }));
+    await confirmStep(user, "Save time zone");
+    expect(await screen.findByText("Time zone saved.")).toBeTruthy();
     // The saved zone reaches the page's warning through the form's report, a render later.
     await waitFor(() => expect(leaveWarns()).toBe(false));
   });
@@ -1832,8 +1795,8 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(screen.getByText("Saved: your browser's time zone (America/New_York right now)")).toBeTruthy();
     const options = Array.from(select.options);
@@ -1852,29 +1815,29 @@ describe("AppShell", () => {
     expect(timeZoneName(WINTER)).toBe("EST");
 
     await user.selectOptions(select, "America/Los_Angeles");
-    await user.click(screen.getByRole("button", { name: "Save timezone" }));
+    await user.click(screen.getByRole("button", { name: "Save time zone" }));
     // Saving confirms first (#361).
-    const dialog = await findStepDialog("Save timezone");
-    expect(within(dialog).getByText("Save your timezone as Pacific (America/Los_Angeles)?")).toBeTruthy();
+    const dialog = await findStepDialog("Save time zone");
+    expect(within(dialog).getByText("Save your time zone as Pacific (America/Los_Angeles)?")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
-    await confirmStep(user, "Save timezone");
+    await confirmStep(user, "Save time zone");
 
     // The confirmed message is a toast, not inline text.
-    expect((await screen.findByText("Timezone saved.")).closest(".psl-toast-notification-success")).toBeTruthy();
+    expect((await screen.findByText("Time zone saved.")).closest(".psl-toast-notification-success")).toBeTruthy();
     expect(document.querySelector(".psl-auth-form .help.is-success")).toBeNull();
     expect(patchedBody(fetchMock)).toEqual({ timezone: "America/Los_Angeles" });
     expect(select.value).toBe("America/Los_Angeles");
     expect(screen.getByText("Saved: Pacific (America/Los_Angeles)")).toBeTruthy();
     expect(screen.queryByText("Not saved yet")).toBeNull();
-    expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Save time zone" }) as HTMLButtonElement).disabled).toBe(true);
     expect(timeZoneName(WINTER)).toBe("PST");
 
     // Picking another zone shows the unsaved note; the saved zone stays, and the save toast is unchanged.
     await user.selectOptions(select, "America/Denver");
-    expect(screen.getByText("Timezone saved.").closest(".psl-toast-notification-success")).toBeTruthy();
+    expect(screen.getByText("Time zone saved.").closest(".psl-toast-notification-success")).toBeTruthy();
     expect(screen.getByText("Not saved yet")).toBeTruthy();
     expect(screen.getByText("Saved: Pacific (America/Los_Angeles)")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Save time zone" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("clears the profile timezone with Use my browser's timezone", async () => {
@@ -1886,15 +1849,15 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { name: "planeswalker" });
     expect(timeZoneName(WINTER)).toBe("PST");
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
     expect(select.value).toBe("America/Los_Angeles");
 
     await user.selectOptions(select, "");
-    await user.click(screen.getByRole("button", { name: "Save timezone" }));
-    await confirmStep(user, "Save timezone");
+    await user.click(screen.getByRole("button", { name: "Save time zone" }));
+    await confirmStep(user, "Save time zone");
 
-    expect(await screen.findByText("Timezone saved.")).toBeTruthy();
+    expect(await screen.findByText("Time zone saved.")).toBeTruthy();
     expect(patchedBody(fetchMock)).toEqual({ timezone: null });
     expect(timeZoneName(WINTER)).toBe("EST");
   });
@@ -1912,18 +1875,18 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    await user.selectOptions(screen.getByLabelText("Timezone"), "Europe/Berlin");
-    await user.click(screen.getByRole("button", { name: "Save timezone" }));
-    await confirmStep(user, "Save timezone");
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.selectOptions(screen.getByLabelText("Time zone"), "Europe/Berlin");
+    await user.click(screen.getByRole("button", { name: "Save time zone" }));
+    await confirmStep(user, "Save time zone");
 
     // Like the page's other saves, a refused value shows the server's reason inside the dialog (#538).
-    expect(await within(await findStepDialog("Save timezone")).findByText("That time zone isn't one we know. Pick one from the list.")).toBeTruthy();
-    expect(screen.queryByText("Timezone saved.")).toBeNull();
+    expect(await within(await findStepDialog("Save time zone")).findByText("That time zone isn't one we know. Pick one from the list.")).toBeTruthy();
+    expect(screen.queryByText("Time zone saved.")).toBeNull();
     expect(timeZoneName(WINTER)).toBe("EST");
   });
 
-  it("shows the saved zone and enables Save timezone only for an unsaved change", async () => {
+  it("shows the saved zone and enables Save time zone only for an unsaved change", async () => {
     globalThis.fetch = timezoneFetchMock("America/New_York", () => {
       throw new Error("Nothing is saved in this test.");
     }) as unknown as typeof fetch;
@@ -1932,9 +1895,9 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
-    const saveButton = screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
+    const saveButton = screen.getByRole("button", { name: "Save time zone" }) as HTMLButtonElement;
     expect(select.value).toBe("America/New_York");
     expect(screen.getByText("Saved: Eastern (America/New_York)")).toBeTruthy();
     expect(screen.queryByText("Not saved yet")).toBeNull();
@@ -1960,8 +1923,8 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(select.options[0].textContent).toBe("Use my browser's time zone (America/Chicago)");
     expect(screen.getByText("Saved: your browser's time zone (America/Chicago right now)")).toBeTruthy();
@@ -1978,12 +1941,12 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
     expect(select.value).toBe("Asia/Kolkata");
     expect(select.selectedOptions[0]?.textContent).toBe("Asia/Kolkata");
     expect(screen.getByText("Saved: Asia/Kolkata")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Save timezone" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Save time zone" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("moves the select to the saved zone when the profile reloads with a different one", async () => {
@@ -1996,15 +1959,15 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Settings" }));
-    const select = screen.getByLabelText("Timezone") as HTMLSelectElement;
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const select = screen.getByLabelText("Time zone") as HTMLSelectElement;
     expect(select.value).toBe("");
 
-    await user.click(screen.getByRole("button", { name: "Edit profile summary" }));
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
     const usernameInput = screen.getByLabelText("Username");
     await user.clear(usernameInput);
     await user.type(usernameInput, "deckmaster");
-    await user.click(screen.getByRole("button", { name: "Save profile summary" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await confirmStep(user, "Save profile summary");
 
     expect(await screen.findByRole("heading", { name: "deckmaster" })).toBeTruthy();
@@ -2055,10 +2018,11 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const message = await screen.findByRole("button", { name: /Commander invited you/ });
-    // The list leads with who did what (#697); the detail keeps its heading.
-    expect(within(message).getByRole("heading").textContent).toBe("Commander invited you");
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    const message = await screen.findByRole("button", { name: /You're invited to Friday Sealed/ });
+    // The list leads with the mockup's invite line, from whoever sent it (#697, #707); the detail keeps its heading.
+    expect(message.querySelector(".psl-notification-item-title")?.textContent).toBe("You're invited to Friday Sealed");
+    expect(message.querySelector(".psl-notification-item-line")?.textContent).toBe("From Commander");
     // One page with no more: no Load more (#641).
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
@@ -2071,7 +2035,7 @@ describe("AppShell", () => {
     expect(
       within(detail).getByText("You have been invited to accept or decline this season invite.")
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Commander invited you/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /You're invited to Friday Sealed/ })).toBeTruthy();
     expect(readCalls()).toBe(0);
     expect(screen.queryByText("Notification marked as read.")).toBeNull();
 
@@ -2105,17 +2069,17 @@ describe("AppShell", () => {
     renderProfileShell(path);
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    const notificationsButton = screen.getByRole("button", { name: "Notifications" });
+    const notificationsButton = screen.getByRole("tab", { name: /^Notifications/ });
     if (opensNotifications) {
-      const panel = await screen.findByRole("region", { name: "Notifications" });
+      const panel = await screen.findByRole("tabpanel", { name: "Notifications" });
       expect(await within(panel).findAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(3);
-      expect(notificationsButton.getAttribute("aria-pressed")).toBe("true");
+      expect(notificationsButton.getAttribute("aria-selected")).toBe("true");
     } else {
       await act(async () => {
         await new Promise((resolve) => window.setTimeout(resolve, 50));
       });
-      expect(screen.queryByRole("region", { name: "Notifications" })).toBeNull();
-      expect(notificationsButton.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.queryByRole("tabpanel", { name: "Notifications" })).toBeNull();
+      expect(notificationsButton.getAttribute("aria-selected")).toBe("false");
     }
   });
 
@@ -2142,7 +2106,8 @@ describe("AppShell", () => {
     );
   });
 
-  // #697: each notification says when it came, in the viewer's zone, and an unread one has a dot.
+  // #697: each notification says when it came, short as on Home with the full time in the viewer's zone in its title
+  // (#707, AID-714), and an unread one has a dot.
   it.each([
     [null, "Jun 25, 2026, 8:00 AM EDT"],
     ["America/Los_Angeles", "Jun 25, 2026, 5:00 AM PDT"]
@@ -2160,23 +2125,28 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const panel = await screen.findByRole("region", { name: "Notifications" });
-    const [unread, read] = await within(panel).findAllByRole("button", { name: new RegExp(time) });
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    const panel = await screen.findByRole("tabpanel", { name: "Notifications" });
+    const [unread, read] = await within(panel).findAllByRole("button", { name: /\bSeason \d+\b/ });
     expect(read).toBeTruthy();
     for (const item of [unread, read]) {
-      expect(within(item).getByText(time).closest("time")?.getAttribute("dateTime")).toBe("2026-06-25T12:00:00Z");
+      const stamp = item.querySelector("time");
+      expect(stamp?.getAttribute("dateTime")).toBe("2026-06-25T12:00:00Z");
+      expect(stamp?.getAttribute("title")).toBe(time);
+      expect(stamp?.textContent).toBe("Jun 25");
     }
     // The dot is for the eye; a screen reader hears "Unread" first.
-    expect(unread.querySelector(".psl-profile-notification-unread")).toBeTruthy();
-    expect(within(panel).getByRole("button", { name: /^Unread / })).toBe(unread);
-    expect(read.querySelector(".psl-profile-notification-unread")).toBeNull();
+    expect(unread.querySelector(".psl-notification-dot")?.className).toBe("psl-notification-dot");
+    expect(within(within(panel).getByRole("list", { name: "Messages" })).getByRole("button", { name: /^Unread / })).toBe(
+      unread
+    );
+    expect(read.querySelector(".psl-notification-dot")?.className).toBe("psl-notification-dot is-read");
     expect(within(read).queryByText("Unread")).toBeNull();
   });
 
   // #697: each one leads with who did what, then the server's own sentence as a one-line preview (it names the match
   // from the reader's side), then the season and when.
-  it("words each notification by who did what, then its preview, season and time (#697)", async () => {
+  it("words each notification by who did what, then its season and time (#697, #707)", async () => {
     const notice = (index: number, fields: Record<string, unknown>) => ({
       id: `notification-${index}`,
       season_id: "season-1",
@@ -2198,7 +2168,8 @@ describe("AppShell", () => {
     });
     const noSender = { actor_user_id: null, actor_name: null };
     const cases: Array<[Record<string, unknown>, string]> = [
-      [{ type: "season_invite", title: "Season invite: Friday Sealed" }, "Bea invited you"],
+      // An invite reads as the mockup's, from its sender (#707).
+      [{ type: "season_invite", title: "Season invite: Friday Sealed" }, "You're invited to Friday Sealed"],
       [{ type: "invite_declined", title: "Invite declined: Friday Sealed" }, "Bea declined an invite"],
       [
         { type: "match_time_updated", title: "Agreed match time updated", metadata: { agreed_match_date: "2026-12-02" } },
@@ -2259,28 +2230,31 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const panel = await screen.findByRole("region", { name: "Notifications" });
-    const items = await within(panel).findAllByRole("button", { name: /^Unread / });
-    expect(items.map((item) => within(item).getByRole("heading").textContent)).toEqual(
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    const panel = await screen.findByRole("tabpanel", { name: "Notifications" });
+    const list = await within(panel).findByRole("list", { name: "Messages" });
+    const items = await within(list).findAllByRole("button", { name: /^Unread / });
+    expect(items.map((item) => item.querySelector(".psl-notification-item-title")?.textContent)).toEqual(
       cases.map(([, phrase]) => phrase)
     );
-    // Read in order: unread, who did what, the preview, then the season and time.
+    // Read in order: unread, who did what, then the season (an invite's sender) and time, in the mockup's two lines;
+    // the message itself is in the detail (#707).
     expect(items[0]).toBe(
       within(panel).getByRole("button", {
-        name: "Unread Bea invited you Message 0. Friday Sealed · Jun 25, 2026, 8:00 AM EDT"
+        name: "Unread You're invited to Friday Sealed From Bea Jun 25"
       })
     );
-    // With no message there is no empty preview line, and with no season no stray separator.
+    expect(items[1]).toBe(within(panel).getByRole("button", { name: "Unread Bea declined an invite Friday Sealed Jun 25" }));
+    // With no season there is no stray line.
     const welcome = items[items.length - 1];
-    expect(welcome).toBe(within(panel).getByRole("button", { name: "Unread Welcome Jun 25, 2026, 8:00 AM EDT" }));
-    expect(welcome.querySelector(".psl-profile-notification-preview")).toBeNull();
-    expect(items[0].querySelector(".psl-profile-notification-preview")?.textContent).toBe("Message 0.");
+    expect(welcome).toBe(within(panel).getByRole("button", { name: "Unread Welcome Jun 25" }));
+    expect(welcome.querySelector(".psl-notification-item-line")).toBeNull();
+    expect(items[0].querySelector(".psl-notification-item-line")?.textContent).toBe("From Bea");
     expect(panel.textContent).not.toMatch(/null|undefined/);
   });
 
-  // The server's sentences name the match at their end (backend seasons/results.py, shared.py describe()), and the list
-  // can be ~15rem wide, so a one-line preview would cut off the very part that tells two of them apart.
+  // The server's sentences name the match at their end (backend seasons/results.py, shared.py describe()). The list
+  // shows the mockup's two lines (#707), so the picked message shows the whole sentence, never cut off.
   it("shows each notification's whole message, so the match at its end is never cut off (#697)", async () => {
     const bodies = [
       "Bea withdrew the result they entered for your Week 3 match vs Bea.",
@@ -2319,6 +2293,13 @@ describe("AppShell", () => {
           pagination: { limit: 25, offset: 0, has_more: false }
         });
       }
+      const read = /^\/api\/v1\/seasons\/notifications\/notification-(\d)\/read$/.exec(url);
+      if (read && method === "POST") {
+        const index = Number(read[1]);
+        return jsonResponse({
+          notification: { ...notice(index, index === 0 ? "Match result withdrawn" : "Match result edited"), status: "read" }
+        });
+      }
       throw new Error(`Unexpected request: ${method} ${url}`);
     }) as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -2326,26 +2307,38 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    const panel = await screen.findByRole("region", { name: "Notifications" });
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    const panel = await screen.findByRole("tabpanel", { name: "Notifications" });
     const items = await within(panel).findAllByRole("button", { name: /^Unread Bea / });
-    // The same sender and the same kind of event: only each message's week and opponent tell them apart.
-    const previews = items.map((item) => item.querySelector(".psl-profile-notification-preview")!);
-    expect(previews.map((preview) => preview.textContent)).toEqual(bodies);
-    expect(items.map((item) => item.textContent)).toEqual([
-      expect.stringContaining("your Week 3 match vs Bea."),
-      expect.stringContaining("your Week 4 match vs Bea: Bea won 2-1.")
+    expect(items.map((item) => item.querySelector(".psl-notification-item-line")?.textContent)).toEqual([
+      "Friday Sealed",
+      "Friday Sealed"
     ]);
-    // app.css lets each message wrap: no rule clips it or keeps it, or anything around it, to one line.
-    for (const preview of previews) {
-      expect(cascadedValue(preview, "overflow")).toBeUndefined();
-      expect(cascadedValue(preview, "text-overflow")).toBeUndefined();
-      expect(cascadedValue(preview, "-webkit-line-clamp")).toBeUndefined();
-      for (let element: Element | null = preview; element && element !== panel; element = element.parentElement) {
+    // The same sender and the same kind of event: only each message's week and opponent tell them apart, and the
+    // picked one shows them in full. app.css lets it wrap: no rule clips it or keeps it, or anything around it, to one
+    // line.
+    for (const [index, item] of items.entries()) {
+      await user.click(item);
+      const message = await within(panel).findByRole("article", { name: "Message" });
+      const body = await within(message).findByText(bodies[index]);
+      expect(cascadedValue(body, "overflow")).toBeUndefined();
+      expect(cascadedValue(body, "text-overflow")).toBeUndefined();
+      expect(cascadedValue(body, "-webkit-line-clamp")).toBeUndefined();
+      for (let element: Element | null = body; element && element !== panel; element = element.parentElement) {
         expect(cascadedValue(element, "white-space")).not.toBe("nowrap");
       }
     }
   });
+
+  // A picked message stays where it was, highlighted, once it is read, until another is picked (#707); only the list
+  // and Load more's offset go without it (#641).
+  async function expectPickedAndRead(name: RegExp) {
+    await waitFor(() => {
+      const row = screen.getByRole("button", { name });
+      expect(row.getAttribute("aria-current")).toBe("true");
+      expect(row.querySelector(".psl-notification-dot.is-read")).toBeTruthy();
+    });
+  }
 
   it("pages through every unread notification with Load more, and reads ones from a later page (#641)", async () => {
     const server = unreadNotificationServer(26);
@@ -2355,27 +2348,25 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await screen.findByRole("button", { name: /\bSeason 25\b/ });
     expect(screen.queryByRole("button", { name: /\bSeason 26\b/ })).toBeNull();
 
     // Reading one first shifts the server's unread list; the next page must still bring in the 26th.
     await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
-    });
+    await expectPickedAndRead(/\bSeason 1\b/);
     await user.click(screen.getByRole("button", { name: "Load more" }));
 
     const later = await screen.findByRole("button", { name: /\bSeason 26\b/ });
-    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
+    // The 25 unread ones, and the picked one.
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(26);
     // The last page has no more, so no Load more.
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
 
-    // One from the later page reads like any other.
+    // One from the later page reads like any other, and the one picked before leaves.
     await user.click(later);
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /\bSeason 26\b/ })).toBeNull();
-    });
+    await expectPickedAndRead(/\bSeason 26\b/);
+    expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
     expect(
       within(screen.getByRole("article")).getByRole("heading", { name: "Season 26 – Season complete" })
     ).toBeTruthy();
@@ -2390,7 +2381,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     // The server takes the read at once, but its reply is held: the list still shows the row.
@@ -2405,13 +2396,12 @@ describe("AppShell", () => {
     expect(server.pageOffsets).toEqual([0]);
 
     server.release();
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
-    });
+    await expectPickedAndRead(/\bSeason 1\b/);
     await user.click(screen.getByRole("button", { name: "Load more" }));
 
     expect(await screen.findAllByRole("button", { name: /\bSeason 26\b/ })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
+    // The 25 unread ones, and the picked one.
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(26);
     expect(server.pageOffsets).toEqual([0, 24]);
   });
 
@@ -2423,7 +2413,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     server.holdPages = true;
@@ -2439,12 +2429,10 @@ describe("AppShell", () => {
     server.release();
     await screen.findByRole("button", { name: /\bSeason 26\b/ });
     await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
-    });
-    // Every unread notification is listed once; none is left behind.
+    await expectPickedAndRead(/\bSeason 1\b/);
+    // Every unread notification is listed once; none is left behind. The picked one stays drawn.
     expect(server.unread).toHaveLength(25);
-    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(26);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
@@ -2456,7 +2444,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await screen.findByRole("button", { name: /\bSeason 25\b/ });
     await user.click(screen.getByRole("button", { name: "Load more" }));
     await screen.findByRole("button", { name: /\bSeason 50\b/ });
@@ -2468,8 +2456,8 @@ describe("AppShell", () => {
       expect(server.pageOffsets).toEqual([0, 25, 50]);
     });
     server.holdPages = false;
-    await user.click(screen.getByRole("button", { name: "Dashboard" }));
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /\bSeason 26\b/ })).toBeNull();
     });
@@ -2496,7 +2484,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await user.click(await screen.findByRole("button", { name: /\bSeason 1\b/ }));
 
     expect(await screen.findByText("No unread messages here. Load more to see older ones.")).toBeTruthy();
@@ -2523,7 +2511,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await user.click(await screen.findByRole("button", { name: /\bSeason 1\b/ }));
     const detail = screen.getByRole("article");
     await within(detail).findByRole("button", { name: "Accept invite" });
@@ -2546,31 +2534,37 @@ describe("AppShell", () => {
 
     server.release();
     expect(await screen.findByText("Invite accepted.")).toBeTruthy();
-    await waitFor(() => {
-      expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
-    });
+    await expectPickedAndRead(/\bSeason 1\b/);
     expect(server.unread.map((item) => item.id)).not.toContain("notification-1");
-    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
+    // The 25 unread ones, and the picked one.
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(26);
   });
 
   it("keeps a notification read across a reopen out of the new list (#641)", async () => {
     const server = unreadNotificationServer(26);
     globalThis.fetch = server.fetch as unknown as typeof fetch;
+    // The tab's count, from the server's unread list as it is when asked.
+    vi.mocked(loadProfileUnreadBadge).mockImplementation(async () =>
+      unreadBadgeCount(server.unread.slice(0, 25), server.unread.length > 25)
+    );
+    onTestFinished(() => {
+      vi.mocked(loadProfileUnreadBadge).mockReset().mockResolvedValue("");
+    });
     const user = userEvent.setup();
 
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await screen.findByRole("button", { name: /\bSeason 25\b/ });
 
     // The read reaches the server only after the reopen's first page was worked out, so that page still lists
     // it; the read's reply lands first and the page last.
     server.delayReads = true;
     await user.click(screen.getByRole("button", { name: /\bSeason 1\b/ }));
-    await user.click(screen.getByRole("button", { name: "Dashboard" }));
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
     server.holdPages = true;
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await waitFor(() => {
       expect(server.pageOffsets).toEqual([0, 0]);
     });
@@ -2582,13 +2576,16 @@ describe("AppShell", () => {
     server.release();
 
     await screen.findByRole("button", { name: /\bSeason 25\b/ });
-    expect(screen.queryByRole("button", { name: /\bSeason 1\b/ })).toBeNull();
-    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(24);
+    // Only the picked row shows it, once: the new list goes without it.
+    await expectPickedAndRead(/\bSeason 1\b/);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
     await user.click(screen.getByRole("button", { name: "Load more" }));
     expect(await screen.findAllByRole("button", { name: /\bSeason 26\b/ })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(25);
+    expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(26);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     expect(server.pageOffsets).toEqual([0, 0, 24]);
+    // The count the read refreshed, 25 left, not the held page's from before the read (#707).
+    expect(screen.getByRole("tab", { name: "Notifications 25 unread notifications" })).toBeTruthy();
   });
 
   it("keeps an unanswered invite listed after Dashboard and back, and a failed answer keeps it unread (#630)", async () => {
@@ -2635,14 +2632,14 @@ describe("AppShell", () => {
 
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
     expect(await screen.findByRole("button", { name: "Accept invite" })).toBeTruthy();
 
     // Dashboard and back reloads the unread list: the invite is still there to answer.
-    await user.click(screen.getByRole("button", { name: "Dashboard" }));
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
 
     // A failed answer keeps the invite unread and listed, with its error.
@@ -2650,7 +2647,7 @@ describe("AppShell", () => {
     const errorDialog = await findStepDialog("Accept invite");
     expect(await within(errorDialog).findByText("This invite could not be accepted right now.")).toBeTruthy();
     await user.click(within(errorDialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("button", { name: /Commander invited you/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /You're invited to Friday Sealed/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Accept invite" })).toBeTruthy();
     expect(readCalls()).toBe(0);
 
@@ -2704,8 +2701,8 @@ describe("AppShell", () => {
 
       renderProfileShell();
       await screen.findByRole("heading", { name: "planeswalker" });
-      await user.click(screen.getByRole("button", { name: "Notifications" }));
-      await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
+      await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+      await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
       await user.click(await screen.findByRole("button", { name: label }));
       await confirmStep(user, label);
 
@@ -2714,9 +2711,87 @@ describe("AppShell", () => {
       expect(callsTo(readUrl)).toBe(1);
 
       // Reselected, it is answered: no answer buttons, and opening it retries the read.
-      await user.click(screen.getByRole("button", { name: /Commander invited you/ }));
+      await user.click(screen.getByRole("button", { name: /You're invited to Friday Sealed/ }));
       expect(await screen.findByText("No unread messages.")).toBeTruthy();
       expect(callsTo(readUrl)).toBe(2);
+      expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+      expect(callsTo(answerUrl)).toBe(1);
+    }
+  );
+
+  it.each([
+    ["accept", "Unread", "All", "Accept invite", "accepted", "Invite accepted."],
+    ["decline", "Unread", "All", "Decline invite", "declined", "Invite declined."],
+    ["accept", "All", "Unread", "Accept invite", "accepted", "Invite accepted."],
+    ["decline", "All", "Unread", "Decline invite", "declined", "Invite declined."]
+  ] as const)(
+    "keeps an invite answered with %s closed when, from %s, a %s page from before the answer lands after it (#630, #707)",
+    async (action, fromView, toView, label, inviteStatus, answeredMessage) => {
+      let failRead = true;
+      // The page the player switches to is worked out at once, from before the answer, and answered when the test says.
+      let holdLists = false;
+      const heldLists: Array<() => void> = [];
+      const answerUrl = `/api/v1/seasons/invites/invite-1/${action}`;
+      const readUrl = "/api/v1/seasons/notifications/notification-1/read";
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          return profileResponse();
+        }
+        if (/^\/api\/v1\/seasons\/notifications\?status=(unread|all)&limit=25&offset=0$/.test(url) && method === "GET") {
+          const reply = jsonResponse({
+            items: [seasonInviteNotificationResponse()],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          });
+          return holdLists ? new Promise<Response>((resolve) => heldLists.push(() => resolve(reply))) : reply;
+        }
+        if (url === readUrl && method === "POST") {
+          if (failRead) {
+            failRead = false;
+            return jsonResponse({ detail: "Internal read trace" }, { status: 500 });
+          }
+          return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+        }
+        if (url === answerUrl && method === "POST") {
+          return jsonResponse(inviteEnvelope(inviteStatus));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const callsTo = (path: string) => fetchMock.mock.calls.filter(([input]) => String(input) === path).length;
+      const view = (name: string) =>
+        within(screen.getByRole("group", { name: "Messages shown" })).getByRole("button", { name: new RegExp(`^${name}`) });
+      const user = userEvent.setup();
+
+      renderProfileShell();
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+      await screen.findByRole("button", { name: /You're invited to Friday Sealed/ });
+      if (fromView === "All") {
+        await user.click(view("All"));
+        await waitFor(() => expect(callsTo("/api/v1/seasons/notifications?status=all&limit=25&offset=0")).toBe(1));
+      }
+      await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
+      holdLists = true;
+      await user.click(view(toView));
+      await waitFor(() => expect(heldLists).toHaveLength(1));
+
+      // Answered while that page is out; the read fails, so the answer stands and the read is left to retry.
+      await user.click(screen.getByRole("button", { name: label }));
+      await confirmStep(user, label);
+      expect(await screen.findByText(answeredMessage)).toBeTruthy();
+      expect(callsTo(readUrl)).toBe(1);
+      await act(async () => heldLists.shift()?.());
+
+      // Reselected from the page that landed, it is answered: opening it retries the read, never the answer.
+      await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
+      await waitFor(() => expect(callsTo(readUrl)).toBe(2));
       expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
       expect(callsTo(answerUrl)).toBe(1);
@@ -2771,7 +2846,7 @@ describe("AppShell", () => {
     );
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     const message = await screen.findByRole("button", { name: /Commander updated the rules/ });
 
     await user.click(message);
@@ -2833,7 +2908,8 @@ describe("AppShell", () => {
           title: "Match result confirmed",
           body: "The result of your Week 1 match vs Bea is confirmed: Bea won 2-1."
         }),
-        heading: "Friday Sealed – Match result",
+        // A kind with several events names its own (#707).
+        heading: "Friday Sealed – Match result confirmed",
         phrase: "Commander confirmed a result",
         sender: "Commander",
         action: openMatch
@@ -2856,7 +2932,7 @@ describe("AppShell", () => {
           title: "Match result entered",
           body: "Bea entered the result of your Week 1 match vs Bea: Bea won 2-1. Confirm or dispute it by Mon, Jun 8, 12:00 AM EDT."
         }),
-        heading: "Friday Sealed – Result entered",
+        heading: "Friday Sealed – Match result entered",
         phrase: "Commander entered a result",
         sender: "Commander",
         action: openMatch
@@ -2890,7 +2966,7 @@ describe("AppShell", () => {
           title: "Playoff bracket generated",
           body: "A playoff bracket was generated for Friday Sealed."
         }),
-        heading: "Friday Sealed – Playoffs",
+        heading: "Friday Sealed – Playoff bracket generated",
         phrase: "Commander generated the playoff bracket",
         sender: "Commander",
         action: { label: "View bracket", href: "/seasons/season-1/playoffs/bracket-1" }
@@ -2928,7 +3004,7 @@ describe("AppShell", () => {
           metadata: { week_number: 2 },
           body: "Your Week 1 Weekly Add is open again, until the commissioner closes it."
         }),
-        heading: "Friday Sealed – Weekly Add",
+        heading: "Friday Sealed – Weekly Add reopened",
         phrase: "Commander reopened your Weekly Add",
         sender: "Commander",
         action: openWeeklyAdd
@@ -2942,7 +3018,7 @@ describe("AppShell", () => {
           metadata: { week_number: 2 },
           body: "Your Week 1 Weekly Add is closed again. The cards you saved stay in your Season Pool."
         }),
-        heading: "Friday Sealed – Weekly Add",
+        heading: "Friday Sealed – Weekly Add closed",
         phrase: "Commander closed your Weekly Add",
         sender: "Commander",
         action: openWeeklyAdd
@@ -3009,7 +3085,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     for (const { item, heading, phrase, sender, action } of cases) {
       // The list leads with who did what (#697); the detail keeps its heading and sender.
       const message = await screen.findByRole("button", { name: new RegExp(`^Unread ${phrase} `) });
@@ -3078,7 +3154,7 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await user.click(await screen.findByRole("button", { name: /Commander reopened your Weekly Add/ }));
     await user.click(screen.getByRole("link", { name: "Open Weekly Add" }));
 
@@ -3133,8 +3209,8 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
 
     await user.click(screen.getByRole("button", { name: "Decline invite" }));
     const declineDialog = await findStepDialog("Decline invite");
@@ -3192,8 +3268,8 @@ describe("AppShell", () => {
     renderProfileShell();
 
     await screen.findByRole("heading", { name: "planeswalker" });
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
     await screen.findByText("No unread messages.");
 
     expect(screen.getByText("This invite is no longer available.")).toBeTruthy();
@@ -3237,19 +3313,23 @@ describe("AppShell", () => {
       throw new Error(`Unexpected request: ${method} ${url}`);
     }) as unknown as typeof fetch;
 
-    renderProfileShell();
+    renderProfileShell("/profile");
 
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "planeswalker" })).toBeTruthy();
     });
-    expect(screen.getByText("Upcoming Season")).toBeTruthy();
-    expect(screen.getByText("League Season Beta")).toBeTruthy();
-    expect(screen.getByText("Pioneer Masters (PIO)")).toBeTruthy();
-    expect(screen.getByText("Start Date").nextElementSibling?.textContent).toBe("Fri, Jul 10, 2026");
+    // The Dashboard header's chip names the season the player waits for; the Season tab shows it (#707).
+    expect(screen.getByText("League Season Beta · Upcoming").className).toBe("psl-season-stage is-upcoming");
+    fireEvent.click(screen.getByRole("tab", { name: "Season" }));
+    const upcoming = await screen.findByRole("region", { name: "Upcoming season" });
+    expect(within(upcoming).getByText("League Season Beta · Pioneer Masters (PIO)")).toBeTruthy();
+    // A nearby date, as the mockup's "Sat, Feb 27": the year shows only outside this one.
+    expect(within(upcoming).getByText("Start date").nextElementSibling?.textContent).toMatch(/^Fri, Jul 10(, 2026)?$/);
+    expect(within(upcoming).getByText("Deck size").nextElementSibling?.textContent).toBe("60");
+    expect(within(upcoming).getByText("Player limit").nextElementSibling?.textContent).toBe("16");
+    expect(upcoming.querySelector("dl.psl-stat-strip")).toBeTruthy();
     expect(screen.queryByText("Pack Limit")).toBeNull();
     expect(screen.queryByText("15")).toBeNull();
-    expect(document.querySelector(".psl-profile-season-panel .psl-profile-league-stat-list")).toBeTruthy();
-    expect(document.querySelector(".psl-profile-season-panel .psl-profile-season-stat-list")).toBeNull();
   });
 
   it("shows a bye week under This week", async () => {
@@ -3268,35 +3348,58 @@ describe("AppShell", () => {
             season_id: "season-1",
             season_name: "League Season Alpha",
             opponent: null,
-            has_bye: true
+            has_bye: true,
+            season_progress: {
+              matches: [],
+              current_streak_result: null,
+              current_streak: 0,
+              trend: [],
+              record: {
+                matches_played: 0,
+                match_wins: 0,
+                match_losses: 0,
+                game_wins: 0,
+                game_losses: 0,
+                match_win_rate: null,
+                game_win_rate: null,
+                last_played_at: null
+              },
+              current_deck: null,
+              pool_progress: null
+            }
           }
         });
       }
 
+      if (url.startsWith("/api/v1/profile/me/seasons/") && method === "GET") {
+        return jsonResponse({ error: { code: "profile_season_not_found", message: "Season not found." } }, { status: 404 });
+      }
+
       throw new Error(`Unexpected request: ${method} ${url}`);
     }) as unknown as typeof fetch;
+    const user = userEvent.setup();
 
     renderProfileShell();
 
+    // The Dashboard's summary row says so, and so does the Season tab's This week (#707).
+    expect((await screen.findByText("Bye this week")).closest(".psl-profile-summary-row")).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Season" }));
     expect((await screen.findByText("This week")).nextElementSibling?.textContent).toBe("Bye this week");
   });
 
   it("shows the game record next to the record, then this season's progress", async () => {
     mockSeasonProgressProfile([seasonTrendPoint("Week 1", false, 1)]);
 
-    renderProfileShell();
+    renderProfileShell("/profile?tab=season");
 
-    const gameRecord = await screen.findByText("Game Record");
+    const gameRecord = await screen.findByText("Game record");
     expect(gameRecord.nextElementSibling?.textContent).toBe("5-3");
-    expect(
-      gameRecord.closest(".psl-profile-league-stat")?.previousElementSibling?.querySelector("dt")
-        ?.textContent
-    ).toBe("Record");
-    expect(screen.getByRole("heading", { name: "This Season's Matches" })).toBeTruthy();
+    expect(gameRecord.parentElement?.previousElementSibling?.querySelector("dt")?.textContent).toBe("Record");
+    expect(screen.getByRole("table", { name: "Season matches" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Week 1/ }).getAttribute("href")).toBe(
       "/seasons/season-1/matches/match-1"
     );
-    expect(screen.getByText("Season Streak").nextElementSibling?.textContent).toBe("W3");
+    expect(screen.getByText("Season streak").nextElementSibling?.textContent).toBe("W3");
     // Regular season only: every tile counts the same matches, so there is nothing to label.
     expect(screen.queryByText(SCOPE_NOTE)).toBeNull();
   });
@@ -3308,12 +3411,12 @@ describe("AppShell", () => {
       seasonTrendPoint("Semifinal", true, 2)
     ]);
 
-    renderProfileShell();
+    renderProfileShell("/profile?tab=season");
 
-    const gameRecord = await screen.findByText("Game Record");
+    const gameRecord = await screen.findByText("Game record");
     expect(screen.queryByText(SCOPE_NOTE)).toBeNull();
     expect(gameRecord.nextElementSibling?.textContent).toBe("5-3");
-    const record = gameRecord.closest(".psl-profile-league-stat")?.previousElementSibling;
+    const record = gameRecord.parentElement?.previousElementSibling;
     expect(record?.querySelector("dt")?.textContent).toBe("Record");
     expect(record?.querySelector("dd")?.textContent).toBe("2-1");
   });
@@ -3688,7 +3791,7 @@ describe("AppShell", () => {
     expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
   });
 
-  it("sizes the profile's Season status as a section cap, over the page's paragraph style (#699)", async () => {
+  it("sizes the Season tab's state panel title as a section cap, over the page's paragraph style (#699)", async () => {
     const baseFetch = createProfileRouteFetch();
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
       String(input) === "/api/v1/profile/me" && (init?.method ?? "GET") === "GET"
@@ -3698,11 +3801,13 @@ describe("AppShell", () => {
         : baseFetch(input, init)
     ) as unknown as typeof fetch;
 
-    renderProfileShell();
-    const seasonStatus = await screen.findByText("Season status");
+    renderProfileShell("/profile?tab=season");
+    const seasonStatus = await screen.findByRole("heading", { name: "Current season" });
 
-    expect(cascadedValue(seasonStatus, "font-size")).toBe("var(--psl-section-cap-size)");
-    expect(cascadedValue(seasonStatus, "letter-spacing")).toBe("var(--psl-label-tracking)");
+    expect(screen.getByText("Not participating")).toBeTruthy();
+    expect(screen.getByText("No current season details are available.")).toBeTruthy();
+    expect(cascadedValue(seasonStatus, "font-size")).toBe("0.9375rem");
+    expect(cascadedValue(seasonStatus, "letter-spacing")).toBe("0.04em");
     expect(cascadedValue(seasonStatus, "font-family")).toBe("var(--psl-font-display)");
     expect(cascadedValue(seasonStatus, "color")).toBe("var(--psl-text-strong)");
   });
@@ -3742,23 +3847,23 @@ describe("AppShell", () => {
     renderProfileShell();
     const userMenuButton = await screen.findByRole("button", { name: "Open user menu" });
     const profilePicture = await waitFor(() => {
-      const picture = document.querySelector<HTMLElement>(".psl-profile-picture");
-      expect(picture?.querySelector("img")?.getAttribute("src")).toBe("/avatars/missing.png");
+      const picture = document.querySelector<HTMLElement>("img.psl-profile-avatar");
+      expect(picture?.getAttribute("src")).toBe("/avatars/missing.png");
       expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/missing.png");
       return picture as HTMLElement;
     });
 
     fireEvent.error(userMenuButton.querySelector("img") as HTMLElement);
-    fireEvent.error(profilePicture.querySelector("img") as HTMLElement);
+    fireEvent.error(profilePicture);
 
     // The menu button's own initials, and the Profile page's initials picture, never a broken image.
     expect(userMenuButton.querySelector("img")).toBeNull();
     expect(userMenuButton.textContent).toBe("P");
-    const initialsPicture = profilePicture.querySelector("img")?.getAttribute("src") ?? "";
+    const initialsPicture = document.querySelector("img.psl-profile-avatar")?.getAttribute("src") ?? "";
     expect(initialsPicture).toMatch(/^data:image\/svg\+xml/);
     expect(decodeURIComponent(initialsPicture)).toContain("PL");
 
-    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
     await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
     await user.upload(
       screen.getByLabelText("Profile picture upload"),
@@ -3770,7 +3875,7 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(userMenuButton.querySelector("img")?.getAttribute("src")).toBe("/avatars/new.png");
     });
-    expect(document.querySelector(".psl-profile-picture img")?.getAttribute("src")).toBe("/avatars/new.png");
+    expect(document.querySelector("img.psl-profile-avatar")?.getAttribute("src")).toBe("/avatars/new.png");
   });
 
   it("updates the menu button at once after a picture upload or removal on the Profile page", async () => {
@@ -3800,7 +3905,7 @@ describe("AppShell", () => {
       );
     });
 
-    await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+    await user.click(await screen.findByRole("button", { name: "Edit profile" }));
     await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
     await user.upload(
       screen.getByLabelText("Profile picture upload"),
@@ -3925,7 +4030,7 @@ describe("AppShell", () => {
 
       // Player A starts a picture save that waits, then logs out; player B signs in.
       renderProfileShell();
-      await user.click(await screen.findByRole("button", { name: "Edit profile summary" }));
+      await user.click(await screen.findByRole("button", { name: "Edit profile" }));
       await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
       if (save === "upload") {
         await user.upload(
@@ -4001,7 +4106,7 @@ describe("AppShell", () => {
       await waitFor(() => expect(heldProfiles).toHaveLength(1));
       await user.click(userMenuButton);
 
-      await user.click(screen.getByRole("button", { name: "Edit profile summary" }));
+      await user.click(screen.getByRole("button", { name: "Edit profile" }));
       await user.click(screen.getByRole("button", { name: "Edit Profile Picture" }));
       if (save === "upload") {
         await user.upload(
@@ -4081,7 +4186,7 @@ describe("AppShell", () => {
 
   it("keeps home slogan and card descriptions in normal case", () => {
     expect(normalizedAppStyles).toContain(
-      ".league-subtitle,\n.psl-profile-heading .subtitle {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-body);\n  font-size: 1.25rem;\n  text-transform: none;\n}"
+      ".league-subtitle {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-body);\n  font-size: 1.25rem;\n  text-transform: none;\n}"
     );
     expect(normalizedAppStyles).toContain(
       ".psl-home-tile-copy {\n  color: var(--text-secondary);\n  font-family: var(--psl-font-ui);\n  font-size: 0.8125rem;\n  line-height: 1.35;\n  text-transform: none;\n}"
@@ -4697,12 +4802,87 @@ describe("Season link and the user menu's Season entry", () => {
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
     await waitForShellProfile();
-    await user.click(screen.getByRole("button", { name: "Notifications" }));
-    await user.click(await screen.findByRole("button", { name: /Commander invited you/ }));
+    // A profile edit under way keeps its draft through the reload.
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByRole("textbox", { name: "Username" }));
+    await user.type(screen.getByRole("textbox", { name: "Username" }), "spellslinger");
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
     await confirmStep(user, "Accept invite");
 
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+    // The Profile shows the season joined too, without a reload (#707).
+    await user.click(screen.getByRole("tab", { name: "Season" }));
+    expect(((await screen.findByRole("combobox", { name: "Season" })) as HTMLSelectElement).value).toBe("season-2");
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    expect(screen.getByRole("region", { name: "Friday Sealed" })).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Username" }) as HTMLInputElement).value).toBe("spellslinger");
+  });
+
+  it("keeps a profile save that lands while the invite's profile reload is out, with the season joined (#707)", async () => {
+    let currentSeason: Record<string, unknown> = NO_SEASON;
+    let username = "planeswalker";
+    // After the accept, each profile load is worked out when asked and answered when the test says.
+    let holdProfileLoads = false;
+    const heldProfileLoads: Array<() => void> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        const reply = profileResponse({ avatarUrl: "/avatars/player.png", currentSeason, username });
+        return holdProfileLoads ? new Promise<Response>((resolve) => heldProfileLoads.push(() => resolve(reply))) : reply;
+      }
+      if (url === "/api/v1/profile/me" && method === "PATCH") {
+        username = (JSON.parse(String(init?.body)) as { username: string }).username;
+        return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason, username });
+      }
+      if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+      if (url === "/api/v1/seasons/invites/invite-1/accept" && method === "POST") {
+        currentSeason = UPCOMING_SEASON;
+        holdProfileLoads = true;
+        return jsonResponse(inviteEnvelope("accepted"));
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitForShellProfile();
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByRole("textbox", { name: "Username" }));
+    await user.type(screen.getByRole("textbox", { name: "Username" }), "spellslinger");
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
+    await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+    await confirmStep(user, "Accept invite");
+    // The accept's step closes once the invite's read has answered.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(heldProfileLoads.length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Save profile summary");
+    await screen.findByRole("heading", { name: "spellslinger" });
+    // The reloads the accept started answer now, with the profile as it was before the save; act waits past them.
+    await act(async () => heldProfileLoads.forEach((answer) => answer()));
+
+    expect(screen.getByRole("heading", { name: "spellslinger" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    expect(screen.getByRole("region", { name: "Friday Sealed" })).toBeTruthy();
   });
 
   it("drops the Season link once the player removes themselves from the season", async () => {
@@ -4795,8 +4975,8 @@ describe("The user menu's portals, Notifications and Settings (#690)", () => {
     ["Commissioner", "/commissioner"],
     ["Admin", "/admin"],
     // Home's All notifications link opens the same view (#742).
-    ["Notifications", "/profile?view=notifications"],
-    ["Settings", "/profile?view=settings"]
+    ["Notifications", "/profile?tab=notifications"],
+    ["Settings", "/profile?tab=settings"]
   ])("opens %s from the menu, as Home and Profile do", async (label, path) => {
     mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
     const paths: string[] = [];
@@ -4816,7 +4996,7 @@ describe("The user menu's portals, Notifications and Settings (#690)", () => {
     ["/admin/users", ["Commissioner", "Notifications", "Settings", "Logout"]],
     // Profile's own buttons open its Notifications and Settings.
     ["/profile", ["Commissioner", "Admin", "Logout"]],
-    ["/profile?view=notifications", ["Commissioner", "Admin", "Logout"]]
+    ["/profile?tab=notifications", ["Commissioner", "Admin", "Logout"]]
   ])("leaves out the entry for the page it opens on: %s", async (path, labels) => {
     mockHome({ currentSeason: NO_SEASON, roles: ["admin"] });
     const user = userEvent.setup();
@@ -5036,7 +5216,7 @@ describe("Home page (#742, #744)", () => {
     expect(
       within(notifications)
         .getAllByRole("listitem")
-        .map((item) => item.querySelector(".psl-home-notification-title")?.textContent)
+        .map((item) => item.querySelector(".psl-notification-item-title")?.textContent)
     ).toEqual(["Troi set your Week 3 match time", "Season 4 rules were updated", "Worf confirmed your Week 2 result"]);
 
     // Go to: a player gets Profile, with the unread badge, and Vault / Deck Builder.
@@ -5617,7 +5797,7 @@ describe("Home page (#742, #744)", () => {
     await user.click(within(notifications).getByRole("link", { name: "All notifications" }));
 
     // All four unread, the one Home's three-line preview leaves out too, each named by its season and kind.
-    const panel = await screen.findByRole("region", { name: "Notifications" });
+    const panel = await screen.findByRole("tabpanel", { name: "Notifications" });
     expect(await within(panel).findAllByRole("button", { name: /\bSeason 4\b/ })).toHaveLength(4);
   });
 

@@ -35,7 +35,9 @@ import {
 } from "../../app/formatTime";
 import { winnerFirstScore } from "../../app/matchScore";
 import { playerName, slotPlayerName } from "../../app/playerName";
+import { CardGoLink } from "../../components/CardGoLink";
 import { SeasonBand, SeasonBandPlaceholder } from "../../components/SeasonBand";
+import { SegmentedControl } from "../../components/SegmentedControl";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { useIsPhone } from "../../components/useIsPhone";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
@@ -86,6 +88,10 @@ interface PoolBreakdownRow extends CardPoolBreakdownRow {
 type SeasonStage = "finished" | "playoffs" | "regular" | "upcoming";
 
 type PlayersView = "pools" | "standings";
+const PLAYERS_VIEW_OPTIONS: readonly { label: string; value: PlayersView }[] = [
+  { label: "Standings", value: "standings" },
+  { label: "Card pools", value: "pools" }
+];
 
 // Another season's address starts a new page (#881): no pop-up or state of the last season carries over, and the
 // address's own ?rules=open opens this season's rules.
@@ -574,24 +580,12 @@ function SeasonPageContent() {
               <h2 className="psl-season-panel-title" id="season-players-heading">
                 Players
               </h2>
-              <div aria-label="Players view" className="psl-season-toggle" role="group">
-                <button
-                  aria-pressed={playersView === "standings"}
-                  className="psl-season-toggle-button"
-                  onClick={() => setPlayersView("standings")}
-                  type="button"
-                >
-                  Standings
-                </button>
-                <button
-                  aria-pressed={playersView === "pools"}
-                  className="psl-season-toggle-button"
-                  onClick={() => setPlayersView("pools")}
-                  type="button"
-                >
-                  Card pools
-                </button>
-              </div>
+              <SegmentedControl
+                label="Players view"
+                onChange={setPlayersView}
+                options={PLAYERS_VIEW_OPTIONS}
+                value={playersView}
+              />
               {week ? (
                 <small className="psl-season-panel-note psl-text-long">As of week {week.roundNumber}</small>
               ) : null}
@@ -1363,14 +1357,16 @@ function MatchDetailsLink({
   if (match.isBye || !(isOwnMatch || hasFinalResult)) {
     return null;
   }
-  return (
-    <Link
-      aria-label={`Match details for ${slotPlayerName(match.playerOne)} vs ${slotPlayerName(match.playerTwo)}`}
-      className={isButton ? "button" : "psl-season-match-link"}
-      to={`/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(match.id)}`}
-    >
-      Match details{isButton ? null : <span aria-hidden="true"> ›</span>}
+  const label = `Match details for ${slotPlayerName(match.playerOne)} vs ${slotPlayerName(match.playerTwo)}`;
+  const to = `/seasons/${encodeURIComponent(seasonId)}/matches/${encodeURIComponent(match.id)}`;
+  return isButton ? (
+    <Link aria-label={label} className="button" to={to}>
+      Match details
     </Link>
+  ) : (
+    <CardGoLink aria-label={label} to={to}>
+      Match details
+    </CardGoLink>
   );
 }
 

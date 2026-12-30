@@ -605,7 +605,7 @@ function normalizeSeasonDeckDetail(value: unknown): SeasonDeckDetail {
   };
 }
 
-function normalizeSeasonDeckMatch(value: unknown): SeasonDeckMatch {
+export function normalizeSeasonDeckMatch(value: unknown): SeasonDeckMatch {
   const match = requireRecord(value, INVALID_DECK_RESPONSE);
   return {
     matchId: readString(match, "match_id", INVALID_DECK_RESPONSE),

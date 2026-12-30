@@ -88,6 +88,11 @@ vi.mock("../src/api/profile", async (importOriginal) => ({
   })
 }));
 
+// The same for the Profile Notifications tab's count, loaded when the profile opens (#707).
+vi.mock("../src/features/profile/profileUnreadBadge", () => ({
+  loadProfileUnreadBadge: vi.fn(async () => "")
+}));
+
 // jsdom has no window.open. Viewers open their own windows (#475), so every test starts with the browser
 // blocking them, which shows the in-page pop-up; a test that wants a window sets the return value.
 beforeEach(() => {

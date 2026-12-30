@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from typing import NoReturn
 
 from fastapi import APIRouter, Depends, Request, status
@@ -17,7 +18,11 @@ from app.modules.auth.dependencies import (
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.profile import services as profile_services
 from app.modules.profile.schemas import (
+    ProfileDeckRecordResponse,
     ProfileEnvelope,
+    ProfileSeasonDecksEnvelope,
+    ProfileSeasonDetailEnvelope,
+    ProfileSeasonDetailResponse,
     ProfileUpdateRequest,
     ProfileVaultEnvelope,
     ProfileVaultSaveRequest,
@@ -66,6 +71,36 @@ async def get_profile(
     except profile_services.ProfileServiceError as exc:
         _raise_api_error(exc)
     return ProfileEnvelope.from_view(view)
+
+
+# The Season tab (#707): /me's check, and only a season the player is an active member of (D-268).
+@router.get("/me/seasons/{season_id}", response_model=ProfileSeasonDetailEnvelope)
+async def get_profile_season(
+    season_id: uuid.UUID,
+    context: AuthenticatedSessionContext = Depends(require_verified_user),
+    db: AsyncSession = Depends(get_db_session),
+) -> ProfileSeasonDetailEnvelope:
+    try:
+        detail = await profile_services.get_profile_season(
+            db,
+            user_id=context.user.id,
+            season_id=season_id,
+        )
+    except profile_services.ProfileServiceError as exc:
+        _raise_api_error(exc)
+    return ProfileSeasonDetailEnvelope(season=ProfileSeasonDetailResponse.from_detail(detail))
+
+
+# The Decks tab (#707): season deck records need the season deck read, as they do elsewhere (D-268).
+@router.get("/me/season-decks", response_model=ProfileSeasonDecksEnvelope)
+async def get_profile_season_decks(
+    context: AuthenticatedSessionContext = Depends(require_permission("season_decks.read")),
+    db: AsyncSession = Depends(get_db_session),
+) -> ProfileSeasonDecksEnvelope:
+    decks = await profile_services.get_profile_season_decks(db, user_id=context.user.id)
+    return ProfileSeasonDecksEnvelope(
+        decks=[ProfileDeckRecordResponse.from_record(deck) for deck in decks]
+    )
 
 
 @router.get("/me/vault", response_model=ProfileVaultEnvelope)

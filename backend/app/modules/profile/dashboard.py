@@ -12,6 +12,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from itertools import groupby
 from typing import Literal, cast
 
@@ -50,7 +51,7 @@ from app.modules.seasons.standings import (
     read_finished_match,
 )
 from app.modules.users.models import User
-from app.modules.vault.services import load_season_pool_card_names
+from app.modules.vault.services import load_season_card_allowance, load_season_pool_card_names
 
 MatchOutcome = Literal["W", "L"]
 ColorCode = Literal["W", "U", "B", "R", "G", "C"]
@@ -104,6 +105,7 @@ class ProfileSeasonHistoryRow:
     season_id: uuid.UUID
     season_name: str
     set_name: str | None
+    set_code: str | None
     # Regular-season rank of the field, such as "2nd of 8".
     finish: str | None
     # Playoffs and forfeits count; forfeit games do not.
@@ -221,6 +223,42 @@ class ProfileSeasonProgress:
     current_deck: ProfileCurrentDeck | None = None
     # None when the season has no sets.
     pool_progress: ProfilePoolProgress | None = None
+
+
+@dataclass(frozen=True)
+class ProfileDeckRecord:
+    """A season deck and its counted matches (#707): playoffs count, forfeits don't (#253)."""
+
+    # None once the deck is deleted (#511); its matches still count under the id they recorded.
+    deck_id: uuid.UUID | None
+    season_id: uuid.UUID
+    season_name: str | None
+    # The deck as it is called now; once it is gone, the name its last result kept.
+    name: str | None
+    # The name its last result kept, when the deck has been renamed since (#466).
+    played_as: str | None
+    representative_card: CardPrinting | None
+    representative_set: ScryfallSet | None
+    stats: SeasonDeckStats
+    # By week then time, the playoff rounds after the regular season.
+    matches: tuple[SeasonDeckMatch, ...]
+
+
+@dataclass(frozen=True)
+class ProfileSeasonDetail:
+    """One season the player was in, for the profile's Season tab (#707, AID-910)."""
+
+    season: Season
+    allowed_set: ScryfallSet | None
+    progress: ProfileSeasonProgress
+    # Once the regular season is finalized: the League Table finish, such as "2nd of 9".
+    final_standing: str | None
+    # The finalized bracket's label for the player, such as "Runner-up".
+    playoff_result: str | None
+    # The cards in the player's Season Pool.
+    pool_cards: int
+    # Most played first.
+    decks_used: tuple[ProfileDeckRecord, ...]
 
 
 async def _load_match_records(
@@ -410,7 +448,8 @@ def _season_record(records: Sequence[ProfileMatchRecord]) -> SeasonDeckStats:
 def _season_history_rows(
     *,
     user_id: uuid.UUID,
-    seasons: Sequence[tuple[Season, str | None]],
+    # Each season with its set's name and code.
+    seasons: Sequence[tuple[Season, str | None, str | None]],
     participants: Sequence[tuple[SeasonParticipant, User]],
     matches: Sequence[SeasonMatch],
     results: Sequence[SeasonMatchResult],
@@ -433,7 +472,7 @@ def _season_history_rows(
         records_by_season[record.season_id].append(record)
 
     rows: list[ProfileSeasonHistoryRow] = []
-    for season, set_name in seasons:
+    for season, set_name, set_code in seasons:
         finish: str | None = None
         # The same standings the season page shows, so the finish matches it.
         if matches_by_season[season.id]:
@@ -450,6 +489,7 @@ def _season_history_rows(
                 season_id=season.id,
                 season_name=season.name,
                 set_name=set_name,
+                set_code=set_code,
                 finish=finish,
                 record=_season_record(records_by_season[season.id]),
                 playoff_result=playoff_results.get(season.id),
@@ -463,23 +503,28 @@ async def _load_season_history(
     *,
     user_id: uuid.UUID,
     records: Sequence[ProfileMatchRecord],
+    season_id: uuid.UUID | None = None,
 ) -> tuple[ProfileSeasonHistoryRow, ...]:
-    """The seasons the career league stats use, with every season's standings read in one go."""
+    """The seasons the career league stats use, with every season's standings read in one go.
+
+    season_id narrows it to that one season (the profile's Season tab, #707).
+    """
     season_result = await db.execute(
-        select(Season, ScryfallSet.name)
+        select(Season, ScryfallSet.name, ScryfallSet.code)
         .join(SeasonParticipant, SeasonParticipant.season_id == Season.id)
         .outerjoin(ScryfallSet, ScryfallSet.id == Season.selected_set_id)
         .where(
             SeasonParticipant.user_id == user_id,
             SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
             Season.regular_season_finalized_at.is_not(None),
+            *([Season.id == season_id] if season_id is not None else []),
         )
         .order_by(Season.season_start_date.asc(), Season.created_at.asc())
     )
-    seasons = cast(list[tuple[Season, str | None]], season_result.all())
+    seasons = cast(list[tuple[Season, str | None, str | None]], season_result.all())
     if not seasons:
         return ()
-    season_ids = [season.id for season, _ in seasons]
+    season_ids = [season.id for season, _, _ in seasons]
     regular_schedule_ids = select(SeasonSchedule.id).where(
         SeasonSchedule.season_id.in_(season_ids),
         SeasonSchedule.kind == SeasonScheduleKind.REGULAR_SEASON,
@@ -580,14 +625,13 @@ def _league_insights(
     )
 
 
-def _most_played_deck(
+def _deck_groups(
     counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
-) -> tuple[uuid.UUID | None, list[SeasonDeckMatch]] | None:
-    """The season deck with the most counted matches; a tie goes to the one played last.
+) -> list[tuple[uuid.UUID | None, list[SeasonDeckMatch]]]:
+    """The counted matches grouped by season deck, each with the deck's live id.
 
     A deleted deck has no live id (#511), so its matches group by the deck id they recorded
-    (D-149): a renamed deck stays one deck, decks that reused a name stay apart, and it can
-    still be the most played (AID-413).
+    (D-149): a renamed deck stays one deck, decks that reused a name stay apart.
     """
     decks: dict[
         uuid.UUID | tuple[uuid.UUID, str | None], list[tuple[uuid.UUID | None, SeasonDeckMatch]]
@@ -597,15 +641,26 @@ def _most_played_deck(
         # result's deck is deleted, its stored name is all that is left to group by.
         key = deck_id or deck_match.recorded_deck_id or (deck_match.season_id, deck_match.deck_name)
         decks[key].append((deck_id, deck_match))
-    most_played = max(
-        decks.values(),
-        key=lambda deck: (len(deck), max(deck_match.played_at for _, deck_match in deck)),
+    # A deck's matches share its live id, None once it is deleted.
+    return [(deck[0][0], [deck_match for _, deck_match in deck]) for deck in decks.values()]
+
+
+def _last_played(matches: Sequence[SeasonDeckMatch]) -> datetime:
+    return max(deck_match.played_at for deck_match in matches)
+
+
+def _most_played_deck(
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
+) -> tuple[uuid.UUID | None, list[SeasonDeckMatch]] | None:
+    """The season deck with the most counted matches; a tie goes to the one played last.
+
+    A deleted deck can still be the most played (AID-413).
+    """
+    return max(
+        _deck_groups(counted),
+        key=lambda deck: (len(deck[1]), _last_played(deck[1])),
         default=None,
     )
-    if most_played is None:
-        return None
-    # A deck's matches share its live id, None once it is deleted.
-    return most_played[0][0], [deck_match for _, deck_match in most_played]
 
 
 async def _load_deck_spotlight(
@@ -812,6 +867,17 @@ async def build_season_progress(
     season: Season,
 ) -> ProfileSeasonProgress:
     """The player's current season so far, counted as the dashboard counts every season."""
+    progress, _counted = await _build_season_progress(db, user_id=user_id, season=season)
+    return progress
+
+
+async def _build_season_progress(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season: Season,
+) -> tuple[ProfileSeasonProgress, list[tuple[uuid.UUID | None, SeasonDeckMatch]]]:
+    """The season's progress, with the deck stats' counted matches it read."""
     records = await _load_match_records(db, SeasonMatch.season_id == season.id, user_id=user_id)
     # Deck stats' counted matches: confirmed results only, so forfeits stay out.
     counted = await _load_counted_matches(
@@ -823,7 +889,7 @@ async def build_season_progress(
         deck_match.match_id: deck_match.current_deck_name for _, deck_match in counted
     }
     season_matches = await _load_season_matches(db, user_id=user_id, season_id=season.id)
-    return ProfileSeasonProgress(
+    progress = ProfileSeasonProgress(
         matches=tuple(
             ProfileSeasonMatch(
                 match_id=match_id,
@@ -848,22 +914,156 @@ async def build_season_progress(
         ),
         pool_progress=await _load_pool_progress(db, user_id=user_id, season=season),
     )
+    return progress, counted
+
+
+async def _load_deck_records(
+    db: ProfileDbSession,
+    *,
+    counted: Sequence[tuple[uuid.UUID | None, SeasonDeckMatch]],
+    season_names: Mapping[uuid.UUID, str],
+) -> list[ProfileDeckRecord]:
+    """Each season deck with its counted matches, record and cover, in one read for the covers."""
+    groups = _deck_groups(counted)
+    metadata = await _load_season_deck_summary_metadata(
+        db, deck_ids=[deck_id for deck_id, _ in groups if deck_id is not None]
+    )
+    records: list[ProfileDeckRecord] = []
+    for deck_id, matches in groups:
+        latest = max(matches, key=lambda deck_match: deck_match.played_at)
+        # A deleted deck has no live cards, so no cover; it keeps its stored name.
+        deck_metadata = metadata.get(deck_id) if deck_id is not None else None
+        records.append(
+            ProfileDeckRecord(
+                deck_id=deck_id,
+                season_id=latest.season_id,
+                season_name=season_names.get(latest.season_id),
+                # The deck as it is called now (#466); once it is gone, the name its last result kept.
+                name=latest.current_deck_name or latest.deck_name,
+                played_as=(
+                    latest.deck_name
+                    if latest.current_deck_name is not None
+                    and latest.current_deck_name != latest.deck_name
+                    else None
+                ),
+                representative_card=deck_metadata.representative_card if deck_metadata else None,
+                representative_set=deck_metadata.representative_set if deck_metadata else None,
+                stats=_season_deck_stats(matches),
+                # Playoff rounds restart at 1, so the regular season comes first.
+                matches=tuple(
+                    sorted(
+                        matches,
+                        key=lambda deck_match: (
+                            deck_match.is_playoff,
+                            deck_match.week_number,
+                            deck_match.played_at,
+                        ),
+                    )
+                ),
+            )
+        )
+    return records
+
+
+async def _load_player_season(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+) -> tuple[Season, ScryfallSet | None] | None:
+    """The season with its main set, while the player is an active member of it."""
+    result = await db.execute(
+        select(Season, ScryfallSet)
+        .join(SeasonParticipant, SeasonParticipant.season_id == Season.id)
+        .outerjoin(ScryfallSet, ScryfallSet.id == Season.selected_set_id)
+        .where(
+            Season.id == season_id,
+            SeasonParticipant.user_id == user_id,
+            SeasonParticipant.status == SeasonParticipantStatus.ACTIVE,
+        )
+    )
+    row = cast(tuple[Season, ScryfallSet | None] | None, result.first())
+    return None if row is None else (row[0], row[1])
+
+
+async def build_profile_season_detail(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+    season_id: uuid.UUID,
+) -> ProfileSeasonDetail | None:
+    """One season the player was in, for the profile's Season tab (#707, AID-910).
+
+    None for a season that doesn't exist and for one the player isn't an active member of, so
+    the two read the same. A fixed set of statements, never one per match, week or deck.
+    """
+    found = await _load_player_season(db, user_id=user_id, season_id=season_id)
+    if found is None:
+        return None
+    season, allowed_set = found
+    progress, counted = await _build_season_progress(db, user_id=user_id, season=season)
+    # Only the row's finish and playoff result are read, so it needs no match records.
+    history = await _load_season_history(db, user_id=user_id, records=(), season_id=season.id)
+    allowance = await load_season_card_allowance(db, season=season, owner_user_id=user_id)
+    decks = await _load_deck_records(db, counted=counted, season_names={season.id: season.name})
+    return ProfileSeasonDetail(
+        season=season,
+        allowed_set=allowed_set,
+        progress=progress,
+        final_standing=history[0].finish if history else None,
+        playoff_result=history[0].playoff_result if history else None,
+        pool_cards=allowance.submitted_cards,
+        # Most played first, then the one played last.
+        decks_used=tuple(
+            sorted(
+                decks,
+                key=lambda deck: (deck.stats.matches_played, _last_played(deck.matches)),
+                reverse=True,
+            )
+        ),
+    )
+
+
+async def build_profile_season_decks(
+    db: ProfileDbSession,
+    *,
+    user_id: uuid.UUID,
+) -> tuple[ProfileDeckRecord, ...]:
+    """Every season deck the player has counted matches with, across seasons, last played first.
+
+    The profile's Decks tab (#707, AID-911): three statements whatever the number of seasons
+    or decks.
+    """
+    counted = await _load_counted_matches(db, user_id=user_id)
+    if not counted:
+        return ()
+    season_ids = {deck_match.season_id for _, deck_match in counted}
+    season_result = await db.execute(
+        select(Season.id, Season.name).where(Season.id.in_(season_ids))
+    )
+    season_names = dict(cast(list[tuple[uuid.UUID, str]], season_result.all()))
+    decks = await _load_deck_records(db, counted=counted, season_names=season_names)
+    return tuple(sorted(decks, key=lambda deck: _last_played(deck.matches), reverse=True))
 
 
 __all__ = [
     "ProfileCurrentDeck",
     "ProfileDashboard",
+    "ProfileDeckRecord",
     "ProfileDeckSpotlight",
     "ProfileInsights",
     "ProfileMatchRecord",
     "ProfileOpponentRecord",
     "ProfilePoolProgress",
     "ProfileRecentMatch",
+    "ProfileSeasonDetail",
     "ProfileSeasonHistoryRow",
     "ProfileSeasonMatch",
     "ProfileSeasonProgress",
     "ProfileSeasonTrendPoint",
     "ProfileStreakSummary",
     "build_profile_dashboard",
+    "build_profile_season_decks",
+    "build_profile_season_detail",
     "build_season_progress",
 ]

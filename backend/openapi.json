@@ -2930,6 +2930,17 @@
             ],
             "title": "Invite Actionable"
           },
+          "match_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Label"
+          },
           "metadata": {
             "additionalProperties": true,
             "title": "Metadata",
@@ -3002,6 +3013,17 @@
           },
           "type": {
             "$ref": "#/components/schemas/NotificationType"
+          },
+          "viewer_in_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer In Match"
           }
         },
         "required": [
@@ -3017,6 +3039,8 @@
           "invite_actionable",
           "season_name",
           "actor_name",
+          "match_label",
+          "viewer_in_match",
           "metadata",
           "read_at",
           "archived_at",
@@ -3886,6 +3910,30 @@
             ],
             "title": "Participant Limit"
           },
+          "remaining_cards": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "packs_remaining's cards, as a number.",
+            "title": "Remaining Cards"
+          },
+          "remaining_packs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "packs_remaining's packs, as a number.",
+            "title": "Remaining Packs"
+          },
           "running_season_name": {
             "anyOf": [
               {
@@ -3920,6 +3968,18 @@
               }
             ],
             "title": "Season Name"
+          },
+          "season_pack_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The season packs packs_remaining counts down from.",
+            "title": "Season Pack Count"
           },
           "season_progress": {
             "anyOf": [
@@ -3962,6 +4022,9 @@
           "current_standing",
           "current_win_rate",
           "packs_remaining",
+          "remaining_packs",
+          "remaining_cards",
+          "season_pack_count",
           "opponent",
           "has_bye",
           "message",
@@ -4354,6 +4417,97 @@
           "decks"
         ],
         "title": "ProfileDeckListEnvelope",
+        "type": "object"
+      },
+      "ProfileDeckRecordResponse": {
+        "properties": {
+          "deck_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the deck is deleted.",
+            "title": "Deck Id"
+          },
+          "matches": {
+            "description": "By week then time; playoff rounds after the regular season.",
+            "items": {
+              "$ref": "#/components/schemas/SeasonDeckMatchResponse"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deck's name now; once it is gone, the name its last result kept.",
+            "title": "Name"
+          },
+          "played_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name its last result kept, when the deck has been renamed since.",
+            "title": "Played As"
+          },
+          "representative_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileDeckCardSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "season_id": {
+            "format": "uuid",
+            "title": "Season Id",
+            "type": "string"
+          },
+          "season_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season Name"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/SeasonDeckStatsResponse",
+            "description": "Counted matches, playoffs included; forfeits play no games and don't count."
+          }
+        },
+        "required": [
+          "deck_id",
+          "season_id",
+          "season_name",
+          "name",
+          "played_as",
+          "representative_card",
+          "stats",
+          "matches"
+        ],
+        "title": "ProfileDeckRecordResponse",
         "type": "object"
       },
       "ProfileDeckResponse": {
@@ -5053,6 +5207,127 @@
         "title": "ProfileResponse",
         "type": "object"
       },
+      "ProfileSeasonDecksEnvelope": {
+        "properties": {
+          "decks": {
+            "description": "Last played first.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckRecordResponse"
+            },
+            "title": "Decks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "decks"
+        ],
+        "title": "ProfileSeasonDecksEnvelope",
+        "type": "object"
+      },
+      "ProfileSeasonDetailEnvelope": {
+        "properties": {
+          "season": {
+            "$ref": "#/components/schemas/ProfileSeasonDetailResponse"
+          }
+        },
+        "required": [
+          "season"
+        ],
+        "title": "ProfileSeasonDetailEnvelope",
+        "type": "object"
+      },
+      "ProfileSeasonDetailResponse": {
+        "properties": {
+          "allowed_set": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardSetSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_set_display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Set Display"
+          },
+          "decks_used": {
+            "description": "Most played first.",
+            "items": {
+              "$ref": "#/components/schemas/ProfileDeckRecordResponse"
+            },
+            "title": "Decks Used",
+            "type": "array"
+          },
+          "final_standing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The League Table finish once the regular season is finalized.",
+            "title": "Final Standing"
+          },
+          "playoff_result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The finalized bracket's label for the player.",
+            "title": "Playoff Result"
+          },
+          "pool_cards": {
+            "description": "The cards in the player's Season Pool.",
+            "title": "Pool Cards",
+            "type": "integer"
+          },
+          "season_id": {
+            "format": "uuid",
+            "title": "Season Id",
+            "type": "string"
+          },
+          "season_name": {
+            "title": "Season Name",
+            "type": "string"
+          },
+          "season_pack_count": {
+            "title": "Season Pack Count",
+            "type": "integer"
+          },
+          "season_progress": {
+            "$ref": "#/components/schemas/ProfileSeasonProgressResponse"
+          }
+        },
+        "required": [
+          "season_id",
+          "season_name",
+          "allowed_set",
+          "allowed_set_display",
+          "final_standing",
+          "playoff_result",
+          "pool_cards",
+          "season_pack_count",
+          "season_progress",
+          "decks_used"
+        ],
+        "title": "ProfileSeasonDetailResponse",
+        "type": "object"
+      },
       "ProfileSeasonHistoryResponse": {
         "properties": {
           "finish": {
@@ -5125,6 +5400,17 @@
             "title": "Season Name",
             "type": "string"
           },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
           "set_name": {
             "anyOf": [
               {
@@ -5141,6 +5427,7 @@
           "season_id",
           "season_name",
           "set_name",
+          "set_code",
           "finish",
           "match_wins",
           "match_losses",
@@ -5270,6 +5557,11 @@
       },
       "ProfileSeasonProgressResponse": {
         "properties": {
+          "best_win_streak": {
+            "description": "This season's longest win streak, playoffs and forfeits included.",
+            "title": "Best Win Streak",
+            "type": "integer"
+          },
           "current_deck": {
             "anyOf": [
               {
@@ -5336,6 +5628,7 @@
           "matches",
           "current_streak_result",
           "current_streak",
+          "best_win_streak",
           "trend",
           "record",
           "current_deck",
@@ -17253,6 +17546,280 @@
         "summary": "Download Profile Deck",
         "tags": [
           "exports"
+        ]
+      }
+    },
+    "/api/v1/profile/me/season-decks": {
+      "get": {
+        "operationId": "get_profile_season_decks_api_v1_profile_me_season_decks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileSeasonDecksEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Get Profile Season Decks",
+        "tags": [
+          "profile"
+        ]
+      }
+    },
+    "/api/v1/profile/me/seasons/{season_id}": {
+      "get": {
+        "operationId": "get_profile_season_api_v1_profile_me_seasons__season_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Season Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileSeasonDetailEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "PSL error envelope."
+          }
+        },
+        "summary": "Get Profile Season",
+        "tags": [
+          "profile"
         ]
       }
     },

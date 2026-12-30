@@ -16,6 +16,9 @@ from app.modules.seasons.models import (
     Season,
     SeasonInvite,
     SeasonInviteStatus,
+    SeasonMatch,
+    SeasonSchedule,
+    SeasonScheduleRound,
 )
 from app.modules.users.models import User
 
@@ -23,6 +26,7 @@ from .shared import (
     NotificationNotFoundError,
     NotificationPage,
     SeasonDbSession,
+    _round_name,
     _season_joining_open,
     _user_name,
 )
@@ -48,6 +52,9 @@ async def list_notifications(
     )
     rows = list(result.scalars().all())
     notifications = cast(list[Notification], rows[:limit])
+    match_labels, played_match_ids = await _load_match_labels(
+        db, notifications, viewer_id=actor_user_id
+    )
     return NotificationPage(
         notifications=notifications,
         limit=limit,
@@ -56,7 +63,44 @@ async def list_notifications(
         actionable_invite_ids=await _load_actionable_invite_ids(db, notifications),
         season_names=await _load_season_names(db, notifications),
         actor_names=await _load_actor_names(db, notifications),
+        match_labels=match_labels,
+        played_match_ids=played_match_ids,
     )
+
+
+async def _load_match_labels(
+    db: SeasonDbSession,
+    notifications: list[Notification],
+    *,
+    viewer_id: uuid.UUID,
+) -> tuple[dict[uuid.UUID, str], frozenset[uuid.UUID]]:
+    """Each listed match's week, else its playoff round, and the matches the viewer plays in."""
+    match_ids = {
+        item.resource_id
+        for item in notifications
+        if item.resource_type == "season_match" and item.resource_id is not None
+    }
+    if not match_ids:
+        return {}, frozenset()
+    result = await db.execute(
+        select(
+            SeasonMatch.id,
+            SeasonMatch.player_one_user_id,
+            SeasonMatch.player_two_user_id,
+            SeasonScheduleRound,
+            SeasonSchedule.kind,
+        )
+        .join(SeasonScheduleRound, SeasonScheduleRound.id == SeasonMatch.round_id)
+        .join(SeasonSchedule, SeasonSchedule.id == SeasonMatch.schedule_id)
+        .where(SeasonMatch.id.in_(match_ids))
+    )
+    labels: dict[uuid.UUID, str] = {}
+    played: set[uuid.UUID] = set()
+    for match_id, player_one, player_two, round_record, schedule_kind in result.all():
+        labels[match_id] = _round_name(round_record, schedule_kind=schedule_kind)
+        if viewer_id in (player_one, player_two):
+            played.add(match_id)
+    return labels, frozenset(played)
 
 
 async def _load_season_names(

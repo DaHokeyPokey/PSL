@@ -10,14 +10,20 @@ from pydantic import BaseModel, Field, model_validator
 from app.modules.auth import services as auth_services
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.schemas import CardSetSummary
-from app.modules.decks.schemas import ProfileDeckCardSummaryResponse, SeasonDeckStatsResponse
+from app.modules.decks.schemas import (
+    ProfileDeckCardSummaryResponse,
+    SeasonDeckMatchResponse,
+    SeasonDeckStatsResponse,
+)
 from app.modules.profile.dashboard import (
     ColorCode,
     MatchOutcome,
+    ProfileDeckRecord,
     ProfileDeckSpotlight,
     ProfileInsights,
     ProfileOpponentRecord,
     ProfileRecentMatch,
+    ProfileSeasonDetail,
     ProfileSeasonHistoryRow,
     ProfileSeasonMatch,
     ProfileSeasonProgress,
@@ -143,6 +149,9 @@ class ProfileSeasonProgressResponse(BaseModel):
     )
     current_streak_result: MatchOutcome | None
     current_streak: int = Field(description="This season, playoffs and forfeits included.")
+    best_win_streak: int = Field(
+        description="This season's longest win streak, playoffs and forfeits included."
+    )
     trend: list[ProfileSeasonTrendPointResponse] = Field(
         description="One point per played week, oldest first."
     )
@@ -162,6 +171,7 @@ class ProfileSeasonProgressResponse(BaseModel):
             matches=[ProfileSeasonMatchResponse.from_match(match) for match in progress.matches],
             current_streak_result=progress.streak.current_streak_result,
             current_streak=progress.streak.current_streak,
+            best_win_streak=progress.streak.best_win_streak,
             trend=[ProfileSeasonTrendPointResponse.from_point(point) for point in progress.trend],
             record=SeasonDeckStatsResponse.from_stats(progress.record),
             current_deck=(
@@ -201,6 +211,9 @@ class ProfileCurrentSeasonResponse(BaseModel):
         description="This season's match win rate, playoffs included."
     )
     packs_remaining: str | None
+    remaining_packs: int | None = Field(description="packs_remaining's packs, as a number.")
+    remaining_cards: int | None = Field(description="packs_remaining's cards, as a number.")
+    season_pack_count: int | None = Field(description="The season packs packs_remaining counts down from.")
     opponent: ProfileOpponentResponse | None
     has_bye: bool
     message: str | None
@@ -234,6 +247,9 @@ class ProfileCurrentSeasonResponse(BaseModel):
             current_standing=summary.current_standing,
             current_win_rate=summary.current_win_rate,
             packs_remaining=summary.packs_remaining,
+            remaining_packs=summary.remaining_packs,
+            remaining_cards=summary.remaining_cards,
+            season_pack_count=summary.season_pack_count,
             opponent=(
                 ProfileOpponentResponse.from_summary(summary.opponent)
                 if summary.opponent is not None
@@ -349,6 +365,7 @@ class ProfileSeasonHistoryResponse(BaseModel):
     season_id: uuid.UUID
     season_name: str
     set_name: str | None
+    set_code: str | None
     finish: str | None = Field(description="The regular-season rank of the field.")
     match_wins: int
     match_losses: int
@@ -364,6 +381,7 @@ class ProfileSeasonHistoryResponse(BaseModel):
             season_id=row.season_id,
             season_name=row.season_name,
             set_name=row.set_name,
+            set_code=row.set_code,
             finish=row.finish,
             match_wins=row.record.match_wins,
             match_losses=row.record.match_losses,
@@ -516,6 +534,88 @@ class ProfileEnvelope(BaseModel):
     @classmethod
     def from_view(cls, view: ProfileView) -> Self:
         return cls(profile=ProfileResponse.from_view(view))
+
+
+class ProfileDeckRecordResponse(BaseModel):
+    deck_id: uuid.UUID | None = Field(description="Null once the deck is deleted.")
+    season_id: uuid.UUID
+    season_name: str | None
+    name: str | None = Field(
+        description="The deck's name now; once it is gone, the name its last result kept."
+    )
+    played_as: str | None = Field(
+        description="The name its last result kept, when the deck has been renamed since."
+    )
+    representative_card: ProfileDeckCardSummaryResponse | None
+    stats: SeasonDeckStatsResponse = Field(
+        description="Counted matches, playoffs included; forfeits play no games and don't count."
+    )
+    matches: list[SeasonDeckMatchResponse] = Field(
+        description="By week then time; playoff rounds after the regular season."
+    )
+
+    @classmethod
+    def from_record(cls, record: ProfileDeckRecord) -> Self:
+        return cls(
+            deck_id=record.deck_id,
+            season_id=record.season_id,
+            season_name=record.season_name,
+            name=record.name,
+            played_as=record.played_as,
+            representative_card=(
+                ProfileDeckCardSummaryResponse.from_card(
+                    record.representative_card,
+                    record.representative_set,
+                )
+                if record.representative_card is not None and record.representative_set is not None
+                else None
+            ),
+            stats=SeasonDeckStatsResponse.from_stats(record.stats),
+            matches=[SeasonDeckMatchResponse.from_match(match) for match in record.matches],
+        )
+
+
+class ProfileSeasonDetailResponse(BaseModel):
+    season_id: uuid.UUID
+    season_name: str
+    allowed_set: CardSetSummary | None
+    allowed_set_display: str | None
+    final_standing: str | None = Field(
+        description="The League Table finish once the regular season is finalized."
+    )
+    playoff_result: str | None = Field(description="The finalized bracket's label for the player.")
+    pool_cards: int = Field(description="The cards in the player's Season Pool.")
+    season_pack_count: int
+    season_progress: ProfileSeasonProgressResponse
+    decks_used: list[ProfileDeckRecordResponse] = Field(description="Most played first.")
+
+    @classmethod
+    def from_detail(cls, detail: ProfileSeasonDetail) -> Self:
+        allowed_set = detail.allowed_set
+        return cls(
+            season_id=detail.season.id,
+            season_name=detail.season.name,
+            allowed_set=CardSetSummary.from_set(allowed_set) if allowed_set is not None else None,
+            allowed_set_display=(
+                f"{allowed_set.name} ({allowed_set.code.upper()})"
+                if allowed_set is not None
+                else None
+            ),
+            final_standing=detail.final_standing,
+            playoff_result=detail.playoff_result,
+            pool_cards=detail.pool_cards,
+            season_pack_count=detail.season.season_pack_count,
+            season_progress=ProfileSeasonProgressResponse.from_progress(detail.progress),
+            decks_used=[ProfileDeckRecordResponse.from_record(deck) for deck in detail.decks_used],
+        )
+
+
+class ProfileSeasonDetailEnvelope(BaseModel):
+    season: ProfileSeasonDetailResponse
+
+
+class ProfileSeasonDecksEnvelope(BaseModel):
+    decks: list[ProfileDeckRecordResponse] = Field(description="Last played first.")
 
 
 class ProfileVaultCardResponse(BaseModel):
@@ -682,6 +782,7 @@ class ProfileUpdateRequest(BaseModel):
 __all__ = [
     "ProfileCurrentDeckResponse",
     "ProfileCurrentSeasonResponse",
+    "ProfileDeckRecordResponse",
     "ProfileDeckSpotlightResponse",
     "ProfileEnvelope",
     "ProfileLeagueInsightsResponse",
@@ -692,6 +793,9 @@ __all__ = [
     "ProfilePoolProgressResponse",
     "ProfileRecentMatchResponse",
     "ProfileResponse",
+    "ProfileSeasonDecksEnvelope",
+    "ProfileSeasonDetailEnvelope",
+    "ProfileSeasonDetailResponse",
     "ProfileSeasonHistoryResponse",
     "ProfileSeasonMatchResponse",
     "ProfileSeasonProgressResponse",

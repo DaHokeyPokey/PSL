@@ -21,6 +21,7 @@ from app.modules.auth.dependencies import require_verified_user
 from app.modules.auth.models import GlobalRole
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
+from app.modules.decks.services import SeasonDeckMatch, SeasonDeckStats
 from app.modules.profile import avatars as profile_avatars
 from app.modules.profile import dashboard as profile_dashboard
 from app.modules.profile import services as profile_services
@@ -842,3 +843,163 @@ def test_update_profile_rejects_an_unknown_price_currency(
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
     assert user.price_currency == "usd"
+
+
+# The profile's Season and Decks tabs (#707): additive reads of the player's own seasons and decks.
+def make_deck_record(
+    season_id: uuid.UUID,
+    *,
+    card: CardPrinting | None = None,
+    set_record: ScryfallSet | None = None,
+) -> profile_dashboard.ProfileDeckRecord:
+    played_at = datetime(2026, 6, 13, 20, 0, tzinfo=UTC)
+    match = SeasonDeckMatch(
+        match_id=uuid.uuid4(),
+        week_number=2,
+        is_playoff=False,
+        opponent_display_name="Wesley",
+        won=True,
+        game_wins=2,
+        game_losses=1,
+        played_at=played_at,
+        season_id=season_id,
+        submission_id=uuid.uuid4(),
+        deck_name="Selesnya go-wide",
+        current_deck_name="Night Shift",
+    )
+    return profile_dashboard.ProfileDeckRecord(
+        deck_id=uuid.uuid4(),
+        season_id=season_id,
+        season_name="Season 3",
+        name="Night Shift",
+        played_as="Selesnya go-wide",
+        representative_card=card,
+        representative_set=set_record,
+        stats=SeasonDeckStats(match_wins=1, game_wins=2, game_losses=1, last_played_at=played_at),
+        matches=(match,),
+    )
+
+
+def test_get_profile_season_returns_a_finished_seasons_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    set_record = make_set_record(code="dsk", name="Duskmourn")
+    season = _season(set_record.id, user.id, name="Season 3", season_pack_count=15)
+    card = make_card_printing(set_record.id)
+    detail = profile_dashboard.ProfileSeasonDetail(
+        season=season,
+        allowed_set=set_record,
+        progress=profile_dashboard.ProfileSeasonProgress(
+            streak=profile_dashboard.ProfileStreakSummary(
+                current_streak_result="W", current_streak=1, best_win_streak=4
+            ),
+        ),
+        final_standing="2nd of 9",
+        playoff_result="Runner-up",
+        pool_cards=224,
+        decks_used=(make_deck_record(season.id, card=card, set_record=set_record),),
+    )
+
+    async def fake_get_profile_season(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs == {"user_id": user.id, "season_id": season.id}
+        return detail
+
+    monkeypatch.setattr(profile_services, "get_profile_season", fake_get_profile_season)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/profile/me/seasons/{season.id}")
+
+    assert response.status_code == 200
+    body = response.json()["season"]
+    assert (body["season_id"], body["season_name"], body["allowed_set_display"]) == (
+        str(season.id),
+        "Season 3",
+        "Duskmourn (DSK)",
+    )
+    assert (body["final_standing"], body["playoff_result"]) == ("2nd of 9", "Runner-up")
+    assert (body["pool_cards"], body["season_pack_count"]) == (224, 15)
+    assert body["season_progress"]["best_win_streak"] == 4
+    [deck] = body["decks_used"]
+    assert (deck["name"], deck["played_as"], deck["season_name"]) == (
+        "Night Shift",
+        "Selesnya go-wide",
+        "Season 3",
+    )
+    assert deck["representative_card"]["name"] == "Clay Champion"
+    assert (deck["stats"]["match_win_rate"], deck["stats"]["game_win_rate"]) == ("100%", "67%")
+    assert [
+        (match["week_number"], match["opponent_display_name"], match["won"]) for match in deck["matches"]
+    ] == [(2, "Wesley", True)]
+
+
+def test_get_profile_season_reads_a_season_the_player_was_not_in_as_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_get_profile_season(*args: object, **kwargs: object) -> object:
+        raise profile_services.ProfileSeasonNotFoundError()
+
+    monkeypatch.setattr(profile_services, "get_profile_season", fake_get_profile_season)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context()
+    client = TestClient(app)
+
+    response = client.get(f"/api/v1/profile/me/seasons/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "profile_season_not_found"
+
+
+def test_get_profile_season_decks_lists_every_deck_with_its_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_db = FakeDb()
+    user = make_user()
+    season_id = uuid.uuid4()
+    record = make_deck_record(season_id)
+
+    async def fake_get_profile_season_decks(*args: object, **kwargs: object) -> object:
+        assert args == (fake_db,)
+        assert kwargs == {"user_id": user.id}
+        return (record,)
+
+    monkeypatch.setattr(profile_services, "get_profile_season_decks", fake_get_profile_season_decks)
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+    app.dependency_overrides[require_verified_user] = lambda: make_context(
+        user, permissions=("season_decks.read",)
+    )
+    client = TestClient(app)
+
+    response = client.get("/api/v1/profile/me/season-decks")
+
+    assert response.status_code == 200
+    [deck] = response.json()["decks"]
+    assert (deck["deck_id"], deck["season_id"], deck["name"]) == (
+        str(record.deck_id),
+        str(season_id),
+        "Night Shift",
+    )
+    assert deck["representative_card"] is None
+    assert deck["stats"]["last_played_at"] == "2026-06-13T20:00:00Z"
+    assert len(deck["matches"]) == 1
+
+
+def test_get_profile_season_decks_requires_the_season_deck_read_permission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_get_profile_season_decks(*args: object, **kwargs: object) -> object:
+        raise AssertionError("A player without season_decks.read reads no decks.")
+
+    monkeypatch.setattr(profile_services, "get_profile_season_decks", fake_get_profile_season_decks)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(permissions=())
+    client = TestClient(app)
+
+    response = client.get("/api/v1/profile/me/season-decks")
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "permission_required"

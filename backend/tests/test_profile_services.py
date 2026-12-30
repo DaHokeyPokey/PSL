@@ -24,7 +24,7 @@ from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardFinish, CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import ProfileDeck, SeasonDeck
+from app.modules.decks.models import ProfileDeck, SeasonDeck, SeasonDeckCard
 from app.modules.decks.services import SeasonDeckMatch
 from app.modules.profile import avatars
 from app.modules.profile import dashboard as profile_dashboard
@@ -43,7 +43,10 @@ from app.modules.seasons.models import (
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
     SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
     SeasonResultSubmission,
     SeasonSchedule,
     SeasonScheduleKind,
@@ -2504,7 +2507,7 @@ def test_season_history_rows_show_finish_record_and_playoff_result_oldest_first(
 
     rows = profile_dashboard._season_history_rows(
         user_id=me.id,
-        seasons=[(spring, set_record.name), (summer, None)],
+        seasons=[(spring, set_record.name, set_record.code), (summer, None, None)],
         participants=[(seats[user.id], user) for user in (me, rival, other)],
         matches=[match for match, _ in regular],
         results=[result for _, result in regular],
@@ -2512,9 +2515,12 @@ def test_season_history_rows_show_finish_record_and_playoff_result_oldest_first(
         records=records,
     )
 
-    assert [(row.season_name, row.set_name, row.finish, row.playoff_result) for row in rows] == [
-        ("Spring League", "Dominaria United", "2nd of 3", "Champion"),
-        ("Summer League", None, None, None),
+    # The set's code too, for the Season tab's picker (#707).
+    assert [
+        (row.season_name, row.set_name, row.set_code, row.finish, row.playoff_result) for row in rows
+    ] == [
+        ("Spring League", "Dominaria United", set_record.code, "2nd of 3", "Champion"),
+        ("Summer League", None, None, None, None),
     ]
     spring_record, summer_record = (row.record for row in rows)
     assert (
@@ -2818,6 +2824,13 @@ _SEASON_PROGRESS_MODELS: tuple[Any, ...] = (
     vault_models.SeasonCardPoolWeeklyIntakeEntry,
     vault_models.SeasonWeeklyAddReopening,
 )
+# The profile's Season and Decks tabs also read the finish, the playoffs and deck covers (#707).
+_SEASON_DETAIL_MODELS: tuple[Any, ...] = (
+    *_SEASON_PROGRESS_MODELS,
+    SeasonPlayoffBracket,
+    SeasonPlayoffSeed,
+    SeasonDeckCard,
+)
 
 
 class _CountingSQLiteSession(SQLiteSeasonSession):
@@ -2848,6 +2861,7 @@ def _season_progress_world(
     *,
     status: SeasonStatus = SeasonStatus.ACTIVE,
     season_start_date: date | None = date(2026, 6, 6),
+    models: tuple[Any, ...] = _SEASON_PROGRESS_MODELS,
 ) -> SimpleNamespace:
     """An active season on a main and a secondary set, with published regular-season and playoff
     schedules, a replaced old schedule, and season pools."""
@@ -2944,7 +2958,7 @@ def _season_progress_world(
         pool_entry(ash, opt, 1),
     ]
     session = Session(_cancel_cleanup_engine())
-    _create_cancel_cleanup_sqlite_tables(session, models=_SEASON_PROGRESS_MODELS)
+    _create_cancel_cleanup_sqlite_tables(session, models=models)
     layers: list[list[object]] = [
         [me, ash, bree, cole, dana, main_set, secondary_set, outside_set],
         [season, bolt, bolt_variant, growth, opt, shock, elves],
@@ -3788,6 +3802,21 @@ def test_packs_remaining_matches_the_weekly_add_season_line_after_a_win_a_loss_a
 
     assert _weekly_add_season_line(world, week_number=4, now=now) == (140, 70)
     assert summary.packs_remaining == "5 packs (70 cards) left of 15"
+    # The same as numbers, for the Season tab's meter (#707).
+    assert (summary.remaining_packs, summary.remaining_cards, summary.season_pack_count) == (5, 70, 15)
+
+
+def test_current_season_sends_its_player_limit() -> None:
+    world = _season_progress_world()
+
+    summary = _build_world_current_season(world, now=datetime(2026, 6, 6, 16, 0, tzinfo=UTC))
+
+    # The Season tab's "Deck size · player limit" (#707), as the upcoming season sends it.
+    assert (summary.state, summary.deck_size, summary.participant_limit) == (
+        "current",
+        world.season.deck_minimum_size,
+        world.season.participant_limit,
+    )
 
 
 # The Season page Card Pool table's Packs (#499) counts by the Weekly Add's own pack rules, out of
@@ -4093,3 +4122,343 @@ def test_update_profile_leaves_the_price_currency_alone_when_it_is_not_sent(
 
     assert user.price_currency == "eur"
     assert _profile_update_audits(db) == []
+
+
+# The profile's Season tab (#707, AID-910): any season the player was in, with a finished season's fields.
+def _world_season_detail(
+    world: SimpleNamespace,
+    *,
+    user_id: uuid.UUID | None = None,
+    season_id: uuid.UUID | None = None,
+) -> profile_dashboard.ProfileSeasonDetail | None:
+    world.db.statement_count = 0
+    return asyncio.run(
+        profile_dashboard.build_profile_season_detail(
+            cast(profile_services.ProfileDbSession, world.db),
+            user_id=world.me.id if user_id is None else user_id,
+            season_id=world.season.id if season_id is None else season_id,
+        )
+    )
+
+
+def _world_finish_season(world: SimpleNamespace, *, final_label: str | None) -> None:
+    """Finalizes the regular season and the bracket, the player finishing the playoffs as final_label."""
+    world.season.regular_season_finalized_at = datetime(2026, 7, 10, 12, tzinfo=UTC)
+    bracket = SeasonPlayoffBracket(
+        id=uuid.uuid4(),
+        season_id=world.season.id,
+        schedule_id=world.playoff.id,
+        status=SeasonPlayoffBracketStatus.FINALIZED,
+        size=4,
+        generated_at=datetime(2026, 7, 10, 12, tzinfo=UTC),
+        generated_by_user_id=world.me.id,
+        finalized_at=datetime(2026, 7, 30, 12, tzinfo=UTC),
+        metadata_json={},
+    )
+    seed = SeasonPlayoffSeed(
+        id=uuid.uuid4(),
+        bracket_id=bracket.id,
+        seed_number=1,
+        season_participant_id=world.seats[world.me.id].id,
+        user_id=world.me.id,
+        final_place=2,
+        final_label=final_label,
+    )
+    _store_rows(world, world.season, bracket)
+    _store_rows(world, seed)
+
+
+def _world_played_season(world: SimpleNamespace) -> tuple[SeasonDeck, SeasonDeck]:
+    """Weeks 1 and 3 won with one deck, week 2 lost with a deck renamed since."""
+    me = world.me
+    night_shift = _season_deck(season_id=world.season.id, user_id=me.id, name="Night Shift")
+    go_wide = _season_deck(
+        season_id=world.season.id, user_id=me.id, name="Selesnya go-wide", sort_order=1
+    )
+    week_one = _world_match(world, world.weeks[0], world.ash)
+    week_two = _world_match(world, world.weeks[1], world.bree)
+    week_three = _world_match(world, world.weeks[2], world.cole)
+    _store_rows(world, night_shift, go_wide, week_one, week_two, week_three)
+    results = [
+        _world_result(world, week_one, winner=me, games=(2, 0)),
+        _world_result(world, week_two, winner=world.bree, games=(1, 2)),
+        _world_result(world, week_three, winner=me, games=(2, 1)),
+    ]
+    _store_rows(world, *results)
+    _store_rows(
+        world,
+        *(
+            _world_submission(
+                world, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC) + timedelta(weeks=number)
+            )
+            for number, (result, deck) in enumerate(
+                zip(results, (night_shift, go_wide, night_shift), strict=True)
+            )
+        ),
+        # The Night Shift cover.
+        SeasonDeckCard(
+            id=uuid.uuid4(),
+            season_deck_id=night_shift.id,
+            card_printing_id=world.bolt.id,
+            created_at=datetime(2026, 6, 5, 12, tzinfo=UTC),
+        ),
+    )
+    go_wide.name = "Night Shift (week 2 build)"
+    _store_rows(world, go_wide)
+    return night_shift, go_wide
+
+
+def test_season_detail_shows_a_finished_seasons_standing_playoffs_pool_and_decks_used() -> None:
+    world = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    night_shift, go_wide = _world_played_season(world)
+    _world_finish_season(world, final_label="Runner-up")
+
+    detail = _world_season_detail(world)
+
+    assert detail is not None
+    assert (detail.season.id, detail.allowed_set.code if detail.allowed_set else None) == (
+        world.season.id,
+        "mst",
+    )
+    # The League Table's finish and the bracket's label, as Past seasons shows them.
+    assert detail.final_standing == "1st of 5"
+    assert detail.playoff_result == "Runner-up"
+    # W, L, W: the season's longest win streak is 1.
+    assert (detail.progress.record.match_wins, detail.progress.record.match_losses) == (2, 1)
+    assert detail.progress.streak.best_win_streak == 1
+    # The Season Pool's cards from the season's sets, as the Weekly Add counts them: 1 + 2 + 1 + 0.
+    assert detail.pool_cards == 4
+    # Each deck with its record; the renamed one keeps the name it was played as.
+    assert [
+        (
+            deck.deck_id,
+            deck.name,
+            deck.played_as,
+            deck.stats.match_wins,
+            deck.stats.match_losses,
+            deck.stats.game_wins,
+            deck.stats.game_losses,
+        )
+        for deck in detail.decks_used
+    ] == [
+        (night_shift.id, "Night Shift", None, 2, 0, 4, 1),
+        (go_wide.id, "Night Shift (week 2 build)", "Selesnya go-wide", 0, 1, 1, 2),
+    ]
+    assert [deck.representative_card.id if deck.representative_card else None for deck in detail.decks_used] == [
+        world.bolt.id,
+        None,
+    ]
+    assert [len(deck.matches) for deck in detail.decks_used] == [2, 1]
+
+
+def test_season_detail_of_a_season_still_running_has_no_finish_or_playoff_result() -> None:
+    world = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    _world_played_season(world)
+
+    detail = _world_season_detail(world)
+
+    assert detail is not None
+    assert (detail.final_standing, detail.playoff_result) == (None, None)
+    assert len(detail.progress.matches) == 3
+
+
+def test_season_detail_answers_only_for_a_season_the_player_is_active_in() -> None:
+    world = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    _world_played_season(world)
+    _world_finish_season(world, final_label="Champion")
+
+    # A season that doesn't exist and a season the player wasn't in read the same.
+    assert _world_season_detail(world, season_id=uuid.uuid4()) is None
+    assert _world_season_detail(world, user_id=uuid.uuid4()) is None
+    # A player removed from the season no longer has it.
+    world.seats[world.me.id].status = SeasonParticipantStatus.REMOVED
+    _store_rows(world, world.seats[world.me.id])
+    assert _world_season_detail(world) is None
+
+
+def test_season_detail_runs_the_same_statements_for_one_match_or_a_season() -> None:
+    one_match = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    deck = _season_deck(season_id=one_match.season.id, user_id=one_match.me.id, name="Solo")
+    match = _world_match(one_match, one_match.weeks[0], one_match.ash)
+    _store_rows(one_match, deck, match)
+    result = _world_result(one_match, match, winner=one_match.me, games=(2, 0))
+    _store_rows(one_match, result)
+    _store_rows(
+        one_match, _world_submission(one_match, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC))
+    )
+    _world_finish_season(one_match, final_label=None)
+
+    season = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    _world_played_season(season)
+    _world_finish_season(season, final_label="Runner-up")
+
+    assert _world_season_detail(one_match) is not None
+    one_match_statements = one_match.db.statement_count
+    assert _world_season_detail(season) is not None
+    season_statements = season.db.statement_count
+
+    # Never one per match, week or deck: the season and seat, the season progress's 10, the
+    # history's 5 (season, seats, matches, results, playoff seeds), the pool total and the covers.
+    assert one_match_statements == season_statements == 18
+
+
+# The profile's Decks tab (#707, AID-911): every season deck with counted matches, across seasons.
+def _world_second_season(world: SimpleNamespace) -> tuple[Season, SeasonDeck]:
+    """An older season where the player won one match with its own deck."""
+    me = world.me
+    older = _season(
+        world.main_set.id,
+        me.id,
+        name="Season Zero",
+        status=SeasonStatus.ACTIVE,
+        season_start_date=date(2026, 1, 3),
+    )
+    seats = {
+        user.id: SeasonParticipant(
+            id=uuid.uuid4(),
+            season_id=older.id,
+            user_id=user.id,
+            role=SeasonParticipantRole.MEMBER,
+            status=SeasonParticipantStatus.ACTIVE,
+        )
+        for user in (me, world.dana)
+    }
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=older.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+    )
+    week = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=1,
+        label="Week 1",
+        round_start_date=date(2026, 1, 3),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=older.id,
+        schedule_id=schedule.id,
+        round_id=week.id,
+        is_bye=False,
+        player_one_participant_id=seats[me.id].id,
+        player_two_participant_id=seats[world.dana.id].id,
+        player_one_user_id=me.id,
+        player_two_user_id=world.dana.id,
+    )
+    deck = _season_deck(season_id=older.id, user_id=me.id, name="Boros Aggro")
+    result = SeasonMatchResult(
+        id=uuid.uuid4(),
+        season_id=older.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        status=SeasonMatchResultStatus.CONFIRMED,
+        winner_user_id=me.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+    )
+    submission = SeasonResultSubmission(
+        id=uuid.uuid4(),
+        season_id=older.id,
+        schedule_id=schedule.id,
+        match_id=match.id,
+        user_id=me.id,
+        winner_user_id=me.id,
+        player_one_game_wins=2,
+        player_two_game_wins=0,
+        season_deck_id=deck.id,
+        season_deck_name=deck.name,
+        submitted_at=datetime(2026, 1, 3, 20, tzinfo=UTC),
+    )
+    _store_rows(world, older)
+    _store_rows(world, *seats.values(), schedule, deck)
+    _store_rows(world, week)
+    _store_rows(world, match)
+    _store_rows(world, result)
+    _store_rows(world, submission)
+    return older, deck
+
+
+def _world_season_decks(world: SimpleNamespace) -> tuple[profile_dashboard.ProfileDeckRecord, ...]:
+    world.db.statement_count = 0
+    return asyncio.run(
+        profile_dashboard.build_profile_season_decks(
+            cast(profile_services.ProfileDbSession, world.db),
+            user_id=world.me.id,
+        )
+    )
+
+
+def test_season_decks_list_every_season_deck_with_its_season_record_and_matches() -> None:
+    world = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    night_shift, go_wide = _world_played_season(world)
+    older, boros = _world_second_season(world)
+    # A deck the player never played is not listed.
+    _store_rows(world, _season_deck(season_id=world.season.id, user_id=world.me.id, name="Unplayed"))
+
+    decks = _world_season_decks(world)
+
+    # Last played first.
+    assert [
+        (deck.deck_id, deck.season_id, deck.season_name, deck.name, deck.played_as)
+        for deck in decks
+    ] == [
+        (night_shift.id, world.season.id, world.season.name, "Night Shift", None),
+        (go_wide.id, world.season.id, world.season.name, "Night Shift (week 2 build)", "Selesnya go-wide"),
+        (boros.id, older.id, "Season Zero", "Boros Aggro", None),
+    ]
+    assert [(deck.stats.matches_played, deck.stats.match_win_rate) for deck in decks] == [
+        (2, "100%"),
+        (1, "0%"),
+        (1, "100%"),
+    ]
+    # Each deck's matches by week then time, as the deck library listed them.
+    assert [(match.week_number, match.opponent_display_name, match.won) for match in decks[0].matches] == [
+        (1, "Ash", True),
+        (3, "Cole", True),
+    ]
+    assert decks[0].representative_card is not None
+
+
+def test_season_decks_keep_a_deleted_decks_matches_under_the_name_they_kept() -> None:
+    world = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    night_shift, go_wide = _world_played_season(world)
+    # Deleting a deck keeps its results under the id they recorded (#511, D-149).
+    world.db.session.execute(
+        update(SeasonResultSubmission)
+        .where(SeasonResultSubmission.season_deck_id == night_shift.id)
+        .values(season_deck_id=None, recorded_season_deck_id=night_shift.id)
+    )
+    world.db.session.query(SeasonDeckCard).filter_by(season_deck_id=night_shift.id).delete()
+    world.db.session.delete(night_shift)
+    world.db.session.commit()
+
+    decks = _world_season_decks(world)
+
+    assert [(deck.deck_id, deck.name, deck.stats.matches_played) for deck in decks] == [
+        (None, "Night Shift", 2),
+        (go_wide.id, "Night Shift (week 2 build)", 1),
+    ]
+
+
+def test_season_decks_run_the_same_statements_for_one_deck_or_many_seasons() -> None:
+    one_deck = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    deck = _season_deck(season_id=one_deck.season.id, user_id=one_deck.me.id, name="Solo")
+    match = _world_match(one_deck, one_deck.weeks[0], one_deck.ash)
+    _store_rows(one_deck, deck, match)
+    result = _world_result(one_deck, match, winner=one_deck.me, games=(2, 0))
+    _store_rows(one_deck, result)
+    _store_rows(one_deck, _world_submission(one_deck, result, deck, datetime(2026, 6, 6, 20, tzinfo=UTC)))
+
+    many = _season_progress_world(models=_SEASON_DETAIL_MODELS)
+    _world_played_season(many)
+    _world_second_season(many)
+
+    assert len(_world_season_decks(one_deck)) == 1
+    one_deck_statements = one_deck.db.statement_count
+    assert len(_world_season_decks(many)) == 3
+    many_statements = many.db.statement_count
+
+    # Never one per season or deck: the counted matches, the covers and the season names.
+    assert one_deck_statements == many_statements == 3
