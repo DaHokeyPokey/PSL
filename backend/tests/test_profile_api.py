@@ -822,6 +822,29 @@ def test_update_profile_passes_the_price_currency_only_when_sent_and_returns_the
     assert response.json()["profile"]["price_currency"] == "eur"
 
 
+def test_update_profile_rejects_a_null_username(monkeypatch: pytest.MonkeyPatch) -> None:
+    user = make_user()
+
+    class RollbackDb:
+        async def rollback(self) -> None:
+            pass
+
+    async def fake_load_user(*args: object, **kwargs: object) -> User:
+        return user
+
+    monkeypatch.setattr(profile_services, "_load_user", fake_load_user)
+    app.dependency_overrides[get_db_session] = lambda: RollbackDb()
+    app.dependency_overrides[get_settings] = lambda: Settings()
+    app.dependency_overrides[require_verified_user] = lambda: make_context(user)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.patch("/api/v1/profile/me", json={"username": None})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert user.username == "PlayerOne"
+
+
 @pytest.mark.parametrize("price_currency", ["gbp", "USD", None])
 def test_update_profile_rejects_an_unknown_price_currency(
     monkeypatch: pytest.MonkeyPatch,

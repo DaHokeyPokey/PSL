@@ -770,6 +770,8 @@ class ProfileUpdateRequest(BaseModel):
             raise ValueError("At least one profile field must be updated.")
         if "price_currency" in self.model_fields_set and self.price_currency is None:
             raise ValueError("Price currency must be usd or eur.")
+        if "username" in self.model_fields_set and self.username is None:
+            raise ValueError("Username must be between 6 and 15 characters.")
         return self
 
     @model_validator(mode="after")

@@ -46,6 +46,11 @@ def test_profile_update_request_rejects_reserved_username_terms() -> None:
         ProfileUpdateRequest(username="AdminMage")
 
 
+def test_profile_update_request_rejects_a_null_username() -> None:
+    with pytest.raises(ValidationError):
+        ProfileUpdateRequest(username=None)
+
+
 def test_users_have_a_nullable_timezone_column() -> None:
     timezone = Base.metadata.tables["users"].c["timezone"]
 
