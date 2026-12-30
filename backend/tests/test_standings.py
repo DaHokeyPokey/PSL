@@ -138,6 +138,24 @@ def test_tie_without_head_to_head_games_is_ordered_by_username() -> None:
     assert _usernames((bob, amy, dan, cat), played) == ["amy", "bob", "cat", "dan"]
 
 
+def test_full_tie_is_ordered_by_username_ignoring_case() -> None:
+    amy, bob, cat = (_player(name) for name in ("amy", "Bob", "cat"))
+
+    assert _usernames((bob, cat, amy), []) == ["amy", "Bob", "cat"]
+
+
+def test_head_to_head_win_ranks_a_lowercase_name_above_a_capitalised_one() -> None:
+    # dan and Bob both finish 1-1 with 3 game wins; dan beat Bob, and either name order puts Bob first.
+    bob, cat, dan, eve = (_player(name) for name in ("Bob", "cat", "dan", "eve"))
+    played = [
+        _played(dan[1], bob[1], (2, 1)),
+        _played(bob[1], cat[1], (2, 0)),
+        _played(dan[1], eve[1], (1, 2)),
+    ]
+
+    assert _usernames((bob, cat, dan, eve), played) == ["dan", "Bob", "eve", "cat"]
+
+
 def test_rematch_split_one_one_is_even_and_ordered_by_username_in_any_result_order() -> None:
     # amy and bob met twice and won once each: both 1-1 with 3 game wins.
     amy, bob = _player("amy"), _player("bob")

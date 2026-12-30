@@ -179,7 +179,9 @@ def build_regular_season_standings(
             wins_against[(user_id, other_id)] for other_id in tied_user_ids[tie_key(accumulator)]
         )
         points, match_wins, game_wins = tie_key(accumulator)
-        return (-points, -match_wins, -game_wins, -head_to_head_wins, accumulator.user.username)
+        # Alphabetical ignoring case, like every player list; usernames are unique ignoring case.
+        username = accumulator.user.username.casefold()
+        return (-points, -match_wins, -game_wins, -head_to_head_wins, username)
 
     sorted_accumulators = sorted(accumulators.values(), key=sort_key)
     return tuple(
