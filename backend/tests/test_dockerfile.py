@@ -879,22 +879,32 @@ NEWER_SHA = "2" * 40
     ],
 )
 @pytest.mark.parametrize(
-    ("ref", "remote_tip", "status", "output"),
+    ("ref", "remote_tip", "succeeds", "output"),
     [
-        ("refs/heads/nightly", TIP_SHA, 0, "stale=false\n"),
-        ("refs/heads/beta", NEWER_SHA, 0, "stale=true\n"),
-        ("refs/heads/feature/x", TIP_SHA, 1, ""),
-        ("refs/heads/Nightly", TIP_SHA, 1, ""),
+        pytest.param("refs/heads/nightly", TIP_SHA, True, "stale=false\n", id="current"),
+        pytest.param("refs/heads/beta", NEWER_SHA, True, "stale=true\n", id="stale"),
+        pytest.param("refs/heads/feature/x", TIP_SHA, False, "", id="other-branch"),
+        pytest.param("refs/heads/Nightly", TIP_SHA, False, "", id="case-differs"),
+        # A failed or empty lookup must stop the run, not read as "current" or "stale".
+        pytest.param("refs/heads/nightly", "fail", False, "", id="lookup-fails"),
+        pytest.param("refs/heads/nightly", "none", False, "", id="lookup-empty"),
     ],
 )
 def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
-    tmp_path: Path, job: str, step: str, ref: str, remote_tip: str, status: int, output: str
+    tmp_path: Path, job: str, step: str, ref: str, remote_tip: str, succeeds: bool, output: str
 ) -> None:
     script = _step_script(_workflow_job(_workflow_text("image.yml"), job), step)
-    # Stands in for the public remote: ls-remote prints the branch tip for the ref it was asked about.
+    # Stands in for the public remote, asked without a credential: ls-remote prints the branch
+    # tip for the ref it was asked about, fails ("fail"), or answers nothing ("none").
     fake_git = (
-        'git() { [ "$3" = "https://github.com/DaHokeyPokey/PSL.git" ] || return 2; '
-        'printf "%s\\t%s\\n" "$REMOTE_TIP" "$4"; }\n'
+        "git() {\n"
+        '  [ "$3" = "https://github.com/DaHokeyPokey/PSL.git" ] || return 2\n'
+        '  case "$REMOTE_TIP" in\n'
+        "    fail) return 128 ;;\n"
+        "    none) return 0 ;;\n"
+        '    *) printf "%s\\t%s\\n" "$REMOTE_TIP" "$4" ;;\n'
+        "  esac\n"
+        "}\n"
     )
     bash = shutil.which("bash")
     assert bash, "bash runs the tip check in CI"
@@ -915,11 +925,12 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
         text=True,
     )
 
-    assert result.returncode == status, result.stdout + result.stderr
+    assert (result.returncode == 0) == succeeds, result.stdout + result.stderr
     written = github_output.read_text(encoding="utf-8") if github_output.exists() else ""
     assert written == output
-    notice = "::notice::A newer commit is on beta; nothing was published."
-    assert (notice in result.stdout) == (output == "stale=true\n")
+    assert ("::notice::" in result.stdout) == (output == "stale=true\n")
+    if output == "stale=true\n":
+        assert "::notice::A newer commit is on beta; nothing was published." in result.stdout
 
 
 CHECKED_ID = "sha256:" + "a" * 64
