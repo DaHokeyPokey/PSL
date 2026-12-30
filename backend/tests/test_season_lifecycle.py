@@ -968,15 +968,24 @@ def test_season_dates_without_a_playoff_end_date_follow_the_participant_limit() 
 
 
 @pytest.mark.parametrize(
-    ("day", "phase", "can_archive"),
+    ("now", "phase", "can_archive"),
     [
-        (25, "playoffs", False),
-        (26, "playoffs", False),
-        (27, "archive_ready", True),
+        # New York is UTC-5 in February.
+        pytest.param(datetime(2027, 2, 25, 17, 0, tzinfo=UTC), "playoffs", False, id="feb-25-noon"),
+        pytest.param(datetime(2027, 2, 26, 17, 0, tzinfo=UTC), "playoffs", False, id="feb-26-noon"),
+        pytest.param(
+            datetime(2027, 2, 27, 4, 59, tzinfo=UTC), "playoffs", False, id="feb-26-23:59"
+        ),
+        pytest.param(
+            datetime(2027, 2, 27, 5, 0, tzinfo=UTC), "archive_ready", True, id="feb-27-midnight"
+        ),
+        pytest.param(
+            datetime(2027, 2, 27, 17, 0, tzinfo=UTC), "archive_ready", True, id="feb-27-noon"
+        ),
     ],
 )
 def test_the_playoffs_run_until_the_last_day_of_the_final_week(
-    day: int, phase: str, can_archive: bool
+    now: datetime, phase: str, can_archive: bool
 ) -> None:
     # Nine players: a play-in, then three rounds; the final week runs 2027-02-20 to 02-26 (#908).
     season = _season(
@@ -993,10 +1002,7 @@ def test_the_playoffs_run_until_the_last_day_of_the_final_week(
     assert final_start == date(2027, 2, 20)
     assert season_shared._date_in_round(date(2027, 2, 25), first_day=final_start)
 
-    # 17:00 UTC is 12:00 in New York.
-    lifecycle = season_shared._lifecycle_state(
-        season, now=datetime(2027, 2, day, 17, 0, tzinfo=UTC)
-    )
+    lifecycle = season_shared._lifecycle_state(season, now=now)
 
     assert (lifecycle.phase, lifecycle.can_archive) == (phase, can_archive)
     assert lifecycle.auto_archive_due_at == date(2027, 3, 5)
@@ -1438,26 +1444,43 @@ def test_a_moved_draft_bracket_must_still_end_by_the_playoff_end_date() -> None:
 
 
 @pytest.mark.parametrize(
-    "playoff_end_date",
-    [date(2099, 10, 3), date(2099, 10, 4)],
-    ids=["the_day_before_the_final_weeks_last_day", "the_final_weeks_last_day"],
+    ("stored_end_date", "changes", "refused"),
+    [
+        (date(2099, 10, 11), {"playoff_end_date": date(2099, 10, 3)}, True),
+        (date(2099, 10, 11), {"playoff_end_date": date(2099, 10, 4)}, False),
+        # An end saved by the old rule (the final's start + 1 day): a new end must still reach
+        # the final week's last day, but an edit that keeps the old end saves (D-287).
+        (date(2099, 9, 29), {"playoff_end_date": date(2099, 10, 3)}, True),
+        (date(2099, 9, 29), {"playoff_end_date": date(2099, 10, 4)}, False),
+        (date(2099, 9, 29), {"deck_minimum_size": 45}, False),
+    ],
+    ids=[
+        "shortened_to_the_day_before_the_final_weeks_last_day",
+        "shortened_to_the_final_weeks_last_day",
+        "a_legacy_end_moved_to_the_day_before_the_final_weeks_last_day",
+        "a_legacy_end_moved_to_the_final_weeks_last_day",
+        "a_legacy_end_kept_by_an_unrelated_edit",
+    ],
 )
 def test_a_settings_save_keeps_the_playoff_end_on_the_final_weeks_last_day_or_later(
-    playoff_end_date: date,
+    stored_end_date: date,
+    changes: dict[str, Any],
+    refused: bool,
 ) -> None:
     # The bracket's final round starts 2099-09-28, so it can be played until 10-04 (#908).
     season, db = _season_with_draft_bracket()
-    season.playoff_end_date = date(2099, 10, 11)
+    season.playoff_end_date = stored_end_date
 
-    if playoff_end_date < date(2099, 10, 4):
+    if refused:
         with pytest.raises(season_services.SeasonServiceError) as raised:
-            asyncio.run(_save_settings(db, season, playoff_end_date=playoff_end_date))
+            asyncio.run(_save_settings(db, season, **changes))
         assert raised.value.code == "playoff_end_date_before_bracket"
         assert "runs until Sun, Oct 4, 2099, so" in raised.value.message
-        assert season.playoff_end_date == date(2099, 10, 11)
+        assert season.playoff_end_date == stored_end_date
+        assert db.commit_count == 0
     else:
-        asyncio.run(_save_settings(db, season, playoff_end_date=playoff_end_date))
-        assert season.playoff_end_date == playoff_end_date
+        asyncio.run(_save_settings(db, season, **changes))
+        assert {name: getattr(season, name) for name in changes} == changes
         assert db.commit_count == 1
 
 

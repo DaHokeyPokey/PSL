@@ -3466,9 +3466,10 @@ def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_
     integration_loop.run_until_complete(race())
 
 
-# The seasons below play 9 weeks, then 8 players' playoffs. With the archive week that reserves
-# 86 days; a ninth player adds a week.
-_RESERVED_DAYS = 86
+# The seasons below play 9 weeks, then 8 players' playoffs: three 7-day rounds, the last ending
+# 83 days in (#908). With the archive week that reserves 63 + 21 + 7 = 91 days; a ninth player
+# adds a week.
+_RESERVED_DAYS = 91
 
 
 def _reserved_window(first_day: date, *, days: int = _RESERVED_DAYS) -> tuple[date, date]:
@@ -3485,7 +3486,7 @@ def _window_settings(first_day: date) -> dict[str, Any]:
         "business_timezone": season_shared.BUSINESS_TIMEZONE,
         "season_end_date": first_day + timedelta(weeks=8),
         "playoff_start_date": first_day + timedelta(weeks=9),
-        "playoff_end_date": first_day + timedelta(weeks=11, days=1),
+        "playoff_end_date": first_day + timedelta(weeks=11, days=6),
         "playoff_slots": 4,
         "participant_limit": 8,
         "deck_minimum_size": 40,
@@ -3585,7 +3586,7 @@ async def _bracket_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
         sessionmaker,
         player_count=9,
         today=first_day + timedelta(weeks=10),
-        playoff_end_date=first_day + timedelta(weeks=11, days=1),
+        playoff_end_date=first_day + timedelta(weeks=11, days=6),
     )
 
     async def save(session: AsyncSession) -> None:

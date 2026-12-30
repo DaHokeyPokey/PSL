@@ -960,9 +960,8 @@ async def update_season_settings(
             )
             if last_round_start is not None:
                 bracket_end_date = _round_last_day(last_round_start)
-        elif season.playoff_end_date is not None and (
-            playoff_end_date is None or playoff_end_date < season.playoff_end_date
-        ):
+        elif playoff_end_date != season.playoff_end_date:
+            # Any new end, earlier or later, is checked; an unchanged one saves as stored (D-287).
             bracket_end_date = await _load_playoff_bracket_end_date(db, season_id=season.id)
         if bracket_end_date is not None and (
             playoff_end_date is None or playoff_end_date < bracket_end_date

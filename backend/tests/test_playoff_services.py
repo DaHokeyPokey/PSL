@@ -3688,17 +3688,25 @@ def test_a_play_in_week_moves_the_playoff_end_to_the_last_day_of_the_final_week(
     assert season.playoff_end_date == date(2027, 1, 29)
 
 
-def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_season() -> None:
+@pytest.mark.parametrize(
+    "next_season_start",
+    [date(2099, 10, 5), date(2099, 10, 11)],
+    ids=["the_day_after_the_planned_archive_week", "the_last_day_of_the_longer_archive_week"],
+)
+def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_season(
+    next_season_start: date,
+) -> None:
     actor = _user(0, username="commissioner")
-    # 8-player dates end 2099-09-27, so the archive week ends 10-04, the day before the next
-    # season starts. Nine players need until 10-04, and that pushes the archive week into it.
+    # 8-player dates end 2099-09-27, so the archive week ends 10-04, before the next season
+    # starts. Nine players need until 10-04, so the archive week runs to 10-11 and reaches it;
+    # a start on 10-12 is free (the first case of the nine-player generation test).
     season = _season(actor.id, playoff_end_date=date(2099, 9, 27))
     users = tuple(_user(index) for index in range(1, 10))
     db = _nine_player_generation_session(
         season,
         actor=actor,
         users=users,
-        reserved_seasons=[_next_reserved_season(actor.id, season_start_date=date(2099, 10, 5))],
+        reserved_seasons=[_next_reserved_season(actor.id, season_start_date=next_season_start)],
     )
 
     with pytest.raises(PlayoffServiceError) as raised:
