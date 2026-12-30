@@ -1587,15 +1587,58 @@ describe("Profile after the first review (#707, PR #891)", () => {
     server.holdReads = true;
     await user.click(messages()[0]);
     await user.click(screen.getByRole("button", { name: /You're invited to Season 5/ }));
-    await act(async () => {
-      server.release();
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    });
+    await act(async () => server.release());
+    // Shown right before the rules link would go, so the read has fully answered.
+    await screen.findByText("Notification marked as read.");
 
     const picked = screen.getByRole("button", { name: /You're invited to Season 5/ });
     expect(picked.getAttribute("aria-current")).toBe("true");
     expect(within(screen.getByRole("article", { name: "Message" })).getByRole("button", { name: "Accept invite" })).toBeTruthy();
     expect(currentPath).toBe("/profile?tab=notifications");
+  });
+
+  const RULES = {
+    ...notice(1, "unread"),
+    type: "season_rules_updated",
+    title: "Rules updated",
+    resource_type: "season",
+    resource_id: "season-4"
+  };
+
+  it("keeps the tab the player went to while a rules message's read was out, and the read still counts", async () => {
+    const server = profileServer({ notifications: [RULES] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    server.holdReads = true;
+    await user.click(messages()[0]);
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    await act(async () => server.release());
+    await screen.findByText("Notification marked as read.");
+
+    // The tab's count reloaded after the read: once on open, once after it.
+    expect(loadProfileUnreadBadge).toHaveBeenCalledTimes(2);
+    expect(currentPath).toBe("/profile?tab=dashboard");
+    expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
+  });
+
+  it("keeps the page the player went to while a rules message's read was out", async () => {
+    const server = profileServer({ notifications: [RULES] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    server.holdReads = true;
+    await user.click(messages()[0]);
+    await act(async () => probeNavigate("/nowhere"));
+    await screen.findByRole("heading", { name: "Page not found" });
+    // The read answers on a page that is gone; act waits past the answer's promise chain.
+    await act(async () => server.release());
+
+    expect(currentPath).toBe("/nowhere");
   });
 
   it("drops a read message from Unread when the view changes while its read is out", async () => {
@@ -1611,10 +1654,8 @@ describe("Profile after the first review (#707, PR #891)", () => {
     await user.click(messages()[0]);
     await user.click(showing(/^Unread/));
     await waitFor(() => expect(messages()).toHaveLength(2));
-    await act(async () => {
-      server.release();
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    });
+    await act(async () => server.release());
+    await screen.findByText("Notification marked as read.");
     server.holdReads = false;
 
     // Once the other message is picked, the read one is no longer drawn: Unread shows only the picked one.
@@ -1623,10 +1664,38 @@ describe("Profile after the first review (#707, PR #891)", () => {
     expect(messages()[0].getAttribute("aria-current")).toBe("true");
   });
 
+  it("lists a message read while the All page was out as read, and picking it sends no second read", async () => {
+    const server = profileServer({ notifications: [notice(1, "unread"), notice(2, "unread")] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const reads = () =>
+      server.fetch.mock.calls.filter(([input, init]) => init?.method === "POST" && String(input).endsWith("/read")).length;
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    server.holdReads = true;
+    await user.click(messages()[0]);
+    server.holdLists = true;
+    await user.click(showing(/^All/));
+    // The read answers first, then the All page the server worked out before the read reached it.
+    await act(async () => server.release());
+    await screen.findByText("Notification marked as read.");
+    await act(async () => server.release());
+    // The rows show again once the All page is in.
+    await waitFor(() => expect(messages()).toHaveLength(2));
+
+    const [read] = messages();
+    expect(read.querySelector(".psl-notification-dot.is-read")).toBeTruthy();
+    expect(within(read).queryByText("Unread")).toBeNull();
+    await user.click(read);
+    expect(reads()).toBe(1);
+  });
+
   it("keeps the count a read refreshed when an older count answers last", async () => {
     let answerFirstCount: (count: string) => void = () => undefined;
+    let firstCount: Promise<string> = Promise.resolve("");
     vi.mocked(loadProfileUnreadBadge)
-      .mockImplementationOnce(() => new Promise<string>((resolve) => (answerFirstCount = resolve)))
+      .mockImplementationOnce(() => (firstCount = new Promise<string>((resolve) => (answerFirstCount = resolve))))
       .mockResolvedValue("");
     globalThis.fetch = profileServer({ notifications: [notice(1, "unread")] }).fetch as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -1637,11 +1706,47 @@ describe("Profile after the first review (#707, PR #891)", () => {
     await waitFor(() => expect(loadProfileUnreadBadge).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(tabs.querySelector(".psl-home-badge")).toBeNull());
 
+    // The page's own handler was attached first, so it has run once this await is past.
     await act(async () => {
       answerFirstCount("1");
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      await firstCount;
     });
     expect(tabs.querySelector(".psl-home-badge")).toBeNull();
+  });
+
+  it("keeps the newer of two counts after reads when the older one answers last", async () => {
+    const answers: Array<{ promise: Promise<string>; resolve: (count: string) => void }> = [];
+    vi.mocked(loadProfileUnreadBadge)
+      .mockResolvedValueOnce("3")
+      .mockImplementation(() => {
+        let resolve: (count: string) => void = () => undefined;
+        const promise = new Promise<string>((done) => (resolve = done));
+        answers.push({ promise, resolve });
+        return promise;
+      });
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread"), notice(2, "unread"), notice(3, "unread")] })
+      .fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const badge = () => screen.getByRole("tab", { name: /^Notifications/ }).textContent;
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(badge()).toBe("Notifications 33 unread notifications"));
+    await user.click(messages()[0]);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await user.click(messages()[1]);
+    await waitFor(() => expect(answers).toHaveLength(2));
+
+    // The second read's count answers first, then the first read's.
+    await act(async () => {
+      answers[1].resolve("1");
+      await answers[1].promise;
+    });
+    expect(badge()).toBe("Notifications 11 unread notification");
+    await act(async () => {
+      answers[0].resolve("2");
+      await answers[0].promise;
+    });
+    expect(badge()).toBe("Notifications 11 unread notification");
   });
 
   it("starts no count after logout when the first page answers (D-222)", async () => {
@@ -1660,10 +1765,8 @@ describe("Profile after the first review (#707, PR #891)", () => {
     await confirmStep(user, "Sign out");
     await screen.findByRole("button", { name: "Log in" });
 
-    await act(async () => {
-      server.release();
-      await new Promise((resolve) => window.setTimeout(resolve, 20));
-    });
+    // Nothing on screen follows the dropped page; act waits past the answer's promise chain.
+    await act(async () => server.release());
     expect(loadProfileUnreadBadge).not.toHaveBeenCalled();
     expect(listRequests()).toBe(1);
   });

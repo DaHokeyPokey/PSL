@@ -162,12 +162,15 @@ export function ProfilePage() {
   // Each open of Notifications, or of its Unread or All view, starts a new list; a page from an earlier one is
   // dropped (#641).
   const notificationListRef = useRef(0);
-  // A page the server worked out before a read reached it can land after the read; pages drop these (#641).
-  const readNotificationIdsRef = useRef(new Set<string>());
+  // A page the server worked out before a read reached it can land after the read: Unread drops these (#641), and
+  // All shows them as read here (#707).
+  const readNotificationsRef = useRef(new Map<string, Pick<SeasonNotification, "readAt" | "status">>());
   // The list now open, "notifications:unread"; null on another tab, so coming back opens a new one.
   const openNotificationListRef = useRef<string | null>(null);
   // The message picked now, so a read that answers after another pick leaves that one shown (#707).
   const selectedNotificationIdRef = useRef<string | null>(null);
+  // Counts the player's visits to Notifications: leaving the tab ends one, so a rules link a read held back stays put.
+  const notificationsVisitRef = useRef(0);
   useEffect(() => {
     const listKey =
       session.status === "authenticated" && activeTab === "notifications" ? `notifications:${notificationStatus}` : null;
@@ -178,6 +181,8 @@ export function ProfilePage() {
     // Opening a list clears its last error, so one from before the player left the tab doesn't come back.
     if (listKey) {
       void openNotifications(notificationStatus);
+    } else {
+      notificationsVisitRef.current += 1;
     }
   });
   // The Notifications tab's count (#707): one load when the profile opens, then the Unread list's first page and a
@@ -294,6 +299,8 @@ export function ProfilePage() {
       liveUserIdRef.current = null;
     };
   }, [sessionUserId]);
+  // Counts the profile writes that have landed (a save, a picture, a setting).
+  const profileWritesRef = useRef(0);
 
   if (session.status !== "authenticated") {
     return null;
@@ -314,6 +321,8 @@ export function ProfilePage() {
   }
 
   function syncSessionUser(updatedProfile: ProfileDetail) {
+    // A profile just saved is newer than an invite's profile reload still out, as syncMenuProfile does for the menu.
+    profileWritesRef.current += 1;
     if (session.status !== "authenticated") {
       return;
     }
@@ -365,11 +374,7 @@ export function ProfilePage() {
       if (!isCurrentList()) {
         return;
       }
-      // The All view keeps read messages, without the dot (#697).
-      const items =
-        status === "unread"
-          ? response.items.filter((item) => !readNotificationIdsRef.current.has(item.id))
-          : response.items;
+      const items = withLocalReads(response.items, status);
       setNotifications(items);
       setHasMoreNotifications(response.pagination.hasMore);
       if (status === "unread") {
@@ -384,6 +389,13 @@ export function ProfilePage() {
         setIsLoadingNotifications(false);
       }
     }
+  }
+
+  // A page's rows with the reads made here: Unread leaves them out, and All keeps them, without the dot (#697, #707).
+  function withLocalReads(items: SeasonNotification[], status: NotificationStatus) {
+    return status === "unread"
+      ? items.filter((item) => !readNotificationsRef.current.has(item.id))
+      : items.map((item) => ({ ...item, ...readNotificationsRef.current.get(item.id) }));
   }
 
   async function loadMoreNotifications() {
@@ -406,12 +418,8 @@ export function ProfilePage() {
       }
       setNotifications((current) => [
         ...current,
-        // Skip what is already listed (one that arrived since shifts the list down a place) and what was read here.
-        ...response.items.filter(
-          (item) =>
-            (status === "all" || !readNotificationIdsRef.current.has(item.id)) &&
-            !current.some((listed) => listed.id === item.id)
-        )
+        // Skip what is already listed (one that arrived since shifts the list down a place).
+        ...withLocalReads(response.items, status).filter((item) => !current.some((listed) => listed.id === item.id))
       ]);
       setHasMoreNotifications(response.pagination.hasMore);
     } catch (caught) {
@@ -432,6 +440,7 @@ export function ProfilePage() {
       setSelectedNotificationIndex(index);
     }
     selectedNotificationIdRef.current = notification.id;
+    const visit = notificationsVisitRef.current;
     setSelectedNotification(notification);
     setSelectedInviteActionStatus(null);
     setNotificationError(null);
@@ -445,11 +454,13 @@ export function ProfilePage() {
       showSuccess("Notification marked as read.");
     }
 
-    // Not once another message is picked while its read was out.
+    // Not once another message is picked while its read was out, nor once the player left the tab or the page.
     if (
       notification.type === "season_rules_updated" &&
       notification.seasonId &&
-      selectedNotificationIdRef.current === notification.id
+      selectedNotificationIdRef.current === notification.id &&
+      notificationsVisitRef.current === visit &&
+      isSaveStillCurrent()
     ) {
       navigate(`/seasons/${encodeURIComponent(notification.seasonId)}?rules=open`);
     }
@@ -463,8 +474,9 @@ export function ProfilePage() {
       // invite answered meanwhile gets here.
       await loadMoreNotificationsRef.current?.catch(() => undefined);
       const readNotification = await markNotificationRead(notification.id);
-      readNotificationIdsRef.current.add(notification.id);
-      const read = { ...notification, readAt: readNotification.readAt, status: readNotification.status };
+      const readState = { readAt: readNotification.readAt, status: readNotification.status };
+      readNotificationsRef.current.set(notification.id, readState);
+      const read = { ...notification, ...readState };
       // The view open now, Unread or All, which may have changed while the read was out (#707).
       setNotifications((current) =>
         openNotificationListRef.current === "notifications:unread"
@@ -559,10 +571,12 @@ export function ProfilePage() {
       setSelectedInviteActionStatus(status);
       if (action === "accept") {
         refreshMenuProfile();
-        // The Season tab and the Dashboard show the season joined too (#707). A profile edit keeps its draft.
+        // The Season tab and the Dashboard show the season joined too (#707). A profile edit keeps its draft, and a
+        // write that lands first wins: its answer has the season too.
+        const writes = profileWritesRef.current;
         void loadProfile()
           .then((loadedProfile) => {
-            if (isSaveStillCurrent()) {
+            if (isSaveStillCurrent() && profileWritesRef.current === writes) {
               setProfile(loadedProfile);
             }
           })

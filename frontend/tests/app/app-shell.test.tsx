@@ -4742,6 +4742,71 @@ describe("Season link and the user menu's Season entry", () => {
     expect((screen.getByRole("textbox", { name: "Username" }) as HTMLInputElement).value).toBe("spellslinger");
   });
 
+  it("keeps a profile save that lands while the invite's profile reload is out, with the season joined (#707)", async () => {
+    let currentSeason: Record<string, unknown> = NO_SEASON;
+    let username = "planeswalker";
+    // After the accept, each profile load is worked out when asked and answered when the test says.
+    let holdProfileLoads = false;
+    const heldProfileLoads: Array<() => void> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        const reply = profileResponse({ avatarUrl: "/avatars/player.png", currentSeason, username });
+        return holdProfileLoads ? new Promise<Response>((resolve) => heldProfileLoads.push(() => resolve(reply))) : reply;
+      }
+      if (url === "/api/v1/profile/me" && method === "PATCH") {
+        username = (JSON.parse(String(init?.body)) as { username: string }).username;
+        return profileResponse({ avatarUrl: "/avatars/player.png", currentSeason, username });
+      }
+      if (url === "/api/v1/seasons/notifications?status=unread&limit=25&offset=0" && method === "GET") {
+        return jsonResponse({
+          items: [seasonInviteNotificationResponse()],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/notifications/notification-1/read" && method === "POST") {
+        return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+      }
+      if (url === "/api/v1/seasons/invites/invite-1/accept" && method === "POST") {
+        currentSeason = UPCOMING_SEASON;
+        holdProfileLoads = true;
+        return jsonResponse(inviteEnvelope("accepted"));
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await waitForShellProfile();
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByRole("textbox", { name: "Username" }));
+    await user.type(screen.getByRole("textbox", { name: "Username" }), "spellslinger");
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
+    await user.click(await screen.findByRole("button", { name: "Accept invite" }));
+    await confirmStep(user, "Accept invite");
+    // The accept's step closes once the invite's read has answered.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(heldProfileLoads.length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Save profile summary");
+    await screen.findByRole("heading", { name: "spellslinger" });
+    // The reloads the accept started answer now, with the profile as it was before the save; act waits past them.
+    await act(async () => heldProfileLoads.forEach((answer) => answer()));
+
+    expect(screen.getByRole("heading", { name: "spellslinger" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "planeswalker" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    expect(screen.getByRole("region", { name: "Friday Sealed" })).toBeTruthy();
+  });
+
   it("drops the Season link once the player removes themselves from the season", async () => {
     let currentSeason: Record<string, unknown> = {
       state: "upcoming",
