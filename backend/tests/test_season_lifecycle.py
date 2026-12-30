@@ -1453,6 +1453,10 @@ def test_a_moved_draft_bracket_must_still_end_by_the_playoff_end_date() -> None:
         (date(2099, 9, 29), {"playoff_end_date": date(2099, 10, 3)}, True),
         (date(2099, 9, 29), {"playoff_end_date": date(2099, 10, 4)}, False),
         (date(2099, 9, 29), {"deck_minimum_size": 45}, False),
+        (date(2099, 10, 11), {"playoff_end_date": None}, True),
+        # No saved end beside dated rounds: only rows from before the end was required.
+        (None, {"playoff_end_date": date(2099, 10, 3)}, True),
+        (None, {"playoff_end_date": date(2099, 10, 4)}, False),
     ],
     ids=[
         "shortened_to_the_day_before_the_final_weeks_last_day",
@@ -1460,10 +1464,13 @@ def test_a_moved_draft_bracket_must_still_end_by_the_playoff_end_date() -> None:
         "a_legacy_end_moved_to_the_day_before_the_final_weeks_last_day",
         "a_legacy_end_moved_to_the_final_weeks_last_day",
         "a_legacy_end_kept_by_an_unrelated_edit",
+        "cleared",
+        "set_for_the_first_time_to_the_day_before_the_final_weeks_last_day",
+        "set_for_the_first_time_to_the_final_weeks_last_day",
     ],
 )
 def test_a_settings_save_keeps_the_playoff_end_on_the_final_weeks_last_day_or_later(
-    stored_end_date: date,
+    stored_end_date: date | None,
     changes: dict[str, Any],
     refused: bool,
 ) -> None:
@@ -1481,6 +1488,8 @@ def test_a_settings_save_keeps_the_playoff_end_on_the_final_weeks_last_day_or_la
     else:
         asyncio.run(_save_settings(db, season, **changes))
         assert {name: getattr(season, name) for name in changes} == changes
+        # Read after the save: the end sent, else the stored one, never moved (D-287).
+        assert season.playoff_end_date == changes.get("playoff_end_date", stored_end_date)
         assert db.commit_count == 1
 
 
@@ -1508,6 +1517,7 @@ def test_an_unset_playoff_start_date_can_be_set_under_a_published_bracket() -> N
         )
     assert raised.value.code == "playoff_end_date_before_bracket"
     assert [round_record.round_start_date for round_record in db.rounds] == [None, None, None]
+    assert db.commit_count == 0
 
     # The last day of the final's week is enough.
     db.execute_results = _save_queue(season)
