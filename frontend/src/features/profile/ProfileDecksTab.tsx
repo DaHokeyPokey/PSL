@@ -264,7 +264,8 @@ export function ProfileDecksTab({
                             }
                             type="button"
                           >
-                            {open ? <ChevronDown aria-hidden="true" size={15} /> : <ChevronRight aria-hidden="true" size={15} />}
+                            {/* The mockup's ▾ and ▸ glyphs, about 11px. */}
+                            {open ? <ChevronDown aria-hidden="true" size={11} /> : <ChevronRight aria-hidden="true" size={11} />}
                           </button>
                         </td>
                       </tr>

@@ -1828,4 +1828,52 @@ describe("season API", () => {
       { seasonName: "Friday Sealed", actorName: "Commander" }
     ]);
   });
+
+  it("reads each match notification's week or playoff round and whether the viewer plays in it", async () => {
+    // The Profile's rows name the match: "Data confirmed your Week 1 result" (#707, D-272).
+    const notification = {
+      id: "notification-1",
+      season_id: "season-1",
+      actor_user_id: "user-2",
+      type: "match_result",
+      status: "unread",
+      title: "Match result confirmed",
+      body: "Data confirmed your Week 1 match result vs Bea.",
+      resource_type: "season_match",
+      resource_id: "match-1",
+      invite_actionable: null,
+      season_name: "Friday Sealed",
+      actor_name: "Data",
+      match_label: "Week 1",
+      viewer_in_match: true,
+      metadata: {},
+      read_at: null,
+      archived_at: null,
+      created_at: "2026-05-25T12:00:00Z"
+    };
+    const older: Record<string, unknown> = { ...notification };
+    delete older.match_label;
+    delete older.viewer_in_match;
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(
+      jsonResponse({
+        items: [
+          notification,
+          { ...notification, id: "notification-2", match_label: "Semifinal", viewer_in_match: false },
+          { ...notification, id: "notification-3", match_label: null, viewer_in_match: null },
+          // A server from before the field.
+          { ...older, id: "notification-4" }
+        ],
+        pagination: { limit: 25, offset: 0, has_more: false }
+      })
+    ) as unknown as typeof fetch;
+
+    const result = await listNotifications({ status: "unread" });
+
+    expect(result.items.map(({ matchLabel, viewerInMatch }) => ({ matchLabel, viewerInMatch }))).toEqual([
+      { matchLabel: "Week 1", viewerInMatch: true },
+      { matchLabel: "Semifinal", viewerInMatch: false },
+      { matchLabel: null, viewerInMatch: false },
+      { matchLabel: null, viewerInMatch: false }
+    ]);
+  });
 });

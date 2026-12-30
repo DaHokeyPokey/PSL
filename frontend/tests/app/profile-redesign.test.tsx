@@ -1235,3 +1235,258 @@ describe("Profile layout after the mockup check (app.css, #707, round 1)", () =>
     expect(css(overlay, "padding")).toBe("0");
   });
 });
+
+// Round 2 of the D-215 side-by-side check (#707, D-272, AID-917): the match's week in the messages, and what the
+// recheck of round 1 found.
+describe("Profile after the second mockup check (#707, round 2)", () => {
+  const titles = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole("button")
+      .map((row) => row.querySelector(".psl-notification-item-title")?.textContent);
+
+  it("names the match in each match message, as the viewer's own or as another's (D-272)", async () => {
+    const named = (n: number, label: string, viewerInMatch: boolean, overrides: Record<string, unknown> = {}) => ({
+      ...notice(n, "unread"),
+      match_label: label,
+      viewer_in_match: viewerInMatch,
+      ...overrides
+    });
+    globalThis.fetch = profileServer({
+      notifications: [
+        named(1, "Week 1", true),
+        // A commissioner's notice of a match they don't play.
+        named(2, "Semifinal", false),
+        named(3, "Week 3", true, { type: "match_cancelled", title: "Match cancelled" }),
+        named(4, "Week 4", true, { actor_user_id: null, actor_name: null }),
+        named(5, "Week 5", false, {
+          type: "match_time_updated",
+          title: "Agreed match time updated",
+          metadata: { agreed_match_date: "2026-12-16" }
+        }),
+        named(6, "Final", true, { title: "Match result resolved" }),
+        named(7, "Week 2", true, { type: "match_result_entered", title: "Match result withdrawn" }),
+        // From before the list named matches, or a match since deleted: today's words.
+        notice(8, "unread")
+      ]
+    }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=notifications");
+    const list = await screen.findByRole("list", { name: "Messages" });
+
+    expect(titles(list)).toEqual([
+      "Data confirmed your Week 1 result",
+      "Data confirmed the Semifinal result",
+      "Data cancelled your Week 3 match",
+      "Your Week 4 result was confirmed automatically",
+      "Data set the Week 5 match time",
+      "Data resolved your disputed Final result",
+      "Data withdrew your Week 2 result",
+      "Data confirmed a result"
+    ]);
+  });
+
+  it("puts Cancel and Save at the hero's end, outside the fields' form, where Save still sends it", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile();
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+
+    const hero = document.querySelector(".psl-profile-hero.is-editing")!;
+    const form = hero.querySelector("form")!;
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(hero.lastElementChild?.className).toBe("psl-profile-editbar");
+    expect(form.contains(save)).toBe(false);
+    expect(save.form).toBe(form);
+  });
+
+  it("draws a phone's Game record and Season streak at the strip's small size (frame 6)", async () => {
+    window.matchMedia = vi.fn(() => ({
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined
+    })) as unknown as typeof window.matchMedia;
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+    const panel = await screen.findByRole("region", { name: "Current season" });
+
+    for (const label of ["Game record", "Season streak"]) {
+      expect(within(panel).getByText(label).nextElementSibling?.className).toBe("is-small");
+    }
+    expect(within(panel).getByText("Record").nextElementSibling?.className).toBe("");
+  });
+
+  it("gives each week of Season form its own slot, and ends Win rate by season's line where the mockup does", async () => {
+    const xs = (element: Element | null | undefined) =>
+      (element?.getAttribute("points") ?? "").split(" ").map((point) => Number(point.split(",")[0]));
+    const trendPoint = (week: number, wins: number, losses: number) => ({
+      round_label: `Round ${week}`,
+      is_playoff: false,
+      match_wins: wins,
+      match_losses: losses,
+      match_win_rate: `${Math.round((wins / (wins + losses)) * 100)}%`,
+      game_wins: 2,
+      game_losses: 0,
+      is_forfeit: false
+    });
+    const twoWeeks = {
+      ...CURRENT_SEASON,
+      season_progress: { ...CURRENT_SEASON.season_progress, trend: [trendPoint(1, 1, 0), trendPoint(2, 1, 1)] }
+    };
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+    const current = await screen.findByRole("region", { name: "Current season" });
+    // One played week of the three: the point sits in the Week 1 slot, not the middle.
+    expect(current.querySelector(".psl-profile-trend-point")?.getAttribute("cx")).toBe("10");
+    const seasons = screen.getByRole("region", { name: "Win rate by season" });
+    expect(xs(seasons.querySelector("polyline.psl-profile-trend-line"))).toEqual([20, 150, 280]);
+    cleanup();
+
+    globalThis.fetch = profileServer({ profile: profileBody({ current_season: twoWeeks }) }).fetch as unknown as typeof fetch;
+    await openedProfile("/profile?tab=season");
+    const later = await screen.findByRole("region", { name: "Current season" });
+    expect(xs(later.querySelector("polyline.psl-profile-trend-line"))).toEqual([10, 150]);
+  });
+
+  it("draws the Decks tab's arrow at the mockup's glyph size", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=decks");
+    const table = await screen.findByRole("table", { name: "Season decks" });
+
+    for (const toggle of table.querySelectorAll(".psl-profile-deck-toggle svg")) {
+      expect(toggle.getAttribute("width")).toBe("11");
+    }
+  });
+});
+
+// app.css against the mockup after the recheck of round 1 (#707, round 2). Bulma's rules count, as in a browser.
+describe("Profile layout after the second mockup check (app.css, #707, round 2)", () => {
+  const css = (element: Element | null, property: string | string[], viewport = DESKTOP_VIEWPORT, states: string[] = []) =>
+    browserCascadedValue(element!, property, states, viewport);
+  const inherited = (element: Element | null, property: string, viewport = DESKTOP_VIEWPORT) =>
+    inheritedValue(element!, property, viewport);
+
+  it("sets the Dashboard's words at their font's own line height, as the mockup's page does", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    const tabs = await openedProfile();
+
+    expect(inherited(within(tabs).getByRole("tab", { name: "Season" }), "line-height")).toBe("normal");
+    expect(inherited(screen.getByRole("heading", { name: "worf" }), "line-height")).toBe("normal");
+    const summary = screen.getByRole("region", { name: "Season 4 · Star Trek" });
+    expect(inherited(within(summary).getByText("4th"), "line-height")).toBe("normal");
+    const league = screen.getByRole("region", { name: "League" });
+    expect(inherited(within(league).getByRole("heading", { name: "League" }), "line-height")).toBe("normal");
+    const form = screen.getByRole("region", { name: "Recent form" });
+    for (const word of ["current", "best win", "worst losing"]) {
+      const label = within(form).getByText(word);
+      expect(inherited(label, "line-height")).toBe("normal");
+      expect(inherited(label.nextElementSibling, "line-height")).toBe("normal");
+    }
+    const vault = screen.getByRole("region", { name: "Vault" });
+    // A link in the head adds no 24px line of its own: the head stays the mockup's 46px.
+    expect(css(vault.querySelector(".psl-season-panel-action"), "display")).toBe("inline-flex");
+    // A phone keeps the hero's 18px gap.
+    expect(css(document.querySelector(".psl-profile-hero"), "gap", PHONE_VIEWPORT)).toBe("1.125rem");
+  });
+
+  it("sets the Season tab's heads, tables, Decks used and empty rows as the mockup's", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=season");
+    const current = await screen.findByRole("region", { name: "Current season" });
+    expect(inherited(within(current).getByRole("columnheader", { name: "Week" }), "line-height")).toBe("normal");
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Season" }), "season-3");
+    const finished = await screen.findByRole("region", { name: "Finished season" });
+    const decksUsed = within(finished).getByText("Decks used").nextElementSibling;
+    // The mockup's strip cell: a column with a 3px gap, so its decks sit 49px apart.
+    expect([css(decksUsed, "display"), css(decksUsed, "flex-direction"), css(decksUsed, "gap")]).toEqual([
+      "flex",
+      "column",
+      "0.1875rem"
+    ]);
+  });
+
+  it("lays out an empty row, the upcoming season and the Decks tab as the mockup's", async () => {
+    globalThis.fetch = profileServer({
+      profile: profileBody({
+        current_season: {
+          state: "upcoming",
+          season_id: "season-5",
+          season_name: "Season 5",
+          allowed_set: null,
+          allowed_set_display: "Foundations (FDN)",
+          start_date: "2027-02-27",
+          deck_size: 40,
+          participant_limit: 10
+        },
+        season_history: []
+      })
+    }).fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=season");
+    const upcoming = await screen.findByRole("region", { name: "Upcoming season" });
+    // The mockup's upcoming head draws no line; its strip draws it on top.
+    expect(css(upcoming.querySelector(".psl-season-panel-head"), ["border-bottom", "border-bottom-width"])).toBe("0");
+    expect(css(upcoming.querySelector(".psl-profile-strip"), "border-top")).toBe("1px solid var(--border-color)");
+    const empty = document.querySelector("p.psl-profile-empty");
+    expect([css(empty, "padding"), css(empty, "line-height")]).toEqual(["0.75rem 1rem", "1.375rem"]);
+  });
+
+  it("sets the Decks tab's header, deck lines, matches and arrow as the mockup's", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=decks");
+    const table = await screen.findByRole("table", { name: "Season decks" });
+    expect(inherited(within(table).getByRole("columnheader", { name: "Deck" }), "line-height")).toBe("normal");
+    expect(inherited(table.querySelector(".psl-profile-deck-mini small"), "line-height")).toBe("normal");
+    const toggle = table.querySelector(".psl-profile-deck-toggle");
+    // The glyph 12px in from the table's edge, its 24px target kept.
+    expect([css(toggle, "justify-content"), css(toggle, "min-width")]).toEqual(["flex-end", "1.5rem"]);
+    // The current deck opens with its matches.
+    expect(inherited(table.querySelector(".psl-deck-matches-row span"), "line-height")).toBe("normal");
+  });
+
+  it("sets the messages' lines and a phone's open message as the mockup's", async () => {
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const list = await screen.findByRole("list", { name: "Messages" });
+    const row = within(list).getAllByRole("button")[0];
+    expect(inherited(row.querySelector(".psl-notification-item-title"), "line-height")).toBe("normal");
+    expect(inherited(row.querySelector(".psl-notification-item-line"), "line-height")).toBe("normal");
+    await user.click(row);
+    expect(inherited(await screen.findByText(/^From Data/), "line-height")).toBe("normal");
+    // Under its row on a phone, without a line of its own.
+    expect(
+      css(document.querySelector(".psl-profile-notification-detail"), ["border-bottom", "border-bottom-width"], PHONE_VIEWPORT)
+    ).toBeUndefined();
+  });
+
+  it("sets Settings' help and the edit fields as the mockup's, the selects' arrows where it draws them", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=settings");
+    const help = await screen.findByText(/^Use 8 to 128 characters/);
+    expect([css(help, "margin-top"), inherited(help, "line-height")]).toEqual(["0", "normal"]);
+    const saved = screen.getByText(/^Saved: /);
+    expect([css(saved, "margin-top"), inherited(saved, "line-height")]).toEqual(["0", "normal"]);
+    const timeZone = screen.getByRole("combobox", { name: "Time zone" });
+    // The mockup's arrow 10px in, the words clear of it (its 7px arrow and 6px gap).
+    expect(css(timeZone, "padding-right")).toBe("1.4375rem");
+    expect(css(timeZone.closest(".select"), "right", DESKTOP_VIEWPORT, ["::after"])).toBe("0.625rem");
+
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    const title = screen.getByRole("combobox", { name: "Title" });
+    expect(css(title, "padding-right")).toBe("1.4375rem");
+    expect(css(title.closest(".select"), "right", DESKTOP_VIEWPORT, ["::after"])).toBe("0.625rem");
+    expect(inherited(screen.getByText("Username"), "line-height")).toBe("normal");
+  });
+});

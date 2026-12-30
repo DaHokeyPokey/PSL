@@ -2930,6 +2930,17 @@
             ],
             "title": "Invite Actionable"
           },
+          "match_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Label"
+          },
           "metadata": {
             "additionalProperties": true,
             "title": "Metadata",
@@ -3002,6 +3013,17 @@
           },
           "type": {
             "$ref": "#/components/schemas/NotificationType"
+          },
+          "viewer_in_match": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewer In Match"
           }
         },
         "required": [
@@ -3017,6 +3039,8 @@
           "invite_actionable",
           "season_name",
           "actor_name",
+          "match_label",
+          "viewer_in_match",
           "metadata",
           "read_at",
           "archived_at",

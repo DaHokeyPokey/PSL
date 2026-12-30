@@ -276,6 +276,10 @@ class NotificationPage:
     # The page's season names and sender names (display name, else username) by id (#272).
     season_names: dict[uuid.UUID, str] = field(default_factory=dict)
     actor_names: dict[uuid.UUID, str] = field(default_factory=dict)
+    # The page's matches by id, named as their notices name them (MatchNotice), and the ones the
+    # viewer plays in (#707).
+    match_labels: dict[uuid.UUID, str] = field(default_factory=dict)
+    played_match_ids: frozenset[uuid.UUID] = frozenset()
 
 @dataclass(frozen=True)
 class SeasonCatchUpMissingResult:

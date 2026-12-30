@@ -55,6 +55,8 @@ import { ProfileSeasonTab, profileSeasonOptions } from "./ProfileSeasonTab";
 import { loadProfileUnreadBadge } from "./profileUnreadBadge";
 
 const PRICE_CURRENCY_LABELS: Record<PriceCurrency, string> = { usd: "USD ($)", eur: "EUR (€)" };
+// The hero's edit form, which its Save outside the form sends.
+const PROFILE_EDIT_FORM_ID = "psl-profile-edit-form";
 type InviteAction = "accept" | "decline";
 type ResolvedInviteActionStatus = Extract<SeasonInviteStatus, "accepted" | "declined">;
 type NotificationStatus = "all" | "unread";
@@ -770,7 +772,7 @@ export function ProfilePage() {
                 Change picture
               </span>
             </button>
-            <form className="psl-profile-edit-form" onSubmit={submitProfileSummary}>
+            <form className="psl-profile-edit-form" id={PROFILE_EDIT_FORM_ID} onSubmit={submitProfileSummary}>
               <label className="psl-profile-edit-field">
                 <span>Username</span>
                 <input
@@ -799,20 +801,26 @@ export function ProfilePage() {
                   </select>
                 </span>
               </label>
-              <div className="psl-profile-editbar">
-                <button
-                  className="button is-ghost"
-                  disabled={isSavingProfileSummary}
-                  onClick={cancelProfileSummaryEdit}
-                  type="button"
-                >
-                  Cancel
-                </button>
-                <button className="button is-primary" disabled={isSavingProfileSummary || isPictureBusy} type="submit">
-                  Save
-                </button>
-              </div>
             </form>
+            {/* At the hero's end, as the mockup's .editbar; Save still sends the form. */}
+            <div className="psl-profile-editbar">
+              <button
+                className="button is-ghost"
+                disabled={isSavingProfileSummary}
+                onClick={cancelProfileSummaryEdit}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button is-primary"
+                disabled={isSavingProfileSummary || isPictureBusy}
+                form={PROFILE_EDIT_FORM_ID}
+                type="submit"
+              >
+                Save
+              </button>
+            </div>
           </div>
         ) : (
           <div className="psl-profile-hero">
@@ -1521,25 +1529,25 @@ function notificationSubject(notification: SeasonNotification): string {
 
 // What happened, as [what the sender did, the words with no sender] (#697, AID-673). match_result_entered,
 // match_result, playoffs and weekly_add_reopened carry several events, told apart only by their stored titles (the keys migration 0039
-// matched on), so they have a phrase per title.
+// matched on), so they have a phrase per title. {a}/{A} and {week} name the match where the list knows it (withMatch).
 type NotificationPhrase = [action: string, withoutSender: string];
 const NOTIFICATION_PHRASES: Partial<Record<NotificationType, NotificationPhrase | Record<string, NotificationPhrase>>> = {
   season_invite: ["invited you", "You were invited to a season"],
   invite_declined: ["declined an invite", "An invite was declined"],
   match_result_entered: {
-    "Match result entered": ["entered a result", "A result was entered"],
-    "Match result edited": ["edited a result", "A result was edited"],
-    "Match result withdrawn": ["withdrew a result", "A result was withdrawn"]
+    "Match result entered": ["entered {a} {week}result", "{A} {week}result was entered"],
+    "Match result edited": ["edited {a} {week}result", "{A} {week}result was edited"],
+    "Match result withdrawn": ["withdrew {a} {week}result", "{A} {week}result was withdrawn"]
   },
   match_result: {
     // Only the deadline's auto-confirm has no sender.
-    "Match result confirmed": ["confirmed a result", "A result was confirmed automatically"],
-    "Match result resolved": ["resolved a disputed result", "A disputed result was resolved"],
-    "Match result updated": ["updated a result", "A result was updated"]
+    "Match result confirmed": ["confirmed {a} {week}result", "{A} {week}result was confirmed automatically"],
+    "Match result resolved": ["resolved {a} disputed {week}result", "{A} disputed {week}result was resolved"],
+    "Match result updated": ["updated {a} {week}result", "{A} {week}result was updated"]
   },
-  match_dispute: ["disputed a result", "A result was disputed"],
-  match_result_reset: ["reset a result", "A result was reset"],
-  match_cancelled: ["cancelled a match", "A match was cancelled"],
+  match_dispute: ["disputed {a} {week}result", "{A} {week}result was disputed"],
+  match_result_reset: ["reset {a} {week}result", "{A} {week}result was reset"],
+  match_cancelled: ["cancelled {a} {week}match", "{A} {week}match was cancelled"],
   playoffs: {
     "Playoff bracket generated": ["generated the playoff bracket", "The playoff bracket was generated"],
     "Playoff seeds adjusted": ["adjusted the playoff seeds", "The playoff seeds were adjusted"],
@@ -1554,8 +1562,8 @@ const NOTIFICATION_PHRASES: Partial<Record<NotificationType, NotificationPhrase 
     "Weekly Add closed": ["closed your Weekly Add", "Your Weekly Add was closed"]
   }
 };
-const MATCH_TIME_SET: NotificationPhrase = ["set a match time", "A match time was set"];
-const MATCH_TIME_CLEARED: NotificationPhrase = ["cleared a match time", "A match time was cleared"];
+const MATCH_TIME_SET: NotificationPhrase = ["set {a} {week}match time", "{A} {week}match time was set"];
+const MATCH_TIME_CLEARED: NotificationPhrase = ["cleared {a} {week}match time", "{A} {week}match time was cleared"];
 
 // The list's first line: "Bea entered a result", "You approved the playoffs", or plain words with no sender. A kind
 // or title this page doesn't know, or a match time without its date field, keeps the server's title.
@@ -1579,7 +1587,18 @@ function notificationPhrase(notification: SeasonNotification, viewerId: string):
     return notification.title;
   }
   const sender = notification.actorUserId !== null && notification.actorUserId === viewerId ? "You" : notification.actorName;
-  return sender ? `${sender} ${phrase[0]}` : phrase[1];
+  return withMatch(sender ? `${sender} ${phrase[0]}` : phrase[1], notification);
+}
+
+// "a result", or with the match's week or playoff round "your Week 1 result" for one of its players and "the Week 1
+// result" for anyone else, as the notices themselves word it (D-272).
+function withMatch(words: string, notification: SeasonNotification): string {
+  const label = notification.matchLabel;
+  const article = label === null ? "a" : notification.viewerInMatch ? "your" : "the";
+  return words
+    .replace("{a}", article)
+    .replace("{A}", article[0].toUpperCase() + article.slice(1))
+    .replace("{week}", label === null ? "" : `${label} `);
 }
 
 // A list row's two lines (#707): what happened, then its season. An invite reads as the mockup's "You're invited to

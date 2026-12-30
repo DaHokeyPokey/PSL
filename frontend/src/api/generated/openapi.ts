@@ -3209,6 +3209,8 @@ export interface components {
             id: string;
             /** Invite Actionable */
             invite_actionable: boolean | null;
+            /** Match Label */
+            match_label: string | null;
             /** Metadata */
             metadata: {
                 [key: string]: unknown;
@@ -3227,6 +3229,8 @@ export interface components {
             /** Title */
             title: string;
             type: components["schemas"]["NotificationType"];
+            /** Viewer In Match */
+            viewer_in_match: boolean | null;
         };
         /** NotificationsResponse */
         NotificationsResponse: {

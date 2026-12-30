@@ -14139,7 +14139,8 @@ html:has(.psl-viewer-window.has-own-header) {
   font-size: 1.625rem;
   font-weight: 700;
   letter-spacing: 0.03em;
-  line-height: 1.2;
+  /* The mockup's .pname b, at its font's own line height in every frame. */
+  line-height: normal;
   overflow-wrap: anywhere;
 }
 
@@ -14229,6 +14230,7 @@ html:has(.psl-viewer-window.has-own-header) {
   min-width: 0;
   color: var(--psl-text-muted);
   font-size: 0.8125rem;
+  line-height: normal;
 }
 
 .psl-profile-edit-field .select,
@@ -14239,6 +14241,17 @@ html:has(.psl-viewer-window.has-own-header) {
 /* The Title wrapper fits its select, not Bulma's taller control. */
 .psl-profile-edit-field .select {
   height: auto;
+}
+
+/* The mockup's .field.select arrow, 10px in, with the words clear of it (its 7px arrow and 6px gap); Settings' too. */
+.psl-profile-edit-field .select:not(.is-multiple) select,
+.psl-profile-form .select:not(.is-multiple) select {
+  padding-right: 1.4375rem;
+}
+
+.psl-profile-edit-field .select:not(.is-multiple):not(.is-loading)::after,
+.psl-profile-form .select:not(.is-multiple):not(.is-loading)::after {
+  right: 0.625rem;
 }
 
 /* The mockup's buttons draw no shadow; the picture dialog keeps its own. */
@@ -14304,9 +14317,10 @@ html:has(.psl-viewer-window.has-own-header) {
   padding: 0 1.25rem;
 }
 
-/* The mockup's .ptabs span is 14px, over the small tab size every [role="tab"] has. */
+/* The mockup's .ptabs span is 14px, over the small tab size every [role="tab"] has, at its font's own line height. */
 .psl-profile-tabs .psl-tab {
   font-size: 0.875rem;
+  line-height: normal;
 }
 
 /* The Dashboard: the season's summary row, League beside Recent form and the Deck spotlight, then the Vault. */
@@ -14317,6 +14331,7 @@ html:has(.psl-viewer-window.has-own-header) {
   gap: 0.25rem 0.625rem;
   padding: 0.75rem 1rem;
   font-size: 0.90625rem;
+  line-height: normal;
 }
 
 .psl-profile-summary-row b {
@@ -14356,25 +14371,33 @@ html:has(.psl-viewer-window.has-own-header) {
   margin-left: 0;
 }
 
-/* The mockup's .phead: a 10px gap, and its notes and links at their font's own line height, so a head is 46px. */
+/* The mockup's .phead: a 10px gap, and its title, notes and links at their font's own line height, so a head is 46px. */
 .psl-profile-page .psl-season-panel-head {
   gap: 0.625rem;
 }
 
+.psl-profile-page .psl-season-panel-title,
 .psl-profile-page .psl-season-panel-note,
 .psl-profile-page .psl-card-go-link {
   line-height: normal;
+}
+
+/* An action in the head is as tall as its link or control, without a 24px line of its own around it. */
+.psl-profile-page .psl-season-panel-action {
+  display: inline-flex;
 }
 
 .psl-profile-muted {
   color: var(--psl-text-muted);
 }
 
+/* The mockup's .blk: its 13.5px words in the panel's 22px line, so the row is 46px. */
 .psl-profile-empty {
   margin: 0;
-  padding: 0.875rem 1rem;
+  padding: 0.75rem 1rem;
   color: var(--psl-text-muted);
   font-size: 0.84375rem;
+  line-height: 1.375rem;
 }
 
 .psl-profile-error {
@@ -14558,6 +14581,7 @@ html:has(.psl-viewer-window.has-own-header) {
   display: flex;
   gap: 1rem;
   margin: 0 0 0 auto;
+  line-height: normal;
 }
 
 /* Each number reads above its label, as the mockup's .stat3. */
@@ -14610,6 +14634,11 @@ html:has(.psl-viewer-window.has-own-header) {
   text-align: left;
 }
 
+/* The mockup's .st th: 34.5px, at its font's own line height. */
+.psl-profile-table th {
+  line-height: normal;
+}
+
 .psl-profile-table td {
   height: 2.375rem;
   vertical-align: middle;
@@ -14660,6 +14689,7 @@ html:has(.psl-viewer-window.has-own-header) {
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
+  line-height: normal;
 }
 
 .psl-profile-deck-mini + .psl-profile-deck-mini {
@@ -14772,8 +14802,11 @@ html:has(.psl-viewer-window.has-own-header) {
   white-space: nowrap;
 }
 
-/* A deck or a chart in a strip: its own sizes and weights, not a value's. */
+/* A deck or a chart in a strip: its own sizes and weights, not a value's, in the mockup's strip column (3px apart). */
 .psl-profile-strip dd.is-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1875rem;
   overflow: visible;
   font-size: 1rem;
   font-weight: 400;
@@ -14810,6 +14843,7 @@ html:has(.psl-viewer-window.has-own-header) {
 
 .psl-profile-strip dd .psl-card-go-link {
   display: inline-block;
+  align-self: flex-start;
   margin-top: 0.375rem;
 }
 
@@ -14898,6 +14932,15 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-profile-state {
   display: grid;
   gap: 0.25rem;
+}
+
+/* The mockup's upcoming season draws its head's line on the strip's top instead. */
+.psl-profile-upcoming > .psl-season-panel-head {
+  border-bottom: 0;
+}
+
+.psl-profile-upcoming > .psl-profile-strip {
+  border-top: 1px solid var(--border-color);
 }
 
 /* No season: the mockup's .blk, its words in the page's sans at full size, from the left. */
@@ -15033,6 +15076,7 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-deck-library-table.psl-profile-deck-table th {
   padding: 0.5625rem 0.75rem;
   font-size: 0.78125rem;
+  line-height: normal;
 }
 
 .psl-deck-library-table.psl-profile-deck-table td {
@@ -15064,11 +15108,11 @@ html:has(.psl-viewer-window.has-own-header) {
   font-size: 0.875rem;
 }
 
-/* The open or closed arrow, a bare glyph in gold. */
+/* The open or closed arrow, a bare glyph in gold at the cell's end, 12px in as the mockup's. */
 .psl-profile-deck-toggle {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   min-width: 1.5rem;
   padding: 0;
   border: 0;
@@ -15088,6 +15132,11 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-deck-matches-row b {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+/* The mockup's .sub-rows, at their font's own line height. */
+.psl-profile-deck-expand .psl-deck-matches {
+  line-height: normal;
 }
 
 /* The Notifications tab: the list beside the picked message; Unread / All in the head. The rows' fills reach the
@@ -15128,6 +15177,7 @@ html:has(.psl-viewer-window.has-own-header) {
   color: inherit;
   cursor: pointer;
   font: inherit;
+  line-height: normal;
   text-align: left;
 }
 
@@ -15177,6 +15227,7 @@ html:has(.psl-viewer-window.has-own-header) {
 .psl-profile-notification-from {
   color: var(--psl-text-muted);
   font-size: 0.8125rem;
+  line-height: normal;
 }
 
 .psl-profile-notification-actions {
@@ -15254,8 +15305,11 @@ html:has(.psl-viewer-window.has-own-header) {
   font-weight: 400;
 }
 
+/* The mockup's .help and .saved: right under the field, at their font's own line height. */
 .psl-profile-form .help {
+  margin-top: 0;
   font-size: 0.78125rem;
+  line-height: normal;
 }
 
 /* The mockup's .form h3, .field at the card's width (the currency's narrower) and .saved. */
@@ -15290,8 +15344,8 @@ html:has(.psl-viewer-window.has-own-header) {
 }
 
 @media screen and (max-width: 768px) {
+  /* The mockup's phone .phero: 12px in, its 18px gap kept. */
   .psl-profile-hero {
-    gap: 0.75rem;
     padding: 0.75rem;
   }
 
@@ -15427,10 +15481,9 @@ html:has(.psl-viewer-window.has-own-header) {
     border-right: 0;
   }
 
-  /* The picked message opens under its row (#709). */
+  /* The picked message opens under its row (#709), without a line of its own, as the mockup's. */
   .psl-profile-notification-list .psl-profile-notification-detail {
     align-items: stretch;
-    border-bottom: 1px solid var(--border-color);
     background: rgba(13, 11, 10, 0.45);
   }
 

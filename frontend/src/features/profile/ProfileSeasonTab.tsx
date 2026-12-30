@@ -182,7 +182,11 @@ function useSeasonDetail(seasonId: string | null) {
 function SeasonStatePanel({ summary }: { summary: ProfileCurrentSeason }) {
   if (summary.state === "upcoming") {
     return (
-      <ProfilePanel note={[summary.seasonName, summary.allowedSetDisplay].filter(Boolean).join(" · ")} title="Upcoming season">
+      <ProfilePanel
+        className="psl-profile-upcoming"
+        note={[summary.seasonName, summary.allowedSetDisplay].filter(Boolean).join(" · ")}
+        title="Upcoming season"
+      >
         <dl className="psl-stat-strip psl-profile-strip">
           <div>
             <dt>Start date</dt>
@@ -266,10 +270,12 @@ export function CurrentSeasonPanel({
       <dd>{summary.currentRecord ?? "0-0"}</dd>
     </div>
   );
+  // A phone's two-up strip draws these at the small size (the mockup's b.sm).
+  const twoUpValue = isPhone ? "is-small" : undefined;
   const gameRecord = (
     <div key="game-record">
       <dt>Game record</dt>
-      <dd>{`${progress.record.gameWins}-${progress.record.gameLosses}`}</dd>
+      <dd className={twoUpValue}>{`${progress.record.gameWins}-${progress.record.gameLosses}`}</dd>
     </div>
   );
   const winRate = (
@@ -281,7 +287,7 @@ export function CurrentSeasonPanel({
   const seasonStreak = (
     <div key="streak">
       <dt>Season streak</dt>
-      <dd>{streakText(progress)}</dd>
+      <dd className={twoUpValue}>{streakText(progress)}</dd>
     </div>
   );
   const thisWeek = (
@@ -348,7 +354,7 @@ export function CurrentSeasonPanel({
         <>
           <dl className="psl-stat-strip psl-profile-strip is-five">{[standing, record, gameRecord, winRate, seasonStreak]}</dl>
           <dl className="psl-stat-strip psl-profile-strip is-four">{[thisWeek, packs, poolProgress, deckSize]}</dl>
-          <CurrentDeckStrip deck={deck} deckCard={deckCard} trend={progress.trend} />
+          <CurrentDeckStrip deck={deck} deckCard={deckCard} progress={progress} />
         </>
       )}
       <SeasonMatchesTable
@@ -365,11 +371,11 @@ export function CurrentSeasonPanel({
 function CurrentDeckStrip({
   deck,
   deckCard,
-  trend
+  progress
 }: {
   deck: ProfileSeasonProgress["currentDeck"];
   deckCard: ProfileDeckRecord["representativeCard"];
-  trend: readonly ProfileSeasonTrendPoint[];
+  progress: ProfileSeasonProgress;
 }) {
   return (
     <dl className="psl-stat-strip psl-profile-strip is-two">
@@ -392,7 +398,7 @@ function CurrentDeckStrip({
       <div>
         <dt>Season form: match win rate after each week</dt>
         <dd className="is-block">
-          <SeasonFormChart trend={trend} />
+          <SeasonFormChart progress={progress} />
         </dd>
       </div>
     </dl>
@@ -490,7 +496,7 @@ function FinishedSeasonPanel({
         <div>
           <dt>Season form: match win rate after each week</dt>
           <dd className="is-block">
-            <SeasonFormChart trend={progress.trend} />
+            <SeasonFormChart progress={progress} />
           </dd>
         </div>
       </dl>
@@ -583,6 +589,8 @@ interface WinRatePoint {
   key: string;
   matchWins: number;
   matchLosses: number;
+  // Its slot of the chart's slotCount; by default its place in the list.
+  slot?: number;
   // The point's hover tooltip.
   title: string;
 }
@@ -590,24 +598,31 @@ interface WinRatePoint {
 // Hand-rolled SVG (AID-169): match win rate on a 0 to 100% axis, oldest point first. The grid labels sit in the page
 // beside it, so the drawing stretches to its box without stretching the text.
 function WinRateChart({
+  edge = 10,
   height,
   label,
   points,
   showPoints = true,
+  slotCount = points.length,
   ticks = CHART_TICKS
 }: {
+  // The first and last slots' distance from the chart's sides, of its 300 wide.
+  edge?: number;
   height: number;
   label: string;
   points: WinRatePoint[];
   // Win rate by season draws the line alone (the mockup's polyline); a lone point still shows.
   showPoints?: boolean;
+  // The slots across the chart, edge to edge; a single slot is its middle.
+  slotCount?: number;
   ticks?: number[];
 }) {
   const inset = 4;
   const y = (percent: number) => inset + ((100 - percent) / 100) * (height - inset * 2);
+  const step = slotCount > 1 ? (CHART_WIDTH - edge * 2) / (slotCount - 1) : 0;
   const placed = points.map((point, index) => ({
     point,
-    x: points.length === 1 ? CHART_WIDTH / 2 : 10 + (index / (points.length - 1)) * (CHART_WIDTH - 20),
+    x: slotCount === 1 ? CHART_WIDTH / 2 : edge + (point.slot ?? index) * step,
     y: y((point.matchWins / (point.matchWins + point.matchLosses)) * 100)
   }));
   return (
@@ -651,22 +666,30 @@ function weekScore(point: ProfileSeasonTrendPoint): string {
   return point.isForfeit ? "Forfeit" : `${point.gameWins}-${point.gameLosses}`;
 }
 
-function SeasonFormChart({ trend }: { trend: readonly ProfileSeasonTrendPoint[] }) {
+function SeasonFormChart({ progress }: { progress: ProfileSeasonProgress }) {
+  const { matches, trend } = progress;
   if (trend.length === 0) {
     return <span className="psl-profile-muted">No played weeks yet.</span>;
   }
+  // One slot per week and playoff round of the season, as the mockup's form chart: a point sits in its own week's.
+  const slotOf = (point: ProfileSeasonTrendPoint, index: number) => {
+    const slot = matches.findIndex((match) => match.roundLabel === point.roundLabel && match.isPlayoff === point.isPlayoff);
+    return slot === -1 ? index : slot;
+  };
   return (
     <WinRateChart
       height={54}
       label={`Match win rate by week, oldest first: ${trend
         .map((point) => `${formatScheduleWeekLabel(point.roundLabel)} ${point.matchWinRate} (${weekScore(point)})`)
         .join(", ")}`}
-      points={trend.map((point) => ({
+      points={trend.map((point, index) => ({
         key: `${point.isPlayoff ? "playoff" : "regular"}-${point.roundLabel}`,
         matchWins: point.matchWins,
         matchLosses: point.matchLosses,
+        slot: slotOf(point, index),
         title: `${formatScheduleWeekLabel(point.roundLabel)}: ${point.matchWinRate} · ${weekScore(point)}`
       }))}
+      slotCount={Math.max(matches.length, trend.length)}
       ticks={[100, 0]}
     />
   );
@@ -688,6 +711,8 @@ export function WinRateBySeasonPanel({
       ) : (
         <div className="psl-profile-season-chart">
           <WinRateChart
+            // The mockup's line runs from 20 to 280.
+            edge={20}
             height={isPhone ? 80 : 130}
             label={`Match win rate by season, oldest first: ${seasons
               .map((row) => `${row.seasonName} ${row.matchWinRate ?? NO_VALUE}`)
