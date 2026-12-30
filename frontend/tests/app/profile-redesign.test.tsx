@@ -1490,3 +1490,67 @@ describe("Profile layout after the second mockup check (app.css, #707, round 2)"
     expect(inherited(screen.getByText("Username"), "line-height")).toBe("normal");
   });
 });
+
+// Round 3 of the D-215 side-by-side check (#707): what the recheck of round 2 still found.
+describe("Profile after the third mockup check (#707, round 3)", () => {
+  const css = (element: Element | null, property: string | string[], viewport = DESKTOP_VIEWPORT) =>
+    browserCascadedValue(element!, property, [], viewport);
+  const inherited = (element: Element | null, property: string, viewport = DESKTOP_VIEWPORT) =>
+    inheritedValue(element!, property, viewport);
+
+  it("sets each Settings help and Saved line in the form's 10px gap, under 17px labels, as the mockup builds them", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile("/profile?tab=settings");
+    const help = await screen.findByText(/^Use 8 to 128 characters/);
+
+    for (const line of [help, screen.getByText(/^Saved: /), screen.getByText("Used for card and Vault values.")]) {
+      const form = line.closest("form");
+      expect(line.parentElement).toBe(form);
+      expect(css(form, "gap")).toBe("0.625rem");
+    }
+    expect(inherited(screen.getByText("Current password"), "line-height")).toBe("normal");
+  });
+
+  it("sets the Insights heading at its font's own line height", async () => {
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    await openedProfile();
+    const league = screen.getByRole("region", { name: "League" });
+
+    expect(inherited(within(league).getByText("Insights"), "line-height")).toBe("normal");
+  });
+
+  it("keeps the tabs 44px with the unread count, its look unchanged (D-272)", async () => {
+    vi.mocked(loadProfileUnreadBadge).mockResolvedValue("3");
+    globalThis.fetch = profileServer().fetch as unknown as typeof fetch;
+
+    const tabs = await openedProfile();
+    const badge = await waitFor(() => {
+      const found = tabs.querySelector(".psl-home-badge");
+      expect(found).toBeTruthy();
+      return found;
+    });
+
+    // The 20px count overhangs the 18px line instead of stretching the row.
+    expect(css(badge, "margin-block")).toBe("-0.0625rem");
+  });
+
+  it("goes from From straight to the message on a phone, and keeps its heading on a desktop", async () => {
+    window.matchMedia = vi.fn(() => ({
+      matches: true,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined
+    })) as unknown as typeof window.matchMedia;
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    const [first] = await screen.findAllByRole("listitem");
+    await user.click(within(first).getByRole("button"));
+
+    const heading = within(first).getByRole("article", { name: "Message" }).querySelector("h3");
+    expect(css(heading, "display", PHONE_VIEWPORT)).toBe("none");
+    expect(css(heading, "display")).toBeUndefined();
+  });
+});

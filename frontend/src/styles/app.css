@@ -14301,10 +14301,12 @@ html:has(.psl-viewer-window.has-own-header) {
   color: var(--accent-gold-hover);
 }
 
-/* The unread count at the mockup's tab size. */
+/* The unread count at the mockup's tab size. Its 20px box overhangs the tab's line instead of stretching the row, so
+   the tabs stay the mockup's 44px. */
 .psl-tab .psl-home-badge {
   min-width: 1.125rem;
   min-height: 1.125rem;
+  margin-block: -0.0625rem;
   padding: 0 0.3125rem;
   font-size: 0.6875rem;
 }
@@ -14525,6 +14527,7 @@ html:has(.psl-viewer-window.has-own-header) {
   font-size: var(--psl-section-cap-size);
   font-weight: 600;
   letter-spacing: var(--psl-label-tracking);
+  line-height: normal;
   text-transform: uppercase;
 }
 
@@ -15303,6 +15306,7 @@ html:has(.psl-viewer-window.has-own-header) {
   color: var(--psl-text-muted);
   font-size: 0.8125rem;
   font-weight: 400;
+  line-height: normal;
 }
 
 /* The mockup's .help and .saved: right under the field, at their font's own line height. */

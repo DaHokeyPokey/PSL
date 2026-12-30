@@ -1110,10 +1110,11 @@ function PasswordSettingsForm({
             value={newPassword}
           />
         </div>
-        <p className="help">
-          Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.
-        </p>
       </div>
+      {/* Its own line in the form's gap, as the mockup's .help. */}
+      <p className="help">
+        Use 8 to 128 characters. Avoid common, repeated, sequential, or account-related passwords.
+      </p>
       {error ? <p className="help is-danger">{error}</p> : null}
       <div>
         <button className="button is-primary" disabled={isSubmitting} type="submit">
@@ -1208,13 +1209,13 @@ function TimezoneSettingsForm({
             </select>
           </div>
         </div>
-        <p className="help psl-profile-saved" id="profile-timezone-saved">
-          {savedTimezone
-            ? `Saved: ${savedOption?.label ?? savedTimezone}`
-            : `Saved: your browser's time zone (${browserTimezone} right now)`}
-        </p>
-        {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       </div>
+      <p className="help psl-profile-saved" id="profile-timezone-saved">
+        {savedTimezone
+          ? `Saved: ${savedOption?.label ?? savedTimezone}`
+          : `Saved: your browser's time zone (${browserTimezone} right now)`}
+      </p>
+      {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       <div>
         <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
           {isSaving ? "Saving time zone" : "Save time zone"}
@@ -1295,11 +1296,11 @@ function PriceCurrencySettingsForm({
             </select>
           </div>
         </div>
-        <p className="help" id="profile-price-currency-help">
-          Used for card and Vault values.
-        </p>
-        {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       </div>
+      <p className="help" id="profile-price-currency-help">
+        Used for card and Vault values.
+      </p>
+      {isUnsaved ? <p className="help is-warning">Not saved yet</p> : null}
       <div>
         <button className="button is-primary" disabled={isSaving || !isUnsaved} type="submit">
           {isSaving ? "Saving currency" : "Save currency"}
