@@ -1,0 +1,531 @@
+name: Container image
+
+# Started only on request: gh workflow run image.yml --ref nightly (or beta, main).
+on:
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: ghcr.io/dahokeypokey/psl
+
+jobs:
+  ref:
+    # Expressions compare strings case-insensitively; only these exact branches build an image.
+    if: github.repository == 'DaHokeyPokey/PSL'
+    runs-on: ubuntu-latest
+    permissions: {}
+
+    steps:
+      - name: Refuse any branch but nightly, beta and main
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            *) echo "::error::Start this run on nightly, beta or main."; exit 1 ;;
+          esac
+
+  validation:
+    needs: ref
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci-validation.yml
+
+  image-checks:
+    # Read-only: builds the image once and runs every image check, the browser check included.
+    # No publishing credential is on this runner; the publisher below gets only the image.
+    needs: validation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image-id: ${{ steps.save.outputs.image-id }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/package-lock.json') }}
+      - name: Install production browser test dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install chromium
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+
+      - name: Create image metadata
+        id: metadata
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}
+            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the image once
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: psl-runtime-validation:ci
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Exercise documented Compose deployment sequence
+        shell: bash
+        env:
+          IMAGE_TAG: psl-runtime-validation:ci
+        run: |
+          set -Eeuo pipefail
+          run_id="${GITHUB_RUN_ID:-local}"
+          project="psl-compose-deployment-${run_id}"
+          network="psl-compose-network-${run_id}"
+          postgres="psl-compose-postgres-${run_id}"
+          registry="psl-compose-registry-${run_id}"
+          compose_image="localhost:5000/psl-runtime-validation:ci"
+          override="${RUNNER_TEMP}/psl-compose-override-${run_id}.yaml"
+
+          cleanup() {
+            COMPOSE_PROJECT_NAME="$project" COMPOSE_FILE="${GITHUB_WORKSPACE}/compose.yaml:${override}" \
+              docker compose --profile ops down --remove-orphans >/dev/null 2>&1 || true
+            docker rm -f "$registry" "$postgres" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+            docker volume rm psl_avatars >/dev/null 2>&1 || true
+            rm -f "$override"
+          }
+          trap cleanup EXIT
+
+          cat > "$override" <<EOF
+          services:
+            PSL:
+              ports:
+                - "127.0.0.1:18081:8000"
+          networks:
+            default:
+              external: true
+              name: ${network}
+          EOF
+
+          docker network create "$network" >/dev/null
+
+          docker run -d \
+            --name "$registry" \
+            --publish 5000:5000 \
+            registry:2 >/dev/null
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:5000/v2/ >/dev/null; then
+              break
+            fi
+            if (( attempt == 30 )); then
+              echo 'Local registry did not become ready.'
+              exit 1
+            fi
+            sleep 1
+          done
+          docker tag "$IMAGE_TAG" "$compose_image"
+          docker push "$compose_image"
+
+          docker run -d \
+            --name "$postgres" \
+            --network "$network" \
+            --network-alias postgres \
+            -e POSTGRES_DB=psl_runtime \
+            -e POSTGRES_USER=psl_ci \
+            -e POSTGRES_PASSWORD=psl_ci_password \
+            postgres:16 >/dev/null
+          for attempt in {1..60}; do
+            if docker exec "$postgres" pg_isready -U psl_ci -d psl_runtime >/dev/null 2>&1; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              echo 'PostgreSQL did not become ready.'
+              exit 1
+            fi
+            sleep 1
+          done
+
+          export COMPOSE_PROJECT_NAME="$project"
+          export COMPOSE_FILE="${GITHUB_WORKSPACE}/compose.yaml:${override}"
+          export PSL_IMAGE="$compose_image"
+          export PSL_DATABASE_URL='postgresql+asyncpg://psl_ci:psl_ci_password@postgres:5432/psl_runtime'
+          export PSL_DATABASE_SCHEMA=psl
+          export PSL_FRONTEND_BASE_URL=https://example.test
+          export FORWARDED_ALLOW_IPS=127.0.0.1
+          export PSL_AUTH_RATE_LIMIT_KEY=ci-placeholder
+          export PSL_AUDIT_CORRELATION_KEY=ci-placeholder
+          export PSL_EMAIL_PROVIDER=local
+          export PSL_EMAIL_FROM=sender@example.test
+          export PSL_RESEND_API_KEY=placeholder
+          export PSL_BOOTSTRAP_ADMIN_EMAIL=admin@example.test
+          export PSL_BOOTSTRAP_ADMIN_USERNAME=admin
+          export PSL_BOOTSTRAP_ADMIN_PASSWORD=placeholder
+          export PSL_BOOTSTRAP_ADMIN_DISPLAY_NAME=Admin
+
+          # Keep commands identical to docs/database/README.md.
+          docker compose --profile ops pull
+          docker compose --profile ops run --name psl-migrate migrate
+          docker compose --profile ops run --rm bootstrap-admin
+          docker rm psl-migrate
+          docker compose up -d PSL
+          docker volume inspect psl_avatars >/dev/null
+
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:18081/healthz >/dev/null; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker compose logs PSL
+              exit 1
+            fi
+            sleep 1
+          done
+          healthz="$(curl --fail --silent http://127.0.0.1:18081/healthz)"
+          test "$healthz" = '{"status":"ok","service":"Progressive Sealed League API"}'
+
+          for attempt in {1..60}; do
+            if readyz="$(curl --silent http://127.0.0.1:18081/readyz)" && [[ "$readyz" == '{"status":"ready"}' ]]; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker compose logs PSL
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker compose ps
+
+          before_id="$(docker inspect --format '{{.Id}}' PSL)"
+          docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); path.write_text("before-recreation"); assert path.read_text() == "before-recreation"'
+          docker compose up -d --force-recreate PSL
+          after_id="$(docker inspect --format '{{.Id}}' PSL)"
+          test "$before_id" != "$after_id"
+
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:18081/healthz >/dev/null; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker compose logs PSL
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker compose exec -T PSL python -c 'from pathlib import Path; path=Path("/app/data/avatars/avatar-recreation.txt"); assert path.read_text() == "before-recreation"; path.write_text("after-recreation"); assert path.read_text() == "after-recreation"'
+
+      - name: Exercise hardened image with PostgreSQL outage recovery
+        shell: bash
+        env:
+          IMAGE_TAG: psl-runtime-validation:ci
+        run: |
+          set -Eeuo pipefail
+          run_id="${GITHUB_RUN_ID:-local}"
+          network="psl-runtime-${run_id}"
+          postgres="psl-runtime-postgres-${run_id}"
+          web="psl-runtime-web-${run_id}"
+          avatar_dir="${RUNNER_TEMP}/psl-avatars-${run_id}"
+
+          cleanup() {
+            docker rm -f "$web" "$postgres" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+            sudo rm -rf "$avatar_dir"
+          }
+          trap cleanup EXIT
+
+          mkdir -p "$avatar_dir"
+          printf 'existing-avatar' > "$avatar_dir/existing-avatar.txt"
+          sudo chown -R root:root "$avatar_dir"
+          sudo chmod -R u+rwX,go-rwx "$avatar_dir"
+
+          docker network create "$network" >/dev/null
+          docker run -d \
+            --name "$postgres" \
+            --network "$network" \
+            -e POSTGRES_DB=psl_runtime \
+            -e POSTGRES_USER=psl_ci \
+            -e POSTGRES_PASSWORD=psl_ci_password \
+            postgres:16 >/dev/null
+
+          for attempt in {1..60}; do
+            if docker exec "$postgres" pg_isready -U psl_ci -d psl_runtime >/dev/null 2>&1; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              echo 'PostgreSQL did not become ready.'
+              exit 1
+            fi
+            sleep 1
+          done
+
+          docker run --rm \
+            --network "$network" \
+            -e PSL_DATABASE_URL=postgresql+asyncpg://psl_ci:psl_ci_password@${postgres}:5432/psl_runtime \
+            -e PSL_DATABASE_SCHEMA=psl \
+            -e PSL_AUDIT_CORRELATION_KEY=ci-placeholder \
+            "$IMAGE_TAG" \
+            uv run --no-sync alembic upgrade head
+
+          # Migrate an existing root-owned bind mount before starting the non-root web process.
+          docker run --rm \
+            --user 0:0 \
+            --mount "type=bind,src=$avatar_dir,dst=/app/data/avatars" \
+            "$IMAGE_TAG" \
+            python -c 'import os; root="/app/data/avatars"; [os.chown(os.path.join(directory, name), 10001, 10001) for directory, directories, files in os.walk(root) for name in directories + files]; os.chown(root, 10001, 10001)'
+
+          docker run -d \
+            --name "$web" \
+            --network "$network" \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --publish 18080:8000 \
+            --mount "type=bind,src=$avatar_dir,dst=/app/data/avatars" \
+            -e PSL_DATABASE_URL=postgresql+asyncpg://psl_ci:psl_ci_password@${postgres}:5432/psl_runtime \
+            -e PSL_DATABASE_SCHEMA=psl \
+            -e PSL_FRONTEND_BASE_URL=https://example.test \
+            -e FORWARDED_ALLOW_IPS=127.0.0.1 \
+            -e PSL_AUTH_RATE_LIMIT_KEY=ci-placeholder \
+            -e PSL_AUDIT_CORRELATION_KEY=ci-placeholder \
+            -e PSL_EMAIL_PROVIDER=local \
+            -e PSL_EMAIL_FROM=sender@example.test \
+            -e PSL_RESEND_API_KEY=placeholder \
+            "$IMAGE_TAG" >/dev/null
+
+          runtime_user="$(docker inspect --format '{{.Config.User}}' "$web")"
+          test "$runtime_user" = '10001:10001'
+
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:18080/healthz >/dev/null; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker logs "$web"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          healthz="$(curl --fail --silent http://127.0.0.1:18080/healthz)"
+          test "$healthz" = '{"status":"ok","service":"Progressive Sealed League API"}'
+
+          for attempt in {1..60}; do
+            if readyz="$(curl --silent http://127.0.0.1:18080/readyz)" && [[ "$readyz" == '{"status":"ready"}' ]]; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker logs "$web"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          static_headers="$(curl --fail --silent --output /dev/null --write-out '%{http_code} %{content_type}' http://127.0.0.1:18080/psl-symbol.png)"
+          test "$static_headers" = '200 image/png'
+
+          (
+            cd frontend
+            PSL_E2E_BASE_URL=http://127.0.0.1:18080 npx playwright test e2e/production-csp.spec.ts
+          )
+
+          docker exec "$web" python -c 'from pathlib import Path; path=Path("/app/data/avatars/existing-avatar.txt"); assert path.read_text() == "existing-avatar"; path.write_text("updated-avatar"); assert path.read_text() == "updated-avatar"; path.unlink()'
+
+          if docker exec "$web" python -c 'from pathlib import Path; Path("/root/issue25-root-write").write_text("forbidden")'; then
+            echo 'Non-root process wrote to root-owned filesystem.'
+            exit 1
+          fi
+
+          web_id="$(docker inspect --format '{{.Id}}' "$web")"
+          docker stop "$postgres" >/dev/null
+          outage_readyz=''
+          for attempt in {1..60}; do
+            outage_readyz="$(curl --silent http://127.0.0.1:18080/readyz || true)"
+            outage_healthz="$(curl --fail --silent http://127.0.0.1:18080/healthz)"
+            test "$outage_healthz" = '{"status":"ok","service":"Progressive Sealed League API"}'
+            if [[ "$outage_readyz" == '{"status":"not_ready"}' ]]; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              echo 'Readiness did not fail during PostgreSQL outage.'
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$outage_readyz" != *'psl_ci_password'*
+
+          docker start "$postgres" >/dev/null
+          for attempt in {1..60}; do
+            if docker exec "$postgres" pg_isready -U psl_ci -d psl_runtime >/dev/null 2>&1 && readyz="$(curl --silent http://127.0.0.1:18080/readyz)" && [[ "$readyz" == '{"status":"ready"}' ]]; then
+              break
+            fi
+            if (( attempt == 60 )); then
+              docker logs "$web"
+              exit 1
+            fi
+            sleep 1
+          done
+          test "$(docker inspect --format '{{.Id}}' "$web")" = "$web_id"
+
+      - name: Save the checked image
+        id: save
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)"
+          docker save --output "$RUNNER_TEMP/psl-image.tar" psl-runtime-validation:ci
+          echo "image-id=$image_id" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the checked image
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: checked-image
+          path: ${{ runner.temp }}/psl-image.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload production browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: production-browser-failure-artifacts
+          path: frontend/test-results
+          if-no-files-found: ignore
+
+  channel-tip:
+    # A run joining the channel queue replaces the run waiting there. A stale run (a rerun of an
+    # older commit) stops here instead, so it cannot displace the newest tip's run.
+    needs: image-checks
+    runs-on: ubuntu-latest
+    # The public remote answers without a token, so this job holds none.
+    permissions: {}
+    outputs:
+      stale: ${{ steps.tip.outputs.stale }}
+
+    steps:
+      - name: Skip a stale run before the channel queue
+        id: tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actions compares strings case-insensitively; publishing refs must match exactly.
+          case "$GITHUB_REF" in
+            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            *) exit 1 ;;
+          esac
+          current_sha=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
+          test -n "$current_sha"
+          stale=false
+          if [ "$current_sha" != "$GITHUB_SHA" ]; then
+            # A newer commit owns the channel: end green and publish nothing (#898).
+            stale=true
+            echo "::notice::A newer commit is on ${GITHUB_REF_NAME}; nothing was published."
+          fi
+          echo "stale=$stale" >> "$GITHUB_OUTPUT"
+
+  docker-image:
+    # Pushes the image image-checks checked, loaded from this run's artifact. It checks out and
+    # runs no repository code, so nothing from the repository shares a runner with the GHCR token.
+    if: github.repository == 'DaHokeyPokey/PSL' && needs.channel-tip.outputs.stale != 'true'
+    needs: [image-checks, channel-tip]
+    runs-on: ubuntu-latest
+    # One run per channel at a time, never cancelled; at most one waits, and a newer arrival replaces (cancels) the waiting one.
+    concurrency:
+      group: ghcr-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      packages: write
+
+    steps:
+      - name: Skip a stale run inside the channel queue
+        id: tip
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Actions compares strings case-insensitively; publishing refs must match exactly.
+          case "$GITHUB_REF" in
+            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            *) exit 1 ;;
+          esac
+          current_sha=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
+          test -n "$current_sha"
+          stale=false
+          if [ "$current_sha" != "$GITHUB_SHA" ]; then
+            # A newer commit owns the channel: end green and publish nothing (#898).
+            stale=true
+            echo "::notice::A newer commit is on ${GITHUB_REF_NAME}; nothing was published."
+          fi
+          echo "stale=$stale" >> "$GITHUB_OUTPUT"
+
+      - name: Download the checked image
+        if: steps.tip.outputs.stale != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checked-image
+          path: ${{ runner.temp }}/checked-image
+
+      - name: Load the checked image
+        id: load
+        if: steps.tip.outputs.stale != 'true'
+        shell: bash
+        env:
+          CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}
+        run: |
+          set -euo pipefail
+          # The publisher picks its one tag from the exact ref, never from another job's output.
+          case "$GITHUB_REF" in
+            refs/heads/nightly) image_tag="${IMAGE_NAME}:nightly" ;;
+            refs/heads/beta) image_tag="${IMAGE_NAME}:beta" ;;
+            refs/heads/main) image_tag="${IMAGE_NAME}:latest" ;;
+            *) exit 1 ;;
+          esac
+          docker load --input "$RUNNER_TEMP/checked-image/psl-image.tar"
+          # Push only the image image-checks checked: the loaded image must carry its ID.
+          test -n "$CHECKED_ID"
+          test "$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)" = "$CHECKED_ID"
+          docker tag psl-runtime-validation:ci "$image_tag"
+          echo "tag=$image_tag" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        if: steps.tip.outputs.stale != 'true'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Push the checked image and report its digest
+        if: steps.tip.outputs.stale != 'true'
+        shell: bash
+        env:
+          CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}
+          IMAGE_TAG: ${{ steps.load.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE_TAG"
+          # A failed inspect counts as an unreadable digest, so it gets the warning below.
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE_TAG" | sed -n "s|^${IMAGE_NAME}@||p")" || digest=""
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::${IMAGE_TAG} was pushed, but its digest could not be read, so the tag may already have moved. Check the remote digest before you retry."
+            exit 1
+          fi
+          echo "Published image digest: ${IMAGE_NAME}@${digest}"
+          {
+            echo "## Published container image"
+            echo
+            echo "- Tag: \`${IMAGE_TAG}\`"
+            echo "- Checked image ID: \`${CHECKED_ID}\`"
+            echo "- Digest: \`${digest}\`"
+            echo "- Immutable reference: \`${IMAGE_NAME}@${digest}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

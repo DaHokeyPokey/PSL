@@ -64,13 +64,13 @@ Backend (`pip-audit` through `scripts/check_dependency_audit.py`) and frontend (
 
 Target feature pull requests at `nightly`, the default branch. Promote reviewed batches from `nightly` to `beta`, then from `beta` to `main`. Both promotions require owner approval. Start `hotfix/**` branches from `main` and sync approved fixes back through `beta` to `nightly`.
 
-`ci.yml` validates pushes to those three permanent branches, `feature/**` and `hotfix/**`, plus manual runs. Backend and frontend tests, lint, type checks, dependency audits, API contract checks and the frontend build always run. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke, the Docker migration check and the built-image avatar-volume and production CSP browser checks. Only narrowly scoped feature pushes can skip selected checks.
+`ci.yml` validates pushes to those three permanent branches, `feature/**` and `hotfix/**`, plus manual runs. It calls the shared suite in `ci-validation.yml`, so its checks show as `validation / backend`, `validation / frontend` and so on. Backend and frontend tests, lint, type checks, dependency audits, API contract checks and the frontend build always run. Full validation adds PostgreSQL integration, Playwright E2E and k6 smoke. Only narrowly scoped feature pushes can skip selected checks. No push or pull request builds, starts or publishes an image.
 
 Pull requests never publish. For a same-repository `feature/**` pull request into `nightly`, verify the push run for the exact head commit. All other pull requests get [full read-only validation](docs/software/README.md#ci-reproducibility-and-maintenance).
 
 ## Image channels and deployment
 
-Only these branches publish after full validation in the canonical repository:
+Only the manual image run (`image.yml`) builds and publishes an image, from one of these branches in the canonical repository:
 
 | Branch | GHCR image | Purpose |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ Only these branches publish after full validation in the canonical repository:
 | `beta` | `ghcr.io/dahokeypokey/psl:beta` | Release candidate |
 | `main` | `ghcr.io/dahokeypokey/psl:latest` | Stable release |
 
-Pushes publish automatically on these branches. Manual runs require `publish_image` to be selected. Feature and hotfix branches validate only. **Publishing does not deploy.** See the [controlled rollout checklist](docs/software/README.md#controlled-rollout).
+Start it on request with `gh workflow run image.yml --ref nightly` (or `beta`, `main`); it refuses any other branch. It runs the full validation suite on that commit, builds the image once, checks that image (the Compose sequence with `migrate` and a ready `/readyz`, migrations inside the image, a PostgreSQL outage, the avatar volume and the production CSP), then pushes that same image. Pushes never publish. **Publishing does not deploy.** See the [controlled rollout checklist](docs/software/README.md#controlled-rollout).
 
 Tags move. Pin `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` to the immutable digest in the publication summary for both migration and web startup. Before rollback, confirm schema compatibility and [protect the known-good digest](docs/software/README.md#ghcr-history-retention-and-cleanup) in `.github/ghcr-protection.json` on `main`.
 

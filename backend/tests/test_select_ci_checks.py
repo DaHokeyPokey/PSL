@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 import scripts.select_ci_checks as select_ci_checks  # type: ignore[import-not-found]  # noqa: E402
 
-FULL = {"full": "true", "postgres": "true", "e2e": "true", "docker": "true"}
+FULL = {"full": "true", "postgres": "true", "e2e": "true"}
 
 
 class Repo:
@@ -97,7 +97,7 @@ def select(
         pytest.param(
             {"frontend/src/features/decks/Card.tsx": "x\n", "frontend/src/features/decks/deck.css": "x\n"},
             "decks",
-            {"e2e": "true", "docker": "true"},
+            {"e2e": "true"},
             id="one-feature-folder",
         ),
         pytest.param({"README.md": "x\n", "docs/software/README.md": "x\n"}, "docs", {}, id="docs"),
@@ -108,11 +108,11 @@ def select(
             id="integration-tests",
         ),
         pytest.param({"frontend/e2e/login.spec.ts": "x\n"}, "e2e", {"e2e": "true"}, id="e2e-spec"),
-        # Plain E2E skips this spec; only the built-image Docker check gives it a server.
+        # Plain E2E skips this spec; only the manual image run (image.yml) gives it a server.
         pytest.param(
             {"frontend/e2e/production-csp.spec.ts": "x\n"},
             "production-browser",
-            {"docker": "true"},
+            {},
             id="production-csp-spec",
         ),
     ],
@@ -130,9 +130,34 @@ def test_one_known_area_runs_the_baseline_and_only_its_checks(
 
     outputs, summary = select(tmp_path, monkeypatch)
 
-    assert outputs == {"full": "false", "postgres": "false", "e2e": "false", "docker": "false"} | checks
+    assert outputs == {"full": "false", "postgres": "false", "e2e": "false"} | checks
     assert f"reduced to the `{area}` area" in summary
     assert "- Selected checks: backend, frontend" in summary
+
+
+@pytest.mark.parametrize(
+    ("files", "checks"),
+    [
+        pytest.param(
+            {"backend/app/main.py": "changed\n"},
+            "backend, frontend; PostgreSQL integration; Playwright E2E; k6 smoke",
+            id="full-suite",
+        ),
+        pytest.param({"frontend/e2e/production-csp.spec.ts": "x\n"}, "backend, frontend", id="production-csp-spec"),
+        pytest.param({"frontend/src/features/decks/deck.css": "x\n"}, "backend, frontend; Playwright E2E", id="feature-css"),
+    ],
+)
+def test_selector_emits_no_docker_flag_and_names_no_docker_check(
+    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], checks: str
+) -> None:
+    # Push CI builds no image (D-276): only the manual image run has the Docker checks.
+    repo.commit(files)
+
+    outputs, summary = select(tmp_path, monkeypatch)
+
+    assert "docker" not in outputs
+    assert "docker" not in summary.casefold()
+    assert f"- Selected checks: {checks}\n" in summary
 
 
 def test_earlier_risky_commit_followed_by_docs_runs_full(
