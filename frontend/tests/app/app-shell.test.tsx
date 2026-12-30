@@ -2720,6 +2720,84 @@ describe("AppShell", () => {
     }
   );
 
+  it.each([
+    ["accept", "Unread", "All", "Accept invite", "accepted", "Invite accepted."],
+    ["decline", "Unread", "All", "Decline invite", "declined", "Invite declined."],
+    ["accept", "All", "Unread", "Accept invite", "accepted", "Invite accepted."],
+    ["decline", "All", "Unread", "Decline invite", "declined", "Invite declined."]
+  ] as const)(
+    "keeps an invite answered with %s closed when, from %s, a %s page from before the answer lands after it (#630, #707)",
+    async (action, fromView, toView, label, inviteStatus, answeredMessage) => {
+      let failRead = true;
+      // The page the player switches to is worked out at once, from before the answer, and answered when the test says.
+      let holdLists = false;
+      const heldLists: Array<() => void> = [];
+      const answerUrl = `/api/v1/seasons/invites/invite-1/${action}`;
+      const readUrl = "/api/v1/seasons/notifications/notification-1/read";
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          return profileResponse();
+        }
+        if (/^\/api\/v1\/seasons\/notifications\?status=(unread|all)&limit=25&offset=0$/.test(url) && method === "GET") {
+          const reply = jsonResponse({
+            items: [seasonInviteNotificationResponse()],
+            pagination: { limit: 25, offset: 0, has_more: false }
+          });
+          return holdLists ? new Promise<Response>((resolve) => heldLists.push(() => resolve(reply))) : reply;
+        }
+        if (url === readUrl && method === "POST") {
+          if (failRead) {
+            failRead = false;
+            return jsonResponse({ detail: "Internal read trace" }, { status: 500 });
+          }
+          return jsonResponse({ notification: seasonInviteNotificationResponse("read") });
+        }
+        if (url === answerUrl && method === "POST") {
+          return jsonResponse(inviteEnvelope(inviteStatus));
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const callsTo = (path: string) => fetchMock.mock.calls.filter(([input]) => String(input) === path).length;
+      const view = (name: string) =>
+        within(screen.getByRole("group", { name: "Messages shown" })).getByRole("button", { name: new RegExp(`^${name}`) });
+      const user = userEvent.setup();
+
+      renderProfileShell();
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+      await screen.findByRole("button", { name: /You're invited to Friday Sealed/ });
+      if (fromView === "All") {
+        await user.click(view("All"));
+        await waitFor(() => expect(callsTo("/api/v1/seasons/notifications?status=all&limit=25&offset=0")).toBe(1));
+      }
+      await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
+      holdLists = true;
+      await user.click(view(toView));
+      await waitFor(() => expect(heldLists).toHaveLength(1));
+
+      // Answered while that page is out; the read fails, so the answer stands and the read is left to retry.
+      await user.click(screen.getByRole("button", { name: label }));
+      await confirmStep(user, label);
+      expect(await screen.findByText(answeredMessage)).toBeTruthy();
+      expect(callsTo(readUrl)).toBe(1);
+      await act(async () => heldLists.shift()?.());
+
+      // Reselected from the page that landed, it is answered: opening it retries the read, never the answer.
+      await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
+      await waitFor(() => expect(callsTo(readUrl)).toBe(2));
+      expect(screen.queryByRole("button", { name: "Accept invite" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Decline invite" })).toBeNull();
+      expect(callsTo(answerUrl)).toBe(1);
+    }
+  );
+
   it("opens the season page with the rules pop-up from a season rules notification", async () => {
     const rulesNotification = (status: string) => ({
       ...seasonInviteNotificationResponse(status),

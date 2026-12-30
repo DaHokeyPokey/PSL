@@ -1624,6 +1624,26 @@ describe("Profile after the first review (#707, PR #891)", () => {
     expect(screen.getByRole("tab", { name: "Dashboard", selected: true })).toBeTruthy();
   });
 
+  it("stays on Notifications when the player left and came back while a rules message's read was out", async () => {
+    const server = profileServer({ notifications: [RULES] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    server.holdReads = true;
+    await user.click(messages()[0]);
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    // Coming back is a new visit, so the read held from the last one no longer opens the rules.
+    await act(async () => server.release());
+    await screen.findByText("Notification marked as read.");
+
+    expect(loadProfileUnreadBadge).toHaveBeenCalledTimes(2);
+    expect(currentPath).toBe("/profile?tab=notifications");
+  });
+
   it("keeps the page the player went to while a rules message's read was out", async () => {
     const server = profileServer({ notifications: [RULES] });
     globalThis.fetch = server.fetch as unknown as typeof fetch;

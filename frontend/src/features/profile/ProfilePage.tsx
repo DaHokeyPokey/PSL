@@ -165,6 +165,8 @@ export function ProfilePage() {
   // A page the server worked out before a read reached it can land after the read: Unread drops these (#641), and
   // All shows them as read here (#707).
   const readNotificationsRef = useRef(new Map<string, Pick<SeasonNotification, "readAt" | "status">>());
+  // Invite messages answered here, closed in any page that lands later, even if their read failed (#630, #707).
+  const answeredInviteIdsRef = useRef(new Set<string>());
   // The list now open, "notifications:unread"; null on another tab, so coming back opens a new one.
   const openNotificationListRef = useRef<string | null>(null);
   // The message picked now, so a read that answers after another pick leaves that one shown (#707).
@@ -374,7 +376,7 @@ export function ProfilePage() {
       if (!isCurrentList()) {
         return;
       }
-      const items = withLocalReads(response.items, status);
+      const items = withLocalAnswers(response.items, status);
       setNotifications(items);
       setHasMoreNotifications(response.pagination.hasMore);
       if (status === "unread") {
@@ -391,11 +393,16 @@ export function ProfilePage() {
     }
   }
 
-  // A page's rows with the reads made here: Unread leaves them out, and All keeps them, without the dot (#697, #707).
-  function withLocalReads(items: SeasonNotification[], status: NotificationStatus) {
-    return status === "unread"
-      ? items.filter((item) => !readNotificationsRef.current.has(item.id))
-      : items.map((item) => ({ ...item, ...readNotificationsRef.current.get(item.id) }));
+  // A page's rows with what was confirmed here: Unread leaves out the reads and All keeps them, without the dot
+  // (#697, #707); an invite answered here stays closed in both.
+  function withLocalAnswers(items: SeasonNotification[], status: NotificationStatus) {
+    return items
+      .filter((item) => status === "all" || !readNotificationsRef.current.has(item.id))
+      .map((item) => ({
+        ...item,
+        ...readNotificationsRef.current.get(item.id),
+        ...(answeredInviteIdsRef.current.has(item.id) ? { inviteClosed: true } : null)
+      }));
   }
 
   async function loadMoreNotifications() {
@@ -419,7 +426,7 @@ export function ProfilePage() {
       setNotifications((current) => [
         ...current,
         // Skip what is already listed (one that arrived since shifts the list down a place).
-        ...withLocalReads(response.items, status).filter((item) => !current.some((listed) => listed.id === item.id))
+        ...withLocalAnswers(response.items, status).filter((item) => !current.some((listed) => listed.id === item.id))
       ]);
       setHasMoreNotifications(response.pagination.hasMore);
     } catch (caught) {
@@ -582,7 +589,9 @@ export function ProfilePage() {
           })
           .catch(() => undefined);
       }
-      // Answered, it is closed even if the read below fails, so a reselect retries the read, not the answer.
+      // Answered, it is closed even if the read below fails, so a reselect retries the read, not the answer, and so is
+      // any page of it that lands later.
+      answeredInviteIdsRef.current.add(notification.id);
       const answered = { ...notification, inviteClosed: true };
       setNotifications((current) => current.map((item) => (item.id === answered.id ? answered : item)));
       setSelectedNotification(answered);
