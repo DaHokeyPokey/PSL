@@ -270,6 +270,20 @@ def _step_script(job: str, name: str) -> str:
     return "\n".join(line.removeprefix("          ") for line in script.splitlines())
 
 
+def _step_env(job: str, name: str, expressions: dict[str, str]) -> dict[str, str]:
+    # The step's env block, with each ${{ }} value taken from `expressions` as Actions would fill it.
+    block = _workflow_step(job, name).partition("        env:\n")[2].partition("        run: |\n")[0]
+    env = {}
+    for line in block.splitlines():
+        key, _, value = line.strip().partition(": ")
+        if value.startswith("${{ "):
+            expression = value.removeprefix("${{ ").removesuffix(" }}")
+            assert expression in expressions, f"{name} reads {value}"
+            value = expressions[expression]
+        env[key] = value
+    return env
+
+
 def test_ci_controls_uv_version_and_reports_installed_version() -> None:
     pyproject = (ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
     workflow = _workflow_text("ci-validation.yml")
@@ -436,7 +450,9 @@ def test_image_checks_hand_the_checked_image_to_the_publisher_without_a_rebuild(
     load = _workflow_step(publication, "Load the checked image")
 
     assert "      image-id: ${{ steps.save.outputs.image-id }}\n" in checks
-    assert "      tag: ${{ steps.metadata.outputs.tags }}\n" in checks
+    # The checker hands over the image and its ID only; the publisher picks its own tag.
+    assert "steps.metadata.outputs.tags" not in workflow
+    assert "needs.image-checks.outputs.tag" not in workflow
     assert "image_id=\"$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)\"" in save
     assert 'docker save --output "$RUNNER_TEMP/psl-image.tar" psl-runtime-validation:ci' in save
     # The image is saved only after every image check passed.
@@ -451,9 +467,13 @@ def test_image_checks_hand_the_checked_image_to_the_publisher_without_a_rebuild(
     assert "          path: ${{ runner.temp }}/checked-image\n" in download
     assert "gh run download" not in publication
     assert 'docker load --input "$RUNNER_TEMP/checked-image/psl-image.tar"' in load
-    assert 'docker tag psl-runtime-validation:ci "$IMAGE_TAG"' in load
-    for job_step in (load, _workflow_step(publication, "Push the checked image and report its digest")):
-        assert "          IMAGE_TAG: ${{ needs.image-checks.outputs.tag }}\n" in job_step
+    assert "        id: load\n" in load
+    push = _workflow_step(publication, "Push the checked image and report its digest")
+    assert "          IMAGE_TAG: ${{ steps.load.outputs.tag }}\n" in push
+    # The image ID check and the tag choice both happen before the GHCR token is used.
+    login = publication.index("      - name: Log in to GHCR\n")
+    assert publication.index("test \"$(docker image inspect --format '{{.Id}}'") < login
+    assert publication.index('refs/heads/main) image_tag="${IMAGE_NAME}:latest"') < login
     # Stale check, then download and load, then the login, then the push.
     order = [
         "      - name: Skip a stale run inside the channel queue\n",
@@ -935,67 +955,111 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
 
 CHECKED_ID = "sha256:" + "a" * 64
 PUSHED_DIGEST = "sha256:" + "b" * 64
+DIGESTS = f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}"
 
 
 @pytest.mark.parametrize(
-    ("loaded_id", "repo_digests", "pushes", "published"),
+    ("ref", "claimed_tag", "loaded_id", "repo_digests", "pushed", "published"),
     [
-        pytest.param(CHECKED_ID, f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}", 1, True, id="checked-image"),
-        pytest.param("sha256:" + "c" * 64, f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}", 0, False, id="other-image"),
-        pytest.param(CHECKED_ID, "ghcr.io/dahokeypokey/psl@sha256:short", 1, False, id="invalid-digest"),
-        pytest.param(CHECKED_ID, "", 1, False, id="no-digest"),
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, DIGESTS,
+                     "ghcr.io/dahokeypokey/psl:nightly", True, id="nightly"),
+        pytest.param("refs/heads/beta", "ghcr.io/dahokeypokey/psl:beta", CHECKED_ID, DIGESTS,
+                     "ghcr.io/dahokeypokey/psl:beta", True, id="beta"),
+        pytest.param("refs/heads/main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, DIGESTS,
+                     "ghcr.io/dahokeypokey/psl:latest", True, id="main"),
+        # A wrong or compromised checker output cannot move another channel or repository.
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, DIGESTS,
+                     "ghcr.io/dahokeypokey/psl:nightly", True, id="checker-claims-latest"),
+        pytest.param("refs/heads/nightly", "ghcr.io/someone-else/psl:nightly", CHECKED_ID, DIGESTS,
+                     "ghcr.io/dahokeypokey/psl:nightly", True,
+                     id="checker-claims-other-repository"),
+        pytest.param("refs/heads/feature/x", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, DIGESTS,
+                     None, False, id="other-ref"),
+        pytest.param("refs/heads/Main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, DIGESTS,
+                     None, False, id="ref-case-differs"),
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", "sha256:" + "c" * 64, DIGESTS,
+                     None, False, id="other-image"),
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID,
+                     "ghcr.io/dahokeypokey/psl@sha256:short", "ghcr.io/dahokeypokey/psl:nightly", False,
+                     id="invalid-digest"),
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, "",
+                     "ghcr.io/dahokeypokey/psl:nightly", False, id="no-digest"),
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, "fail",
+                     "ghcr.io/dahokeypokey/psl:nightly", False, id="digest-inspect-fails"),
     ],
 )
-def test_image_publication_pushes_only_the_checked_image_and_reports_its_digest(
-    tmp_path: Path, loaded_id: str, repo_digests: str, pushes: int, published: bool
+def test_image_publication_pushes_only_the_checked_image_to_its_channel_tag(
+    tmp_path: Path,
+    ref: str,
+    claimed_tag: str,
+    loaded_id: str,
+    repo_digests: str,
+    pushed: str | None,
+    published: bool,
 ) -> None:
     publication = _workflow_job(_workflow_text("image.yml"), "docker-image")
-    step = _workflow_step(publication, "Push the checked image and report its digest")
-    assert "          CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}\n" in step
-    script = _step_script(publication, "Push the checked image and report its digest")
-    # Stands in for docker: inspect answers the loaded image's ID or repo digests; push is logged.
+    # Stands in for docker: load works, tag and push are logged, inspect answers the loaded image's
+    # ID or its repo digests; "fail" prints a digest and still fails, as a broken inspect can.
     fake_docker = (
         "docker() {\n"
         '  case "$1" in\n'
-        '    image) if [[ "$4" == *RepoDigests* ]]; then printf "%s\\n" "$FAKE_REPO_DIGESTS"; '
-        'else printf "%s\\n" "$FAKE_IMAGE_ID"; fi ;;\n'
+        "    load) ;;\n"
+        '    tag) printf "%s\\n" "$3" >> "$TAG_LOG" ;;\n'
+        '    image) if [[ "$4" != *RepoDigests* ]]; then printf "%s\\n" "$FAKE_IMAGE_ID"\n'
+        '      elif [ "$FAKE_REPO_DIGESTS" = fail ]; then printf "%s\\n" "$DIGESTS"; return 1\n'
+        '      else printf "%s\\n" "$FAKE_REPO_DIGESTS"; fi ;;\n'
         '    push) printf "%s\\n" "$2" >> "$PUSH_LOG" ;;\n'
         "    *) return 1 ;;\n"
         "  esac\n"
         "}\n"
     )
     bash = shutil.which("bash")
-    assert bash, "bash runs the publish step in CI"
-    push_log = tmp_path / "pushes"
-    summary = tmp_path / "step-summary"
+    assert bash, "bash runs the publish steps in CI"
+    tag_log, push_log = tmp_path / "tags", tmp_path / "pushes"
+    github_output, summary = tmp_path / "github-output", tmp_path / "step-summary"
+    runner_env = {
+        "PATH": os.environ["PATH"],
+        "GITHUB_REF": ref,
+        "IMAGE_NAME": "ghcr.io/dahokeypokey/psl",
+        "RUNNER_TEMP": tmp_path.as_posix(),
+        "GITHUB_OUTPUT": github_output.as_posix(),
+        "GITHUB_STEP_SUMMARY": summary.as_posix(),
+        "FAKE_IMAGE_ID": loaded_id,
+        "FAKE_REPO_DIGESTS": repo_digests,
+        "DIGESTS": DIGESTS,
+        "TAG_LOG": tag_log.as_posix(),
+        "PUSH_LOG": push_log.as_posix(),
+    }
+    # What image-checks hands over, including a tag claim in case any step still reads one.
+    expressions = {"needs.image-checks.outputs.image-id": CHECKED_ID, "needs.image-checks.outputs.tag": claimed_tag}
 
-    result = subprocess.run(
-        [bash, "-c", fake_docker + script],
-        env={
-            "PATH": os.environ["PATH"],
-            "CHECKED_ID": CHECKED_ID,
-            "IMAGE_NAME": "ghcr.io/dahokeypokey/psl",
-            "IMAGE_TAG": "ghcr.io/dahokeypokey/psl:nightly",
-            "GITHUB_STEP_SUMMARY": summary.as_posix(),
-            "FAKE_IMAGE_ID": loaded_id,
-            "FAKE_REPO_DIGESTS": repo_digests,
-            "PUSH_LOG": push_log.as_posix(),
-        },
-        capture_output=True,
-        text=True,
-    )
+    def run_step(name: str) -> subprocess.CompletedProcess[str]:
+        env = runner_env | _step_env(publication, name, expressions)
+        script = _step_script(publication, name)
+        return subprocess.run([bash, "-c", fake_docker + script], env=env, capture_output=True, text=True)
 
-    logged = push_log.read_text(encoding="utf-8").splitlines() if push_log.exists() else []
-    assert logged == ["ghcr.io/dahokeypokey/psl:nightly"] * pushes
-    assert (result.returncode == 0) == published, result.stdout + result.stderr
+    load = run_step("Load the checked image")
+    outputs = github_output.read_text(encoding="utf-8").splitlines() if github_output.exists() else []
+    expressions |= {f"steps.load.outputs.{key}": value for key, _, value in (line.partition("=") for line in outputs)}
+    # As in Actions, the push step runs only after the load step succeeds.
+    push = run_step("Push the checked image and report its digest") if load.returncode == 0 else None
+    output = load.stdout + load.stderr + (push.stdout + push.stderr if push else "")
+
+    def logged(log: Path) -> list[str]:
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+    assert logged(push_log) == ([pushed] if pushed else []), output
+    assert set(logged(tag_log)) <= {pushed}, output
+    assert (push is not None and push.returncode == 0) == published, output
     if published:
         report = summary.read_text(encoding="utf-8")
+        assert f"- Tag: `{pushed}`" in report
         assert f"- Checked image ID: `{CHECKED_ID}`" in report
         assert f"- Immutable reference: `ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}`" in report
     else:
         # A failed run writes no success summary; after a push, it says the tag may have moved.
         assert not summary.exists()
-        assert ("may already have moved" in result.stdout) == (pushes == 1)
+        assert ("may already have moved" in output) == (pushed is not None), output
 
 
 def test_image_run_migrates_inside_the_image_before_it_waits_for_ready() -> None:

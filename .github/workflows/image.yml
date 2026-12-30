@@ -38,7 +38,6 @@ jobs:
       contents: read
     outputs:
       image-id: ${{ steps.save.outputs.image-id }}
-      tag: ${{ steps.metadata.outputs.tags }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -477,14 +476,26 @@ jobs:
           path: ${{ runner.temp }}/checked-image
 
       - name: Load the checked image
+        id: load
         if: steps.tip.outputs.stale != 'true'
         shell: bash
         env:
-          IMAGE_TAG: ${{ needs.image-checks.outputs.tag }}
+          CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}
         run: |
           set -euo pipefail
+          # The publisher picks its one tag from the exact ref, never from another job's output.
+          case "$GITHUB_REF" in
+            refs/heads/nightly) image_tag="${IMAGE_NAME}:nightly" ;;
+            refs/heads/beta) image_tag="${IMAGE_NAME}:beta" ;;
+            refs/heads/main) image_tag="${IMAGE_NAME}:latest" ;;
+            *) exit 1 ;;
+          esac
           docker load --input "$RUNNER_TEMP/checked-image/psl-image.tar"
-          docker tag psl-runtime-validation:ci "$IMAGE_TAG"
+          # Push only the image image-checks checked: the loaded image must carry its ID.
+          test -n "$CHECKED_ID"
+          test "$(docker image inspect --format '{{.Id}}' psl-runtime-validation:ci)" = "$CHECKED_ID"
+          docker tag psl-runtime-validation:ci "$image_tag"
+          echo "tag=$image_tag" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         if: steps.tip.outputs.stale != 'true'
@@ -499,14 +510,12 @@ jobs:
         shell: bash
         env:
           CHECKED_ID: ${{ needs.image-checks.outputs.image-id }}
-          IMAGE_TAG: ${{ needs.image-checks.outputs.tag }}
+          IMAGE_TAG: ${{ steps.load.outputs.tag }}
         run: |
           set -euo pipefail
-          # Push only the image image-checks checked: the loaded image must carry its ID.
-          test -n "$CHECKED_ID"
-          test "$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")" = "$CHECKED_ID"
           docker push "$IMAGE_TAG"
-          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE_TAG" | sed -n "s|^${IMAGE_NAME}@||p")"
+          # A failed inspect counts as an unreadable digest, so it gets the warning below.
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE_TAG" | sed -n "s|^${IMAGE_NAME}@||p")" || digest=""
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::${IMAGE_TAG} was pushed, but its digest could not be read, so the tag may already have moved. Check the remote digest before you retry."
             exit 1
