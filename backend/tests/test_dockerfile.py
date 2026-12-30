@@ -908,6 +908,8 @@ NEWER_SHA = "2" * 40
         # A failed or empty lookup must stop the run, not read as "current" or "stale".
         pytest.param("refs/heads/nightly", "fail", False, "", id="lookup-fails"),
         pytest.param("refs/heads/nightly", "none", False, "", id="lookup-empty"),
+        # The matching row arrives before the failure, so only pipefail stops this one.
+        pytest.param("refs/heads/nightly", "partial", False, "", id="lookup-answers-then-fails"),
     ],
 )
 def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
@@ -915,13 +917,15 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
 ) -> None:
     script = _step_script(_workflow_job(_workflow_text("image.yml"), job), step)
     # Stands in for the public remote, asked without a credential: ls-remote prints the branch
-    # tip for the ref it was asked about, fails ("fail"), or answers nothing ("none").
+    # tip for the ref it was asked about, fails ("fail"), answers nothing ("none"), or prints the
+    # current tip's row and then fails ("partial").
     fake_git = (
         "git() {\n"
         '  [ "$3" = "https://github.com/DaHokeyPokey/PSL.git" ] || return 2\n'
         '  case "$REMOTE_TIP" in\n'
         "    fail) return 128 ;;\n"
         "    none) return 0 ;;\n"
+        '    partial) printf "%s\\t%s\\n" "$GITHUB_SHA" "$4"; return 128 ;;\n'
         '    *) printf "%s\\t%s\\n" "$REMOTE_TIP" "$4" ;;\n'
         "  esac\n"
         "}\n"
@@ -959,32 +963,35 @@ DIGESTS = f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}"
 
 
 @pytest.mark.parametrize(
-    ("ref", "claimed_tag", "loaded_id", "repo_digests", "pushed", "published"),
+    ("ref", "claimed_tag", "checked_id", "loaded_id", "repo_digests", "pushed", "published"),
     [
-        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:nightly", True, id="nightly"),
-        pytest.param("refs/heads/beta", "ghcr.io/dahokeypokey/psl:beta", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/beta", "ghcr.io/dahokeypokey/psl:beta", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:beta", True, id="beta"),
-        pytest.param("refs/heads/main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:latest", True, id="main"),
         # A wrong or compromised checker output cannot move another channel or repository.
-        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:nightly", True, id="checker-claims-latest"),
-        pytest.param("refs/heads/nightly", "ghcr.io/someone-else/psl:nightly", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/nightly", "ghcr.io/someone-else/psl:nightly", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:nightly", True,
                      id="checker-claims-other-repository"),
-        pytest.param("refs/heads/feature/x", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/feature/x", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, CHECKED_ID, DIGESTS,
                      None, False, id="other-ref"),
-        pytest.param("refs/heads/Main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, DIGESTS,
+        pytest.param("refs/heads/Main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, CHECKED_ID, DIGESTS,
                      None, False, id="ref-case-differs"),
-        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", "sha256:" + "c" * 64, DIGESTS,
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, "sha256:" + "c" * 64, DIGESTS,
                      None, False, id="other-image"),
-        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID,
+        # No checked ID; the inspect answers nothing either, so only the empty-ID guard stops it.
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", "", "", DIGESTS,
+                     None, False, id="no-checked-id"),
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, CHECKED_ID,
                      "ghcr.io/dahokeypokey/psl@sha256:short", "ghcr.io/dahokeypokey/psl:nightly", False,
                      id="invalid-digest"),
-        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, "",
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, CHECKED_ID, "",
                      "ghcr.io/dahokeypokey/psl:nightly", False, id="no-digest"),
-        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, "fail",
+        pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, CHECKED_ID, "fail",
                      "ghcr.io/dahokeypokey/psl:nightly", False, id="digest-inspect-fails"),
     ],
 )
@@ -992,6 +999,7 @@ def test_image_publication_pushes_only_the_checked_image_to_its_channel_tag(
     tmp_path: Path,
     ref: str,
     claimed_tag: str,
+    checked_id: str,
     loaded_id: str,
     repo_digests: str,
     pushed: str | None,
@@ -1031,7 +1039,7 @@ def test_image_publication_pushes_only_the_checked_image_to_its_channel_tag(
         "PUSH_LOG": push_log.as_posix(),
     }
     # What image-checks hands over, including a tag claim in case any step still reads one.
-    expressions = {"needs.image-checks.outputs.image-id": CHECKED_ID, "needs.image-checks.outputs.tag": claimed_tag}
+    expressions = {"needs.image-checks.outputs.image-id": checked_id, "needs.image-checks.outputs.tag": claimed_tag}
 
     def run_step(name: str) -> subprocess.CompletedProcess[str]:
         env = runner_env | _step_env(publication, name, expressions)
@@ -1049,7 +1057,7 @@ def test_image_publication_pushes_only_the_checked_image_to_its_channel_tag(
         return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
     assert logged(push_log) == ([pushed] if pushed else []), output
-    assert set(logged(tag_log)) <= {pushed}, output
+    assert logged(tag_log) == ([pushed] if pushed else []), output
     assert (push is not None and push.returncode == 0) == published, output
     if published:
         report = summary.read_text(encoding="utf-8")
