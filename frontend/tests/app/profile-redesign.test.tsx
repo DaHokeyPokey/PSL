@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type NavigateFunction, useLocation, useNavigate } from "react-router-dom";
@@ -1552,5 +1552,164 @@ describe("Profile after the third mockup check (#707, round 3)", () => {
     const heading = within(first).getByRole("article", { name: "Message" }).querySelector("h3");
     expect(css(heading, "display", PHONE_VIEWPORT)).toBe("none");
     expect(css(heading, "display")).toBeUndefined();
+  });
+});
+
+// PR #891's first review (AID-919): answers that land late, and deleted decks that share a name.
+describe("Profile after the first review (#707, PR #891)", () => {
+  const messages = () => within(screen.getByRole("list", { name: "Messages" })).getAllByRole("button");
+  const showing = (name: RegExp) =>
+    within(screen.getByRole("group", { name: "Messages shown" })).getByRole("button", { name });
+
+  it("keeps the message picked while an earlier one's read was out, and its rules link stays put", async () => {
+    const rules = {
+      ...notice(1, "unread"),
+      type: "season_rules_updated",
+      title: "Rules updated",
+      resource_type: "season",
+      resource_id: "season-4"
+    };
+    const invite = {
+      ...notice(2, "unread"),
+      type: "season_invite",
+      title: "Season invite: Season 5",
+      resource_type: "season_invite",
+      resource_id: "invite-2",
+      invite_actionable: true,
+      season_name: "Season 5"
+    };
+    const server = profileServer({ notifications: [rules, invite] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    server.holdReads = true;
+    await user.click(messages()[0]);
+    await user.click(screen.getByRole("button", { name: /You're invited to Season 5/ }));
+    await act(async () => {
+      server.release();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+
+    const picked = screen.getByRole("button", { name: /You're invited to Season 5/ });
+    expect(picked.getAttribute("aria-current")).toBe("true");
+    expect(within(screen.getByRole("article", { name: "Message" })).getByRole("button", { name: "Accept invite" })).toBeTruthy();
+    expect(currentPath).toBe("/profile?tab=notifications");
+  });
+
+  it("drops a read message from Unread when the view changes while its read is out", async () => {
+    const server = profileServer({ notifications: [notice(1, "unread"), notice(2, "unread")] });
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    await user.click(showing(/^All/));
+    await waitFor(() => expect(showing(/^All/).getAttribute("aria-pressed")).toBe("true"));
+    server.holdReads = true;
+    await user.click(messages()[0]);
+    await user.click(showing(/^Unread/));
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    await act(async () => {
+      server.release();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+    server.holdReads = false;
+
+    // Once the other message is picked, the read one is no longer drawn: Unread shows only the picked one.
+    await user.click(messages()[1]);
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    expect(messages()[0].getAttribute("aria-current")).toBe("true");
+  });
+
+  it("keeps the count a read refreshed when an older count answers last", async () => {
+    let answerFirstCount: (count: string) => void = () => undefined;
+    vi.mocked(loadProfileUnreadBadge)
+      .mockImplementationOnce(() => new Promise<string>((resolve) => (answerFirstCount = resolve)))
+      .mockResolvedValue("");
+    globalThis.fetch = profileServer({ notifications: [notice(1, "unread")] }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const tabs = await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(tabs.querySelector(".psl-home-badge")?.textContent).toContain("1"));
+    await user.click(messages()[0]);
+    await waitFor(() => expect(loadProfileUnreadBadge).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(tabs.querySelector(".psl-home-badge")).toBeNull());
+
+    await act(async () => {
+      answerFirstCount("1");
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+    expect(tabs.querySelector(".psl-home-badge")).toBeNull();
+  });
+
+  it("starts no count after logout when the first page answers (D-222)", async () => {
+    const server = profileServer({ notifications: [notice(1, "unread")] });
+    server.holdLists = true;
+    globalThis.fetch = server.fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const listRequests = () =>
+      server.fetch.mock.calls.filter(([input]) => String(input).startsWith("/api/v1/seasons/notifications")).length;
+
+    await openedProfile("/profile?tab=notifications");
+    await waitFor(() => expect(listRequests()).toBe(1));
+    vi.mocked(loadProfileUnreadBadge).mockClear();
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
+    await screen.findByRole("button", { name: "Log in" });
+
+    await act(async () => {
+      server.release();
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    });
+    expect(loadProfileUnreadBadge).not.toHaveBeenCalled();
+    expect(listRequests()).toBe(1);
+  });
+
+  // Two decks deleted after play, both called Burn: the server keeps their records apart (dashboard.py).
+  const BURNS = [
+    deckRecord(null, 3, "Burn", 2, 0, "2026-10-24T20:00:00Z", [
+      deckMatch("match-31", 1, "Crusher", true, [2, 0], "2026-10-24T20:00:00Z")
+    ]),
+    deckRecord(null, 3, "Burn", 0, 1, "2026-09-12T20:00:00Z", [
+      deckMatch("match-32", 2, "Data", false, [1, 2], "2026-09-12T20:00:00Z")
+    ])
+  ];
+
+  it("opens each of two deleted decks with one name on its own, after a sort too", async () => {
+    globalThis.fetch = profileServer({ decks: BURNS }).fetch as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openedProfile("/profile?tab=decks");
+    const table = await screen.findByRole("table", { name: "Season decks" });
+    const toggles = () => within(table).getAllByRole("button", { name: "Matches with Burn" });
+    await user.click(toggles()[0]);
+    expect(toggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["true", "false"]);
+    expect(within(table).getByRole("link", { name: "Match details: Week 1 vs Crusher" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Sort direction: descending" }));
+    expect(toggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["false", "true"]);
+    await user.click(toggles()[0]);
+    expect(toggles().map((toggle) => toggle.getAttribute("aria-expanded"))).toEqual(["true", "true"]);
+    expect(within(table).getByRole("link", { name: "Match details: Week 2 vs Data" })).toBeTruthy();
+  });
+
+  it("lists two deleted decks with one name as two decks used in their season", async () => {
+    const server = profileServer();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === "/api/v1/profile/me/seasons/season-3"
+        ? jsonResponse({ season: { ...seasonDetail(3).season, decks_used: BURNS } })
+        : server.fetch(input, init)
+    ) as unknown as typeof fetch;
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => consoleError.mockRestore());
+
+    await openedProfile("/profile?tab=season&season=season-3");
+    const used = (await screen.findByText("Decks used")).nextElementSibling;
+
+    await waitFor(() => expect(used?.querySelectorAll(".psl-profile-deck-mini")).toHaveLength(2));
+    expect(consoleError.mock.calls.some((call) => call.join(" ").includes("same key"))).toBe(false);
   });
 });

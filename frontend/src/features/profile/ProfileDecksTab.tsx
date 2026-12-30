@@ -6,7 +6,7 @@ import { ApiClientError } from "../../api/client";
 import { loadProfileSeasonDecks, type ProfileDeckRecord } from "../../api/profile";
 import { formatMatchMoment } from "../../app/formatTime";
 import { DeckMatchesPanel } from "./DeckMatchesPanel";
-import { DeckCover, NO_VALUE, ProfileEmpty } from "./ProfileDashboardPanels";
+import { DeckCover, deckRecordKey, NO_VALUE, ProfileEmpty } from "./ProfileDashboardPanels";
 
 type DeckSort = "lastPlayed" | "matches" | "record" | "winRate";
 const SORT_OPTIONS: readonly { label: string; value: DeckSort }[] = [
@@ -116,8 +116,8 @@ export function ProfileDecksTab({
     })
     .map(({ deck }) => deck);
   const directionLabel = `Sort direction: ${isAscending ? "ascending" : "descending"}`;
-  const rowKey = (deck: ProfileDeckRecord) => deck.deckId ?? `${deck.seasonId}:${deck.name}`;
-  const isOpen = (deck: ProfileDeckRecord) => (deck.deckId !== null && deck.deckId === currentDeckId) !== toggled.has(rowKey(deck));
+  const isOpen = (deck: ProfileDeckRecord) =>
+    (deck.deckId !== null && deck.deckId === currentDeckId) !== toggled.has(deckRecordKey(deck));
 
   return (
     <div className="box psl-season-panel">
@@ -209,7 +209,7 @@ export function ProfileDecksTab({
               </thead>
               <tbody>
                 {shown.map((deck) => {
-                  const key = rowKey(deck);
+                  const key = deckRecordKey(deck);
                   const open = isOpen(deck);
                   const isCurrentDeck = deck.deckId !== null && deck.deckId === currentDeckId;
                   return (

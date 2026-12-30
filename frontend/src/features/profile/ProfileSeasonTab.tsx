@@ -21,6 +21,7 @@ import { ResultDeckCurrentName } from "../results/ResultDeckName";
 import { formatScheduleWeekLabel } from "../schedule/ScheduleWeekTable";
 import {
   DeckCover,
+  deckRecordKey,
   deckRecordLine,
   NO_VALUE,
   ProfileEmpty,
@@ -481,7 +482,7 @@ function FinishedSeasonPanel({
               <span className="psl-profile-muted">No season deck has a counted match.</span>
             ) : (
               season.decksUsed.map((deck) => (
-                <span className="psl-profile-deck-mini" key={deck.deckId ?? deck.name}>
+                <span className="psl-profile-deck-mini" key={deckRecordKey(deck)}>
                   <DeckCover card={deck.representativeCard} />
                   <span>
                     <b>{deck.name}</b>

@@ -166,6 +166,8 @@ export function ProfilePage() {
   const readNotificationIdsRef = useRef(new Set<string>());
   // The list now open, "notifications:unread"; null on another tab, so coming back opens a new one.
   const openNotificationListRef = useRef<string | null>(null);
+  // The message picked now, so a read that answers after another pick leaves that one shown (#707).
+  const selectedNotificationIdRef = useRef<string | null>(null);
   useEffect(() => {
     const listKey =
       session.status === "authenticated" && activeTab === "notifications" ? `notifications:${notificationStatus}` : null;
@@ -185,14 +187,19 @@ export function ProfilePage() {
     userId: null
   });
   const unreadCount = unreadBadge.userId === sessionUserId ? unreadBadge.count : "";
+  // Counts are numbered as they are asked for, and one shows only if it was asked for after the one shown: an older
+  // answer that lands last is dropped. A read drops every count asked for before it.
+  const unreadCountRequestsRef = useRef({ shown: 0, started: 0 });
   useEffect(() => {
     if (!sessionUserId) {
       return undefined;
     }
     let isCurrent = true;
+    const request = ++unreadCountRequestsRef.current.started;
     void loadProfileUnreadBadge()
       .then((count) => {
-        if (isCurrent) {
+        if (isCurrent && request > unreadCountRequestsRef.current.shown) {
+          unreadCountRequestsRef.current.shown = request;
           setUnreadBadgeState({ count, userId: sessionUserId });
         }
       })
@@ -299,8 +306,11 @@ export function ProfilePage() {
     return sessionUserId !== null && liveUserIdRef.current === sessionUserId;
   }
 
-  function setUnreadBadge(count: string) {
-    setUnreadBadgeState({ count, userId: sessionUserId });
+  function showUnreadCount(request: number, count: string) {
+    if (request > unreadCountRequestsRef.current.shown) {
+      unreadCountRequestsRef.current.shown = request;
+      setUnreadBadgeState({ count, userId: sessionUserId });
+    }
   }
 
   function syncSessionUser(updatedProfile: ProfileDetail) {
@@ -349,20 +359,21 @@ export function ProfilePage() {
     setIsLoadingNotifications(true);
     loadMoreNotificationsRef.current = null;
     setIsLoadingMoreNotifications(false);
+    const countRequest = status === "unread" ? ++unreadCountRequestsRef.current.started : 0;
     try {
       const response = await listNotifications({ status });
       if (!isCurrentList()) {
         return;
       }
       // The All view keeps read messages, without the dot (#697).
-      setNotifications(
+      const items =
         status === "unread"
           ? response.items.filter((item) => !readNotificationIdsRef.current.has(item.id))
-          : response.items
-      );
+          : response.items;
+      setNotifications(items);
       setHasMoreNotifications(response.pagination.hasMore);
       if (status === "unread") {
-        setUnreadBadge(unreadBadgeCount(response.items, response.pagination.hasMore));
+        showUnreadCount(countRequest, unreadBadgeCount(items, response.pagination.hasMore));
       }
     } catch (caught) {
       if (isCurrentList()) {
@@ -420,6 +431,7 @@ export function ProfilePage() {
     if (index >= 0) {
       setSelectedNotificationIndex(index);
     }
+    selectedNotificationIdRef.current = notification.id;
     setSelectedNotification(notification);
     setSelectedInviteActionStatus(null);
     setNotificationError(null);
@@ -433,7 +445,12 @@ export function ProfilePage() {
       showSuccess("Notification marked as read.");
     }
 
-    if (notification.type === "season_rules_updated" && notification.seasonId) {
+    // Not once another message is picked while its read was out.
+    if (
+      notification.type === "season_rules_updated" &&
+      notification.seasonId &&
+      selectedNotificationIdRef.current === notification.id
+    ) {
       navigate(`/seasons/${encodeURIComponent(notification.seasonId)}?rules=open`);
     }
   }
@@ -448,18 +465,23 @@ export function ProfilePage() {
       const readNotification = await markNotificationRead(notification.id);
       readNotificationIdsRef.current.add(notification.id);
       const read = { ...notification, readAt: readNotification.readAt, status: readNotification.status };
+      // The view open now, Unread or All, which may have changed while the read was out (#707).
       setNotifications((current) =>
-        notificationStatus === "unread"
+        openNotificationListRef.current === "notifications:unread"
           ? current.filter((item) => item.id !== notification.id)
           : current.map((item) => (item.id === notification.id ? read : item))
       );
-      setSelectedNotification(read);
+      if (selectedNotificationIdRef.current === notification.id) {
+        setSelectedNotification(read);
+      }
       // The tab's count follows, unless the player signed out meanwhile (D-222).
+      unreadCountRequestsRef.current.shown = unreadCountRequestsRef.current.started;
       if (isSaveStillCurrent()) {
+        const request = ++unreadCountRequestsRef.current.started;
         void loadProfileUnreadBadge()
           .then((count) => {
             if (isSaveStillCurrent()) {
-              setUnreadBadge(count);
+              showUnreadCount(request, count);
             }
           })
           .catch(() => undefined);
@@ -537,6 +559,14 @@ export function ProfilePage() {
       setSelectedInviteActionStatus(status);
       if (action === "accept") {
         refreshMenuProfile();
+        // The Season tab and the Dashboard show the season joined too (#707). A profile edit keeps its draft.
+        void loadProfile()
+          .then((loadedProfile) => {
+            if (isSaveStillCurrent()) {
+              setProfile(loadedProfile);
+            }
+          })
+          .catch(() => undefined);
       }
       // Answered, it is closed even if the read below fails, so a reselect retries the read, not the answer.
       const answered = { ...notification, inviteClosed: true };

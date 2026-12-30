@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import type { SeasonDeckStats } from "../../api/decks";
 import type {
   ProfileCurrentSeason,
+  ProfileDeckRecord,
   ProfileDeckSpotlight,
   ProfileDetail,
   ProfileLeagueInsights,
@@ -465,6 +466,12 @@ export function DeckCover({
   ) : (
     <span className={`${className} is-empty`}>No representative art</span>
   );
+}
+
+// One deck record's own key. A deleted deck has no id, and two deleted ones can share a season and a name, so it goes
+// by one of its matches, which no other record holds (#707).
+export function deckRecordKey(deck: ProfileDeckRecord): string {
+  return deck.deckId ?? deck.matches[0]?.matchId ?? `${deck.seasonId}:${deck.name}`;
 }
 
 export function DashboardDeckSpotlightPanel({

@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 
 import { AppShell, SEASON_LINK_STORAGE_KEY } from "../../src/app/AppShell";
 import { timeZoneName } from "../../src/app/formatTime";
+import { unreadBadgeCount } from "../../src/components/UnreadBadge";
+import { loadProfileUnreadBadge } from "../../src/features/profile/profileUnreadBadge";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import {
   DESKTOP_VIEWPORT,
@@ -2541,6 +2543,13 @@ describe("AppShell", () => {
   it("keeps a notification read across a reopen out of the new list (#641)", async () => {
     const server = unreadNotificationServer(26);
     globalThis.fetch = server.fetch as unknown as typeof fetch;
+    // The tab's count, from the server's unread list as it is when asked.
+    vi.mocked(loadProfileUnreadBadge).mockImplementation(async () =>
+      unreadBadgeCount(server.unread.slice(0, 25), server.unread.length > 25)
+    );
+    onTestFinished(() => {
+      vi.mocked(loadProfileUnreadBadge).mockReset().mockResolvedValue("");
+    });
     const user = userEvent.setup();
 
     renderProfileShell();
@@ -2575,6 +2584,8 @@ describe("AppShell", () => {
     expect(screen.getAllByRole("button", { name: /\bSeason \d+\b/ })).toHaveLength(26);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
     expect(server.pageOffsets).toEqual([0, 0, 24]);
+    // The count the read refreshed, 25 left, not the held page's from before the read (#707).
+    expect(screen.getByRole("tab", { name: "Notifications 25 unread notifications" })).toBeTruthy();
   });
 
   it("keeps an unanswered invite listed after Dashboard and back, and a failed answer keeps it unread (#630)", async () => {
@@ -4713,12 +4724,22 @@ describe("Season link and the user menu's Season entry", () => {
     renderProfileShell();
     await screen.findByRole("heading", { name: "planeswalker" });
     await waitForShellProfile();
+    // A profile edit under way keeps its draft through the reload.
+    await user.click(screen.getByRole("button", { name: "Edit profile" }));
+    await user.clear(screen.getByRole("textbox", { name: "Username" }));
+    await user.type(screen.getByRole("textbox", { name: "Username" }), "spellslinger");
     await user.click(screen.getByRole("tab", { name: /^Notifications/ }));
     await user.click(await screen.findByRole("button", { name: /You're invited to Friday Sealed/ }));
     await user.click(await screen.findByRole("button", { name: "Accept invite" }));
     await confirmStep(user, "Accept invite");
 
     expect(await screen.findByRole("link", { name: "Season: Friday Sealed" })).toBeTruthy();
+    // The Profile shows the season joined too, without a reload (#707).
+    await user.click(screen.getByRole("tab", { name: "Season" }));
+    expect(((await screen.findByRole("combobox", { name: "Season" })) as HTMLSelectElement).value).toBe("season-2");
+    await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+    expect(screen.getByRole("region", { name: "Friday Sealed" })).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Username" }) as HTMLInputElement).value).toBe("spellslinger");
   });
 
   it("drops the Season link once the player removes themselves from the season", async () => {
