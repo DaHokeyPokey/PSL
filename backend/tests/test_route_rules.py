@@ -14,14 +14,18 @@ worked out with the app's own helpers.
 - SEASON_ARCHIVED: an archived season refuses every season write, 422 `season_archived`, or the
   route's own refusal (D-280), but for the written allow list (D-286).
 - SEASON_ENDED: a completed or archived season refuses every Season Pool and Weekly Add write,
-  during catch-up too, commissioner tools included (D-283).
+  during catch-up too, commissioner tools included (D-283); the same request saves while the
+  season is active.
 - SEASON_ROLE: no route opens on the season role alone (D-282). A season commissioner whose
   account lost the Commissioner role, and a player whose account lost the route's key, get 403.
-  COMMISSIONER_READS holds the reads only a commissioner may make.
+  COMMISSIONER_READS holds the reads only a commissioner may make; EXPORT_KEYS checks each key
+  a season deck export needs.
 - PUBLISHED_FIELDS: a settings save can't empty a field publishing needs (AID-930).
 
-A row that fails on today's code is a strict expected failure naming its issue: the fix that
-makes it pass fails the suite until it removes the mark.
+A row that fails on today's code is a strict expected failure naming its issue and the wrong
+answer it gives today (`fails(..., today=...)`). Its xfail takes only that answer
+(KnownDeviation): any other answer, or a refusal that saved something, fails for real, and the
+fix that makes it pass fails the suite until it removes the mark.
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ import asyncio
 import inspect
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -72,6 +76,7 @@ from app.modules.seasons.models import (
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
     SeasonResultSubmissionKind,
+    SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleKind,
     SeasonScheduleParticipant,
@@ -109,27 +114,49 @@ class Answer:
     code: str | None = None  # the error code; None for an answer that isn't an error
 
 
+_SAVED = Answer(200)
+_CREATED = Answer(201)
+_DELETED = Answer(204)
+
+
+class KnownDeviation(Exception):
+    """A marked row saw the wrong answer its issue documents: the only failure its xfail takes.
+    Any other answer, or a refusal that saved something, fails the test for real."""
+
+
 @dataclass(frozen=True)
 class Fails:
-    """A row that fails on today's code: its expected value, and the issue that fixes it."""
+    """A row that fails on today's code: the issue that fixes it, its expected value, and the
+    wrong value it shows today."""
 
     reason: str
     expected: Any
+    today: Any
 
 
-def fails(reason: str, expected: Any) -> Fails:
-    return Fails(reason=reason, expected=expected)
+def fails(reason: str, expected: Any, *, today: Any) -> Fails:
+    return Fails(reason=reason, expected=expected, today=today)
 
 
 def _param(row_id: str, *values: object) -> Any:
-    """A table row as a pytest param; a Fails value runs as a strict xfail naming its issue."""
+    """A table row as a pytest param; a Fails value runs as a strict xfail naming its issue,
+    taking only KnownDeviation, so the fix fails the suite until it removes the mark."""
     marks = [
-        pytest.mark.xfail(strict=True, raises=AssertionError, reason=value.reason)
+        pytest.mark.xfail(strict=True, raises=KnownDeviation, reason=value.reason)
         for value in values
         if isinstance(value, Fails)
     ]
-    plain = [value.expected if isinstance(value, Fails) else value for value in values]
-    return pytest.param(row_id, *plain, id=row_id, marks=marks)
+    return pytest.param(row_id, *values, id=row_id, marks=marks)
+
+
+def _expected(row: object, seen: object) -> Any:
+    """The row's expected value. A marked row that sees its documented wrong value raises
+    KnownDeviation instead."""
+    if isinstance(row, Fails):
+        if seen == row.today:
+            raise KnownDeviation(f"{row.reason}: {seen!r}")
+        return row.expected
+    return row
 
 
 def _rows(table: Mapping[str, object]) -> list[Any]:
@@ -271,6 +298,7 @@ PERMISSION_KEYS: dict[str, AccountCheck | Fails] = {
     "export_season_deck": fails(
         "#931: creates a Profile Deck with only season_decks.write",
         ("profile_decks.write", "season_decks.write"),
+        today=("season_decks.write",),
     ),
     "delete_season_deck": ("season_decks.write",),
     # Schedule
@@ -343,23 +371,23 @@ _INVITE_EXPIRED = Answer(400, "invalid_or_expired_invite")
 SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     # Season decks (D-281: refused, #914); the allow list keeps the read-only ownership check
     # and the export, how a player keeps a deck after the season (D-286).
-    "create_season_deck": fails("#914: creates a season deck", _ARCHIVED),
-    "reorder_season_decks": fails("#914: reorders the season decks", _ARCHIVED),
+    "create_season_deck": fails("#914: creates a season deck", _ARCHIVED, today=_CREATED),
+    "reorder_season_decks": fails("#914: reorders the season decks", _ARCHIVED, today=_SAVED),
     "check_season_deck_ownership": Answer(200),
-    "save_season_deck_cards": fails("#914: saves a season deck's cards", _ARCHIVED),
-    "update_season_deck": fails("#914: renames a season deck", _ARCHIVED),
-    "copy_season_deck": fails("#914: copies a season deck", _ARCHIVED),
+    "save_season_deck_cards": fails("#914: saves a season deck's cards", _ARCHIVED, today=_SAVED),
+    "update_season_deck": fails("#914: renames a season deck", _ARCHIVED, today=_SAVED),
+    "copy_season_deck": fails("#914: copies a season deck", _ARCHIVED, today=_CREATED),
     "export_season_deck": Answer(201),
-    "delete_season_deck": fails("#914: deletes a season deck", _ARCHIVED),
+    "delete_season_deck": fails("#914: deletes a season deck", _ARCHIVED, today=_DELETED),
     # Schedule (D-281 for the draft schedule writes)
-    "replace_draft_schedule": fails("#914: replaces the draft schedule", _ARCHIVED),
-    "generate_draft_schedule": fails("#914: generates a draft schedule", _ARCHIVED),
-    "shuffle_draft_schedule": fails("#914: shuffles the draft schedule", _ARCHIVED),
-    "publish_schedule": fails("#914: publishes a draft schedule", _ARCHIVED),
+    "replace_draft_schedule": fails("#914: replaces the draft schedule", _ARCHIVED, today=_SAVED),
+    "generate_draft_schedule": fails("#914: generates a draft schedule", _ARCHIVED, today=_CREATED),
+    "shuffle_draft_schedule": fails("#914: shuffles the draft schedule", _ARCHIVED, today=_CREATED),
+    "publish_schedule": fails("#914: publishes a draft schedule", _ARCHIVED, today=_SAVED),
     # Its own refusal (D-280): an archived season's rounds are all past.
     "edit_published_match": Answer(422, "published_match_edit_blocked"),
-    "set_main_table_match": fails("#914: marks a main table match", _ARCHIVED),
-    "set_agreed_match_time": fails("#914: saves an agreed match time", _ARCHIVED),
+    "set_main_table_match": fails("#914: marks a main table match", _ARCHIVED, today=_SAVED),
+    "set_agreed_match_time": fails("#914: saves an agreed match time", _ARCHIVED, today=_SAVED),
     # Results
     "submit_match_result": _ARCHIVED,
     "edit_match_result": _ARCHIVED,
@@ -373,7 +401,7 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     # Playoffs
     "generate_playoff_bracket": _PLAYOFFS_ARCHIVED,
     "adjust_draft_playoff_seeds": fails(
-        "#914: reorders the draft playoff seeds", _PLAYOFFS_ARCHIVED
+        "#914: reorders the draft playoff seeds", _PLAYOFFS_ARCHIVED, today=_SAVED
     ),
     "publish_playoff_bracket": _PLAYOFFS_ARCHIVED,
     "finalize_playoff_bracket": _PLAYOFFS_ARCHIVED,
@@ -391,7 +419,7 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     "send_season_invite": _JOINING_CLOSED,
     # Invites end when the season starts (D-285): a leftover invite can't be cancelled.
     "cancel_season_invite": fails(
-        "#953: cancels a leftover invite", Answer(409, "invite_not_pending")
+        "#953: cancels a leftover invite", Answer(409, "invite_not_pending"), today=_SAVED
     ),
     # Season Pool and Weekly Add
     "update_card_pool_entry": _ARCHIVED,
@@ -405,10 +433,12 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     # (D-285).
     "lookup_season_invite": Answer(200),
     "accept_season_invite": _JOINING_CLOSED,
-    "decline_season_invite": fails("#953: declines a leftover invite", _INVITE_EXPIRED),
+    "decline_season_invite": fails(
+        "#953: declines a leftover invite", _INVITE_EXPIRED, today=_SAVED
+    ),
     "accept_current_user_season_invite": _JOINING_CLOSED,
     "decline_current_user_season_invite": fails(
-        "#953: declines a leftover invite", _INVITE_EXPIRED
+        "#953: declines a leftover invite", _INVITE_EXPIRED, today=_SAVED
     ),
     "mark_notification_read": Answer(200),
     "archive_notification": Answer(200),
@@ -419,7 +449,9 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
 
 @dataclass(frozen=True)
 class Ended:
-    """The answer on a completed or archived season, outside catch-up and during it."""
+    """The answer on a completed or archived season, outside catch-up and during it. The same
+    request saves on an active season (`_ended_rows`), so only the ended status refuses it: the
+    Weekly Add goes to A's reopened week 2, which no ordinary week lock closes."""
 
     outside_catch_up: Answer | Fails
     during_catch_up: Answer | Fails
@@ -432,7 +464,8 @@ SEASON_ENDED: dict[str, Ended] = {
     "update_card_pool_entry": Ended(_POOL_ENDED, _POOL_ENDED),
     "change_card_pool_finish": Ended(_POOL_ENDED, _POOL_ENDED),
     "upsert_weekly_submission": Ended(
-        _INTAKE_CLOSED, fails("#919: a Weekly Add saves during catch-up", _INTAKE_CLOSED)
+        _INTAKE_CLOSED,
+        fails("#919: a Weekly Add saves during catch-up", _INTAKE_CLOSED, today=_SAVED),
     ),
     "record_commissioner_weekly_adjustment": Ended(_POOL_ENDED, _POOL_ENDED),
     "reopen_weekly_add_week": Ended(_POOL_ENDED, _POOL_ENDED),
@@ -493,10 +526,10 @@ SEASON_ROLE: dict[str, str | Fails] = {
     "withdraw_match_result": PLAYER,
     "confirm_match_result": PLAYER,
     "dispute_match_result": PLAYER,
-    "resolve_match_result": fails("#902: decides a disputed result", COMMISSIONER),
-    "reset_match_result": fails("#902: resets a result", COMMISSIONER),
-    "forfeit_match": fails("#902: forfeits a match", COMMISSIONER),
-    "cancel_match": fails("#902: cancels a match", COMMISSIONER),
+    "resolve_match_result": fails("#902: decides a disputed result", COMMISSIONER, today=_SAVED),
+    "reset_match_result": fails("#902: resets a result", COMMISSIONER, today=_SAVED),
+    "forfeit_match": fails("#902: forfeits a match", COMMISSIONER, today=_SAVED),
+    "cancel_match": fails("#902: cancels a match", COMMISSIONER, today=_SAVED),
     # Playoffs
     "generate_playoff_bracket": COMMISSIONER,
     "adjust_draft_playoff_seeds": COMMISSIONER,
@@ -516,14 +549,20 @@ SEASON_ROLE: dict[str, str | Fails] = {
     "send_season_invite": COMMISSIONER,
     "cancel_season_invite": COMMISSIONER,
     # Season Pool and Weekly Add: a player's own pool, or a commissioner's tools
-    "update_card_pool_entry": fails("#902: changes another player's Season Pool", COMMISSIONER),
+    "update_card_pool_entry": fails(
+        "#902: changes another player's Season Pool", COMMISSIONER, today=_SAVED
+    ),
     "change_card_pool_finish": PLAYER,
     "upsert_weekly_submission": PLAYER,
     "record_commissioner_weekly_adjustment": fails(
-        "#902: records a weekly adjustment", COMMISSIONER
+        "#902: records a weekly adjustment", COMMISSIONER, today=_SAVED
     ),
-    "reopen_weekly_add_week": fails("#902: reopens a player's Weekly Add week", COMMISSIONER),
-    "close_weekly_add_week": fails("#902: closes a player's Weekly Add week", COMMISSIONER),
+    "reopen_weekly_add_week": fails(
+        "#902: reopens a player's Weekly Add week", COMMISSIONER, today=_SAVED
+    ),
+    "close_weekly_add_week": fails(
+        "#902: closes a player's Weekly Add week", COMMISSIONER, today=_SAVED
+    ),
 }
 # Opened by the invite or the notification itself, not by a season role.
 NO_SEASON_ROLE = frozenset(
@@ -535,47 +574,29 @@ NO_SEASON_ROLE = frozenset(
 )  # fmt: skip
 
 
-def _status(response: httpx.Response) -> Any:
-    return response.status_code
-
-
-def _json(response: httpx.Response) -> Any:
-    return response.json()
-
-
-def _items(response: httpx.Response) -> Any:
-    return response.json()["items"]
-
-
-def _management(response: httpx.Response) -> Any:
-    body = response.json()
-    return (
-        body["capabilities"],
-        body["pending_invites"],
-        [row["available_actions"] for row in body["items"]],
-    )
-
-
-def _result_activity(response: httpx.Response) -> Any:
-    return response.json()["playoff_bracket"]["result_activity_started"]
-
-
 def _answer(response: httpx.Response) -> Answer:
     body = response.json() if response.content else None
     error = body.get("error") if isinstance(body, dict) else None
     return Answer(response.status_code, error["code"] if isinstance(error, dict) else None)
 
 
+def _shows(summary: Callable[[Any], object]) -> Callable[[httpx.Response], object]:
+    """An error's Answer, or for a success the part of its data the row compares."""
+    return lambda response: _answer(response) if response.is_error else summary(response.json())
+
+
 @dataclass(frozen=True)
 class Read:
     """A read only a commissioner may make. A season commissioner whose account lost the
-    Commissioner role gets `expected`, what a player of the season gets."""
+    Commissioner role gets `expected`, what a player of the season gets. A marked row's `today`
+    is the season's data they see instead."""
 
     path: Callable[[SimpleNamespace], str]
     expected: object
     see: Callable[[httpx.Response], object] = _answer  # the part of the answer compared
     query: Mapping[str, str] | None = None
-    upcoming: bool = False  # on an upcoming season that still takes invites
+    # ACTIVE: mid-season. SCHEDULED or DRAFT: before the season, its schedule not published.
+    status: SeasonStatus = SeasonStatus.ACTIVE
     published_bracket: bool = False
 
 
@@ -583,7 +604,21 @@ def _season_path(rest: str) -> Callable[[SimpleNamespace], str]:
     return lambda world: f"/seasons/{world.season.id}{rest}"
 
 
-COMMISSIONER_READS: dict[str, Read | Fails] = {
+def _bracket_path(world: SimpleNamespace) -> str:
+    return f"/seasons/{world.season.id}/playoffs/{world.bracket.id}"
+
+
+def _season_name(season: Any) -> object:
+    return season and season["name"]
+
+
+_SEASON = "Season One"  # the _world season's name
+_DECK = "Season Deck"  # A's season deck
+_NO_DECK = Answer(404, "season_deck_not_found")
+_NOT_A_COMMISSIONER = Answer(403, "season_permission_denied")
+_RESULT_ACTIVITY = _shows(lambda body: body["playoff_bracket"]["result_activity_started"])
+
+COMMISSIONER_READS: dict[str, Read] = {
     # Behind a commissioner key already.
     "get_create_season_defaults": Read(lambda world: "/seasons/defaults/create", _ROLE_REFUSED),
     "list_commissioner_draft_seasons": Read(lambda world: "/seasons/drafts", _ROLE_REFUSED),
@@ -593,87 +628,138 @@ COMMISSIONER_READS: dict[str, Read | Fails] = {
     "validate_draft_schedule": Read(_season_path("/schedule/draft/validation"), _ROLE_REFUSED),
     "get_catch_up_status": Read(_season_path("/catch-up"), _ROLE_REFUSED),
     # Open on the season role alone.
-    # A player gets 403 season_vault_permission_denied; #902 may move the check to the key.
-    "list_weekly_add_reopenings": fails(
-        "#902: lists the reopened Weekly Add weeks",
-        Read(_season_path("/card-pool/weekly-reopenings"), 403, _status),
-    ),
-    "get_commissioner_season_focus": fails(
-        "#902: names the season they run",
-        Read(lambda world: "/seasons/commissioner-focus", {"focus": "none", "season": None}, _json),
-    ),
-    "get_commissioner_dashboard": fails(
-        "#902: shows the season's dashboard",
-        Read(
-            lambda world: "/seasons/commissioner/dashboard",
-            {
-                "focus": "none",
-                "season": None,
-                "current_week_label": None,
-                "members": [],
-                "seasons_needing_action": [],
-            },
-            _json,
+    "list_weekly_add_reopenings": Read(
+        _season_path("/card-pool/weekly-reopenings"),
+        fails(
+            "#902: lists the reopened Weekly Add weeks",
+            Answer(403, "season_vault_permission_denied"),
+            today=[("a", 2)],
+        ),
+        _shows(
+            lambda body: [
+                (row["owner"]["username"], row["week_number"])
+                for row in body["weekly_reopenings"]["reopenings"]
+            ]
         ),
     ),
-    "list_commissioner_upcoming_seasons": fails(
-        "#902: lists the upcoming season they run",
-        Read(lambda world: "/seasons/commissioner/upcoming", [], _items, upcoming=True),
+    "get_commissioner_season_focus": Read(
+        lambda world: "/seasons/commissioner-focus",
+        fails("#902: names the season they run", ("none", None), today=("current", _SEASON)),
+        _shows(lambda body: (body["focus"], _season_name(body["season"]))),
     ),
-    "list_season_participants (management)": fails(
-        "#902: offers invites, removals and the pending invites",
-        Read(
-            _season_path("/participants"),
-            (
-                {"can_invite_users": False, "can_remove_participants": False},
-                [],
-                [[], [], []],
+    "get_commissioner_dashboard": Read(
+        lambda world: "/seasons/commissioner/dashboard",
+        fails(
+            "#902: shows the season's dashboard",
+            ("none", None, None, [], []),
+            today=("current", _SEASON, "Week 1", ["a", "b"], []),
+        ),
+        _shows(
+            lambda body: (
+                body["focus"],
+                _season_name(body["season"]),
+                body["current_week_label"],
+                [member["user"]["username"] for member in body["members"]],
+                body["seasons_needing_action"],
+            )
+        ),
+    ),
+    "list_commissioner_upcoming_seasons": Read(
+        lambda world: "/seasons/commissioner/upcoming",
+        fails("#902: lists the upcoming season they run", [], today=[_SEASON]),
+        _shows(lambda body: [item["name"] for item in body["items"]]),
+        status=SeasonStatus.SCHEDULED,
+    ),
+    "list_season_participants (management)": Read(
+        _season_path("/participants"),
+        fails(
+            "#902: offers invites, removals and the pending invites",
+            ({"can_invite_users": False, "can_remove_participants": False}, [], [[], [], []]),
+            today=(
+                {"can_invite_users": True, "can_remove_participants": True},
+                ["x"],
+                [["remove"], ["remove"], []],
             ),
-            _management,
-            upcoming=True,
         ),
-    ),
-    "list_season_decks (another player's)": fails(
-        "#902: lists another player's season decks",
-        Read(
-            lambda world: f"/seasons/{world.season.id}/decks/{world.users['a'].id}",
-            Answer(404, "season_deck_not_found"),
+        _shows(
+            lambda body: (
+                body["capabilities"],
+                [invite["invitee"]["username"] for invite in body["pending_invites"]],
+                [row["available_actions"] for row in body["items"]],
+            )
         ),
+        status=SeasonStatus.SCHEDULED,
     ),
-    "get_season_deck (another player's)": fails(
-        "#902: reads another player's season deck",
-        Read(
-            lambda world: f"/seasons/{world.season.id}/decks/{world.users['a'].id}/{world.deck.id}",
-            Answer(404, "season_deck_not_found"),
-        ),
+    "list_season_decks (another player's)": Read(
+        lambda world: f"/seasons/{world.season.id}/decks/{world.users['a'].id}",
+        fails("#902: lists another player's season decks", _NO_DECK, today=[_DECK]),
+        _shows(lambda body: [deck["name"] for deck in body["decks"]]),
     ),
-    "get_schedule (draft view)": fails(
-        "#902: reads the draft schedule",
-        Read(
-            _season_path("/schedule"),
+    "get_season_deck (another player's)": Read(
+        lambda world: f"/seasons/{world.season.id}/decks/{world.users['a'].id}/{world.deck.id}",
+        fails("#902: reads another player's season deck", _NO_DECK, today=_DECK),
+        _shows(lambda body: body["deck"]["name"]),
+    ),
+    "get_schedule (draft view)": Read(
+        _season_path("/schedule"),
+        fails(
+            "#902: reads the draft schedule",
             Answer(403, "schedule_permission_denied"),
-            query={"view": "draft"},
+            today=("draft", [1]),
         ),
+        _shows(
+            lambda body: (
+                body["schedule"]["status"],
+                [round_["round_number"] for round_ in body["schedule"]["rounds"]],
+            )
+        ),
+        query={"view": "draft"},
     ),
-    "get_playoff_bracket_by_id (draft)": fails(
-        "#902: reads the draft playoff bracket",
-        Read(
-            lambda world: f"/seasons/{world.season.id}/playoffs/{world.bracket.id}",
+    "get_playoff_bracket_by_id (draft)": Read(
+        _bracket_path,
+        fails(
+            "#902: reads the draft playoff bracket",
             Answer(404, "playoff_not_published"),
+            today=("draft", 2),
         ),
+        _shows(lambda body: (body["playoff_bracket"]["status"], body["playoff_bracket"]["size"])),
     ),
-    "get_playoff_bracket (result_activity_started)": fails(
-        "#902: tells whether playoff results started",
-        Read(_season_path("/playoffs"), None, _result_activity, published_bracket=True),
+    "get_playoff_bracket (result_activity_started)": Read(
+        _season_path("/playoffs"),
+        fails("#902: tells whether playoff results started", None, today=False),
+        _RESULT_ACTIVITY,
+        published_bracket=True,
     ),
-    "get_playoff_bracket_by_id (result_activity_started)": fails(
-        "#902: tells whether playoff results started",
-        Read(
-            lambda world: f"/seasons/{world.season.id}/playoffs/{world.bracket.id}",
-            None,
-            _result_activity,
-            published_bracket=True,
+    "get_playoff_bracket_by_id (result_activity_started)": Read(
+        _bracket_path,
+        fails("#902: tells whether playoff results started", None, today=False),
+        _RESULT_ACTIVITY,
+        published_bracket=True,
+    ),
+    "list_season_rules_versions": Read(
+        _season_path("/rules/versions"),
+        fails("#902: lists the saved rules versions", _NOT_A_COMMISSIONER, today=["Player"]),
+        _shows(lambda body: [item["created_by_name"] for item in body["items"]]),
+    ),
+    "get_season_rules_version": Read(
+        lambda world: f"/seasons/{world.season.id}/rules/versions/{world.rules_version.id}",
+        fails("#902: reads a saved rules version", _NOT_A_COMMISSIONER, today="Bring sleeves."),
+        _shows(lambda body: body["rules_text"]),
+    ),
+    "list_season_rules_copy_sources": Read(
+        lambda world: "/seasons/rules/copy-sources",
+        fails("#902: offers the season's rules to copy", [], today=[_SEASON]),
+        _shows(lambda body: [item["name"] for item in body["items"]]),
+    ),
+    "get_season (draft)": Read(
+        lambda world: f"/seasons/{world.season.id}",
+        fails(
+            "#902: reads the draft season",
+            Answer(404, "season_not_found"),
+            today=(_SEASON, "draft"),
         ),
+        _shows(lambda body: (body["season"]["name"], body["season"]["status"])),
+        status=SeasonStatus.DRAFT,
     ),
 }
 
@@ -687,19 +773,23 @@ PUBLISHED_FIELDS: dict[str, tuple[dict[str, object], Answer | Fails]] = {
     "selected set": ({"selected_set_id": None}, Answer(422, "selected_set_locked")),
     "season start date": (
         {"season_start_date": None},
-        fails("#911: a settings save empties the season start date", _DATE_REQUIRED),
+        fails("#911: a settings save empties the season start date", _DATE_REQUIRED, today=_SAVED),
     ),
     "regular season end date": (
         {"season_end_date": None},
-        fails("#911: a settings save empties the regular season end date", _DATE_REQUIRED),
+        fails(
+            "#911: a settings save empties the regular season end date",
+            _DATE_REQUIRED,
+            today=_SAVED,
+        ),
     ),
     "playoff start date": (
         {"playoff_start_date": None},
-        fails("#911: a settings save empties the playoff start date", _DATE_REQUIRED),
+        fails("#911: a settings save empties the playoff start date", _DATE_REQUIRED, today=_SAVED),
     ),
     "playoff end date": (
         {"playoff_end_date": None},
-        fails("#911: a settings save empties the playoff end date", _DATE_REQUIRED),
+        fails("#911: a settings save empties the playoff end date", _DATE_REQUIRED, today=_SAVED),
     ),
     "playoff slots": ({"playoff_slots": 0}, Answer(422, "invalid_playoff_slots")),
     "more initial packs than season packs": (
@@ -958,6 +1048,13 @@ def _world(
         reopened_by_user_id=users["boss"].id,
         reopened_at=_T0,
     )
+    rules_version = SeasonRulesVersion(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        rules_text="Bring sleeves.",
+        created_by_user_id=users["boss"].id,
+        created_at=_T0,
+    )
     # Kept loaded after commits: SQLite reads timestamps back without their time zone.
     session = Session(_cancel_cleanup_engine(), expire_on_commit=False)
     _create_cancel_cleanup_sqlite_tables(session, models=_MODELS)
@@ -967,6 +1064,7 @@ def _world(
         [season, card],
         [*participants.values(), *schedules, playoff],
         [*rounds, bracket, invite, notification, deck, reopened_week, *schedule_players],
+        [rules_version],
         [*matches, *seeds],
         [_pool_entry(season_id=season.id, user_id=users["a"].id, card_printing_id=card.id)],
         [*rows],
@@ -987,6 +1085,7 @@ def _world(
         invite=invite,
         notification=notification,
         deck=deck,
+        rules_version=rules_version,
     )
 
 
@@ -1143,7 +1242,8 @@ REQUESTS: dict[str, SeasonRequest] = {
             "quantity": 1,
         },
     ),
-    "upsert_weekly_submission": SeasonRequest("a", lambda world: {"items": [], "week_number": 1}),
+    # A's reopened week 2: no ordinary week lock closes it at any clock (#871).
+    "upsert_weekly_submission": SeasonRequest("a", lambda world: {"items": [], "week_number": 2}),
     "record_commissioner_weekly_adjustment": SeasonRequest(
         "boss",
         lambda world: {
@@ -1236,9 +1336,12 @@ def _send(
     )
 
 
-def _assert_answer(world: SimpleNamespace, response: httpx.Response, expected: Answer) -> None:
-    assert _answer(response) == expected, response.text
-    if expected.status >= 400:
+def _assert_answer(
+    world: SimpleNamespace, response: httpx.Response, expected: Answer | Fails
+) -> None:
+    answer = _answer(response)
+    assert answer == _expected(expected, answer), response.text
+    if answer.status >= 400:
         assert world.db.commit_count == 0, "a refused write saved something"
 
 
@@ -1275,11 +1378,41 @@ def test_a_new_write_route_fails_the_walk_as_not_classified() -> None:
         dependencies=[Depends(require_permission("results.write"))],
     )
 
+    rule_tables = (
+        "PERMISSION_KEYS",
+        "SEASON_ARCHIVED",
+        "SEASON_ENDED",
+        "SEASON_ROLE",
+        "PUBLISHED_FIELDS",
+    )
     assert _table_problems(copy) == {
-        table: {"route not classified": ["write_season_notes"]} for table in _classifications()
+        table: {"route not classified": ["write_season_notes"]} for table in rule_tables
     }
     with pytest.raises(AssertionError, match="route not classified"):
         _assert_every_write_route_is_classified(copy)
+
+
+def test_a_marked_row_takes_only_its_documented_wrong_answer() -> None:
+    row = fails("#914: creates a season deck", _ARCHIVED, today=_CREATED)
+    [mark] = _param("row", row).marks
+    assert mark.kwargs == {"strict": True, "raises": KnownDeviation, "reason": row.reason}
+    assert not issubclass(KnownDeviation, AssertionError)
+
+    def check(status: int, code: str | None, *, commits: int) -> None:
+        world = SimpleNamespace(db=SimpleNamespace(commit_count=commits))
+        body = {"error": {"code": code}} if code else {"deck": {}}
+        _assert_answer(world, httpx.Response(status, json=body), row)
+
+    # Today's wrong answer: the only failure the row's xfail takes.
+    with pytest.raises(KnownDeviation):
+        check(201, None, commits=1)
+    # The fixed answer passes, so the strict mark fails the suite until the fix removes it.
+    check(422, "season_archived", commits=0)
+    # A refusal that saved something, or any other answer, fails the test for real.
+    with pytest.raises(AssertionError, match="a refused write saved something"):
+        check(422, "season_archived", commits=1)
+    with pytest.raises(AssertionError):
+        check(422, "validation_error", commits=0)
 
 
 def test_the_tested_app_mounts_no_sandbox_write_route() -> None:
@@ -1291,8 +1424,34 @@ def test_the_tested_app_mounts_no_sandbox_write_route() -> None:
 
 
 @pytest.mark.parametrize(("name", "expected"), _rows(PERMISSION_KEYS))
-def test_each_write_route_checks_its_permission_key(name: str, expected: AccountCheck) -> None:
-    assert _account_check(_ROUTES[name]) == expected
+def test_each_write_route_checks_its_permission_key(
+    name: str, expected: AccountCheck | Fails
+) -> None:
+    account_check = _account_check(_ROUTES[name])
+
+    assert account_check == _expected(expected, account_check)
+
+
+# Exporting a season deck makes a Profile Deck, so it needs both keys (#931): each one missing.
+EXPORT_KEYS: dict[str, Answer | Fails] = {
+    "season_decks.write": _ROLE_REFUSED,
+    "profile_decks.write": fails(
+        "#931: creates a Profile Deck without profile_decks.write", _ROLE_REFUSED, today=_CREATED
+    ),
+}
+
+
+@pytest.mark.parametrize(("missing_key", "expected"), _rows(EXPORT_KEYS))
+def test_exporting_a_season_deck_needs_each_of_its_keys(
+    missing_key: str, expected: Answer | Fails, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze_clock(monkeypatch, _MID_SEASON)
+    world = _world(SeasonStatus.ACTIVE)
+    assert missing_key in _MEMBER_KEYS
+
+    response = _send(world, "export_season_deck", permissions=_MEMBER_KEYS - {missing_key})
+
+    _assert_answer(world, response, expected)
 
 
 # --- Rule: signed in and same origin -------------------------------------------------------
@@ -1367,7 +1526,7 @@ def test_every_write_route_refuses_a_cross_origin_call_with_a_session_cookie(nam
 
 @pytest.mark.parametrize(("name", "expected"), _rows(SEASON_ARCHIVED))
 def test_an_archived_season_refuses_its_writes(
-    name: str, expected: Answer, monkeypatch: pytest.MonkeyPatch
+    name: str, expected: Answer | Fails, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _freeze_clock(monkeypatch, _AFTER_THE_SEASON)
     world = _world(SeasonStatus.ARCHIVED, schedule_published=REQUESTS[name].schedule_published)
@@ -1379,15 +1538,19 @@ def test_an_archived_season_refuses_its_writes(
 
 
 def _ended_rows() -> list[Any]:
-    return [
-        _param(f"{name}, {status.value}, {when}", name, status, during_catch_up, expected)
-        for name, ended in SEASON_ENDED.items()
-        for status in (SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED)
-        for when, during_catch_up, expected in (
-            ("outside catch-up", False, ended.outside_catch_up),
-            ("during catch-up", True, ended.during_catch_up),
-        )
-    ]
+    rows = []
+    for name, ended in SEASON_ENDED.items():
+        # The same request on an active season saves: the control for the rows after it.
+        rows.append(_param(f"{name}, active", name, SeasonStatus.ACTIVE, False, _SAVED))
+        rows += [
+            _param(f"{name}, {status.value}, {when}", name, status, during_catch_up, expected)
+            for status in (SeasonStatus.COMPLETED, SeasonStatus.ARCHIVED)
+            for when, during_catch_up, expected in (
+                ("outside catch-up", False, ended.outside_catch_up),
+                ("during catch-up", True, ended.during_catch_up),
+            )
+        ]
+    return rows
 
 
 @pytest.mark.parametrize(("row", "name", "status", "during_catch_up", "expected"), _ended_rows())
@@ -1396,13 +1559,15 @@ def test_an_ended_season_refuses_its_pool_and_weekly_add_writes(
     name: str,
     status: SeasonStatus,
     during_catch_up: bool,
-    expected: Answer,
+    expected: Answer | Fails,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _freeze_clock(monkeypatch, _AFTER_THE_SEASON)
     world = _world(status, catch_up=during_catch_up)
 
     _assert_answer(world, _send(world, name), expected)
+    if status is SeasonStatus.ACTIVE:
+        assert world.db.commit_count == 1, "the write saved nothing on an active season"
 
 
 # --- Rule: a season role also needs the account permission -----------------------------------
@@ -1410,11 +1575,13 @@ def test_an_ended_season_refuses_its_pool_and_weekly_add_writes(
 
 @pytest.mark.parametrize(("name", "season_role"), _rows(SEASON_ROLE))
 def test_a_season_role_also_needs_the_account_permission(
-    name: str, season_role: str, monkeypatch: pytest.MonkeyPatch
+    name: str, season_role: str | Fails, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _freeze_clock(monkeypatch, _MID_SEASON)
     world = _world(SeasonStatus.ACTIVE, schedule_published=REQUESTS[name].schedule_published)
-    if season_role == COMMISSIONER:
+    # A marked row holds the role, and the answer it gives today instead of _ROLE_REFUSED.
+    role = season_role.expected if isinstance(season_role, Fails) else season_role
+    if role == COMMISSIONER:
         # Their Commissioner role was removed: they keep only the member keys.
         response = _send(world, name, actor="boss", permissions=_MEMBER_KEYS)
     else:
@@ -1422,19 +1589,28 @@ def test_a_season_role_also_needs_the_account_permission(
         assert isinstance(route_keys, tuple), route_keys
         response = _send(world, name, permissions=_MEMBER_KEYS - set(route_keys))
 
-    _assert_answer(world, response, _ROLE_REFUSED)
+    expected: Answer | Fails = _ROLE_REFUSED
+    if isinstance(season_role, Fails):
+        expected = replace(season_role, expected=_ROLE_REFUSED)
+    _assert_answer(world, response, expected)
 
 
-@pytest.mark.parametrize(("label", "read"), _rows(COMMISSIONER_READS))
-def test_a_season_commissioner_without_the_role_reads_as_a_player(
-    label: str, read: Read, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    if read.upcoming:
-        _freeze_clock(monkeypatch, _BEFORE_THE_SEASON)
-        world = _world(SeasonStatus.SCHEDULED, schedule_published=False)
-    else:
+def _world_for(read: Read, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    if read.status is SeasonStatus.ACTIVE:
         _freeze_clock(monkeypatch, _MID_SEASON)
-        world = _world(SeasonStatus.ACTIVE)
+        return _world(SeasonStatus.ACTIVE)
+    _freeze_clock(monkeypatch, _BEFORE_THE_SEASON)
+    return _world(read.status, schedule_published=False)
+
+
+@pytest.mark.parametrize(
+    ("label", "read", "expected"),
+    [_param(label, read, read.expected) for label, read in COMMISSIONER_READS.items()],
+)
+def test_a_season_commissioner_without_the_role_reads_as_a_player(
+    label: str, read: Read, expected: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world_for(read, monkeypatch)
     if read.published_bracket:
         world.bracket.status = SeasonPlayoffBracketStatus.PUBLISHED
         world.db.session.commit()
@@ -1443,7 +1619,8 @@ def test_a_season_commissioner_without_the_role_reads_as_a_player(
         world, "boss", _MEMBER_KEYS, "GET", f"{_API}{read.path(world)}", query=read.query
     )
 
-    assert read.see(response) == read.expected, response.text
+    seen = read.see(response)
+    assert seen == _expected(expected, seen), response.text
 
 
 # --- Rule: a published season keeps the fields publishing needs ------------------------------
@@ -1456,7 +1633,7 @@ def test_a_season_commissioner_without_the_role_reads_as_a_player(
 def test_a_settings_save_keeps_every_field_a_published_season_needs(
     field: str,
     change: dict[str, object],
-    expected: Answer,
+    expected: Answer | Fails,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Published, and its schedule not yet: the dates are not locked by a schedule.
