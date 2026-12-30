@@ -55,7 +55,7 @@ uv run python scripts/export_openapi.py --check
 - Push CI cancels a superseded run only on `feature/**` and `hotfix/**`, which never publish. Each `nightly`, `beta` and `main` run, rerun or manual run has its own concurrency group, so nothing cancels it or replaces it while it waits. Pull request CI cancels superseded runs per pull request. Label synchronization and release publishing remain separate.
 - Coverage is a regression signal, not a pass/fail threshold. Review changed line/branch coverage against the CI coverage summaries before introducing any threshold; coverage does not replace PostgreSQL, Playwright, or k6 validation.
 
-[Push CI](../../.github/workflows/ci.yml) always runs backend and frontend unit tests with coverage, lint, type checks, dependency audits, API contract checks and the frontend build. Full validation adds PostgreSQL integration, Playwright E2E, k6 smoke, Docker migration failure checks, and the built-image avatar-volume and production CSP browser checks. Pushes to `nightly`, `beta`, `main` and `hotfix/**`, plus all manual runs, require full validation.
+[Push CI](../../.github/workflows/ci.yml) runs its `risk` job, then calls the shared [validation suite](../../.github/workflows/ci-validation.yml), so its checks show as `validation / backend`, `validation / frontend` and so on. It always runs backend and frontend unit tests with coverage, lint, type checks, dependency audits, API contract checks and the frontend build. Full validation adds PostgreSQL integration, Playwright E2E and k6 smoke. Pushes to `nightly`, `beta`, `main` and `hotfix/**`, plus all manual runs, require full validation. No push builds, starts or publishes an image; only the [manual image run](#ghcr-publication-channels) does.
 
 Only `feature/**` pushes can omit checks. [`scripts/select_ci_checks.py`](../../scripts/select_ci_checks.py) compares the entire branch with its single merge base on `nightly`, counting both paths of a rename. The change must fit one row:
 
@@ -63,20 +63,20 @@ Only `feature/**` pushes can omit checks. [`scripts/select_ci_checks.py`](../../
 | --- | --- |
 | Root README or Markdown under `docs/` | None |
 | PostgreSQL integration test files only | PostgreSQL integration |
-| `frontend/e2e/production-csp.spec.ts` only | Both Docker checks, which run that spec against the built image |
+| `frontend/e2e/production-csp.spec.ts` only | None; that spec needs the built image, so only the manual image run runs it |
 | Other Playwright spec files only | Playwright E2E |
-| CSS or TSX in one feature listed in the selector | Playwright E2E and both Docker checks |
+| CSS or TSX in one feature listed in the selector | Playwright E2E |
 | Mixed, shared, unrecognized or uncertain changes | Full validation |
 
-Missing risk outputs never authorize a skip. When Docker validation is required, its prerequisites must pass unless the risk job explicitly omitted them. The run summary names the selected area, or the reason for full validation, and the checks it selected; job statuses show which checks ran and passed.
+Missing risk outputs never authorize a skip: an empty input runs the check. The run summary names the selected area, or the reason for full validation, and the checks it selected; job statuses show which checks ran and passed.
 
 A frontend redesign also needs an operator check that CI cannot run. Compare the changed pages at desktop and mobile widths with the approved desktop and mobile references, including their documented amendments. Record the outcome, with any differences and the amendments that allow them, in the pull request against the exact head commit; repeat it after every new push. Do not commit or upload local mockups, screenshots or other comparison artifacts.
 
-[Pull request CI](../../.github/workflows/ci-pr.yml) calls [read-only validation](../../.github/workflows/ci-validation.yml) for forks, Dependabot, promotions, hotfixes and other pull requests. The sole exception is a same-repository `feature/**` branch targeting `nightly`, matched exactly and case-sensitively like the push filter: check the push run for that head commit instead. Any other name, or a failed routing job, gets full validation. A skipped pull request job is not proof that the push passed. No pull request logs in to GHCR, receives package-write permission or publishes an image.
+[Pull request CI](../../.github/workflows/ci-pr.yml) calls [read-only validation](../../.github/workflows/ci-validation.yml) for forks, Dependabot, promotions, hotfixes and other pull requests. The sole exception is a same-repository `feature/**` branch targeting `nightly`, matched exactly and case-sensitively like the push filter: check the push run for that head commit instead. Any other name, or a failed routing job, gets full validation. A skipped pull request job is not proof that the push passed. No pull request builds an image, logs in to GHCR, receives package-write permission or publishes an image.
 
 ### GHCR publication channels
 
-Only `DaHokeyPokey/PSL` publishes. After full validation, a push updates one moving tag. Manual dispatch defaults to validation only; selecting `publish_image` uses the same mapping.
+Only `DaHokeyPokey/PSL` publishes, and only from the [manual image run](../../.github/workflows/image.yml). Start it on request with `gh workflow run image.yml --ref nightly` (or `beta`, `main`); it refuses any other branch. It runs the full validation suite on that commit, then builds the image once and checks that image: the documented Compose sequence with `migrate` and a ready `/readyz`, `alembic upgrade head` inside the hardened image, a PostgreSQL outage and recovery, the named avatar volume and the production CSP browser check. Then it pushes that same image, with nothing rebuilt, to one moving tag:
 
 | Branch | Only tag published | Publisher queue |
 | --- | --- | --- |
@@ -84,17 +84,17 @@ Only `DaHokeyPokey/PSL` publishes. After full validation, a push updates one mov
 | `beta` | `ghcr.io/dahokeypokey/psl:beta` | `ghcr-beta` |
 | `main` | `ghcr.io/dahokeypokey/psl:latest` | `ghcr-main` |
 
-Feature and hotfix branches never publish. Only the `docker-image` job in CI has `packages: write`. Each queue uses `cancel-in-progress: false`; a new arrival replaces a pending job. So the `channel-tip` job rejects a stale run, such as a rerun of a superseded push, before it joins the queue, where it would displace the newest tip's pending publish. A failing successor publishes nothing, and the earlier run's publish still completes, so the tag keeps the last image that passed. Inside the queue, the job checks the remote branch tip against the run's commit before logging in. A stale run fails rather than moving the tag backward. Do not re-run only the failed jobs of a stale run: that skips `channel-tip`. If a newest-tip publish ended as cancelled, re-run that run instead.
+No push or pull request publishes. Only the image run's `docker-image` job has `packages: write`. Each queue uses `cancel-in-progress: false`; a new arrival replaces a pending job. So the `channel-tip` job stops a stale run (the branch has moved past the run's commit, as in a rerun of an older run) before it joins the queue, where it would displace the newest tip's pending run. A failing successor publishes nothing, and the earlier run's publish still completes, so the tag keeps the last image that passed. Inside the queue, the job checks the remote branch tip against the run's commit again before logging in. A stale run never moves the tag backward: it publishes nothing and ends green with the notice "A newer commit is on `<branch>`; nothing was published." Do not re-run only the failed jobs of a stale run: that skips `channel-tip`. If a newest-tip run ended as cancelled, re-run that run instead.
 
-CI records the immutable digest in its output and step summary. It does not publish extra SHA, branch or release aliases. Publishing an image does not deploy it, run production migrations, create a GitHub release or delete history.
+The image run records the image ID it checked and the immutable digest it pushed in its output and step summary. It does not publish extra SHA, branch or release aliases. Publishing an image does not deploy it, run production migrations, create a GitHub release or delete history.
 
 ### Controlled rollout
 
 These are operator review steps, not branch protections enforced by CI.
 
 1. **Prepare.** Record the current deployed and known-good rollback digests and check their protection on `main`. Confirm scheduled cleanup is report-only. Before pushing an older feature branch, bring in the new workflow and inspect it locally: legacy feature workflows can overwrite `:beta`.
-2. **Check validation without publishing.** Verify a feature push and its pull request to `nightly` use the same head commit. Check the selected jobs and confirm neither run changed any tag. Check full read-only validation on a promotion or hotfix pull request. A manual run with `publish_image` off must also leave all tags unchanged.
-3. **Promote one batch at a time.** Start on `nightly`, the default branch. After review, promote the complete batch from `nightly` to `beta`, then from `beta` to `main`. Obtain owner approval before each promotion. At each step, verify full CI passed for the branch tip, the expected tag resolves to the reported digest, and the other two tags did not move. Stop on missing checks or unexpected tag changes.
+2. **Check validation without publishing.** Verify a feature push and its pull request to `nightly` use the same head commit. Check the selected jobs and confirm neither run changed any tag. Check full read-only validation on a promotion or hotfix pull request. A manual `ci.yml` run must also leave all tags unchanged.
+3. **Promote one batch at a time.** Start on `nightly`, the default branch. After review, promote the complete batch from `nightly` to `beta`, then from `beta` to `main`. Obtain owner approval before each promotion. At each step, verify full CI passed for the branch tip. To publish that branch, start the image run on it, then verify the expected tag resolves to the reported digest and the other two tags did not move. Stop on missing checks or unexpected tag changes.
 4. **Verify retention separately.** Review a cleanup dry run against all three tags and the protected digests. Leave deletion disabled until the [cleanup checks](#ghcr-history-retention-and-cleanup) pass. Deployment requires a separate operator decision and the [pinned migration sequence](../database/README.md#deployment-sequence-and-recovery).
 
 If verification fails, pause promotions, leave the running service on its pinned digest and investigate before republishing. For an urgent fix, branch `hotfix/**` from `main`, require review and owner approval before merging into `main`, then sync the fix through `beta` to `nightly`.

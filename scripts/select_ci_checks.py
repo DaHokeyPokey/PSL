@@ -1,10 +1,11 @@
 """Choose which push-CI checks a feature branch needs (#462).
 
-A feature push may skip the PostgreSQL, Playwright, k6 or Docker checks only when the whole
-branch diff against origin/nightly stays inside one known area. Anything else (another event
-or ref, missing or ambiguous history, a failed or empty diff, an unknown path, or more than
-one area) selects the full suite. Writes the step outputs ``full``, ``postgres``, ``e2e`` and
-``docker`` plus a step summary that names the area or the reason for the full suite.
+A feature push may skip the PostgreSQL, Playwright or k6 checks only when the whole branch
+diff against origin/nightly stays inside one known area. Anything else (another event or ref,
+missing or ambiguous history, a failed or empty diff, an unknown path, or more than one area)
+selects the full suite. Writes the step outputs ``full``, ``postgres`` and ``e2e`` plus a step
+summary that names the area or the reason for the full suite. Push CI builds no image (#348),
+so there is no Docker check to select.
 """
 
 from __future__ import annotations
@@ -27,17 +28,16 @@ _AREAS = (
     ("README.md", "docs", ()),
     ("docs/*.md", "docs", ()),
     ("backend/tests/integration/test_*.py", "postgres", ("postgres",)),
-    # Plain E2E skips this spec; only the built-image Docker check gives it a server.
-    ("frontend/e2e/production-csp.spec.ts", "production-browser", ("docker",)),
+    # Plain E2E skips this spec; only the manual image run (image.yml) gives it a server.
+    ("frontend/e2e/production-csp.spec.ts", "production-browser", ()),
     ("frontend/e2e/*.spec.ts", "e2e", ("e2e",)),
-    ("frontend/src/features/*/*.css", "feature", ("e2e", "docker")),
-    ("frontend/src/features/*/*.tsx", "feature", ("e2e", "docker")),
+    ("frontend/src/features/*/*.css", "feature", ("e2e",)),
+    ("frontend/src/features/*/*.tsx", "feature", ("e2e",)),
 )
 _CHECK_NAMES = (
     ("postgres", "PostgreSQL integration"),
     ("e2e", "Playwright E2E"),
     ("full", "k6 smoke"),
-    ("docker", "Docker migration gate, built image and production CSP browser check"),
 )
 
 
@@ -46,7 +46,6 @@ class Selection:
     full: bool = True
     postgres: bool = True
     e2e: bool = True
-    docker: bool = True
     area: str = ""
     reason: str = ""
 
@@ -108,7 +107,6 @@ def select(event_name: str, ref: str) -> Selection:
         full=False,
         postgres="postgres" in checks,
         e2e="e2e" in checks,
-        docker="docker" in checks,
         area=area,
     )
 
@@ -119,7 +117,6 @@ def main() -> int:
         "full": selection.full,
         "postgres": selection.postgres,
         "e2e": selection.e2e,
-        "docker": selection.docker,
     }
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.writelines(f"{name}={str(value).lower()}\n" for name, value in flags.items())
