@@ -1,9 +1,9 @@
 name: Label pull requests
 
+# No pull_request_target: GitHub refuses to start it on public repositories by default (every run
+# ended in startup_failure), and it would give fork code a write token. Fork PRs go unlabeled.
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
-  pull_request_target:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -17,11 +17,8 @@ concurrency:
 
 jobs:
   label:
-    if: >-
-      (github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'pull_request_target' &&
-      github.event.pull_request.head.repo.full_name != github.repository)
+    # A fork's pull_request token is read-only, so labeling would fail there.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
