@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { browserCascadedValue, cascadedValue, PHONE_VIEWPORT } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
+import { holdAnswers } from "../heldAnswers";
 import { headingProblems } from "../headings";
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -4401,6 +4402,92 @@ describe("Commissioner portal routes", () => {
     expect(within(participants).getByText("2 / 8")).toBeTruthy();
   });
 
+  // #951: a sent invite whose answer is lost was still made. The server keeps one pending invite per player, so the
+  // retry must find that invite instead of failing. #972: the retry says "A pending invite already exists."
+  it.fails("finds the invite a first send made when its answer was lost (#972: the retry says a pending invite already exists)", async () => {
+    beforeTheSeason();
+    let sentInvite: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/auth/me")) {
+        return verifiedUserResponse(["season_settings.write", "season_invites.write"]);
+      }
+      if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse([
+          seasonDetail({
+            lifecycle_phase: "scheduled",
+            name: "Upcoming Season",
+            pending_invite_count: sentInvite ? 1 : 0,
+            status: "scheduled"
+          })
+        ]);
+      }
+      if (url.startsWith("/api/v1/seasons/season-1/invites/search")) {
+        return jsonResponse({
+          items: [
+            sentInvite
+              ? { user_id: "user-2", username: "embermage", invite_id: "invite-1", invite_status: "pending", can_invite: false }
+              : { user_id: "user-2", username: "embermage", invite_id: null, invite_status: "inviteable", can_invite: true }
+          ],
+          pagination: { limit: 25, offset: 0, has_more: false }
+        });
+      }
+      if (url === "/api/v1/seasons/season-1/invites" && init?.method === "POST") {
+        if (sentInvite) {
+          return jsonResponse(
+            { error: { code: "invite_already_pending", message: "A pending invite already exists." } },
+            { status: 409 }
+          );
+        }
+        sentInvite = {
+          id: "invite-1",
+          season_id: "season-1",
+          invitee: { id: "user-2", username: "embermage", display_name: "Ember Mage" },
+          invited_by: { id: "user-1", username: "commish", display_name: "Commissioner" },
+          status: "pending",
+          expires_at: "2026-07-01T12:00:00Z",
+          sent_at: "2026-06-25T12:00:00Z",
+          resent_at: null,
+          accepted_at: null,
+          declined_at: null,
+          canceled_at: null,
+          available_actions: []
+        };
+        return jsonResponse({ invite: sentInvite }, { status: 201 });
+      }
+      if (url === "/api/v1/seasons/season-1") {
+        return seasonEnvelope({
+          lifecycle_phase: "scheduled",
+          name: "Upcoming Season",
+          pending_invite_count: sentInvite ? 1 : 0,
+          status: "scheduled"
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    globalThis.fetch = openSeasonFetch(fetchMock);
+    renderAt("/commissioner/upcoming-seasons");
+    const participants = (await screen.findByText("Players", { selector: ".psl-commissioner-queue-label" })).parentElement!;
+    fireEvent.click(screen.getByRole("button", { name: "Expand upcoming season" }));
+    // Only the first send is held: the retry reaches the server and its answer lands.
+    const lost = holdAnswers(
+      (url, init) => url === "/api/v1/seasons/season-1/invites" && init?.method === "POST" && lost.length === 0
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Invite embermage" }));
+    await fireConfirmStep("Send invite");
+    await waitFor(() => expect(lost).toHaveLength(1));
+    await lost[0].lose();
+    expect(sentInvite).not.toBeNull();
+    expect(await within(await findStepDialog("Send invite")).findByRole("alert")).toBeTruthy();
+
+    await fireConfirmStep("Send invite");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Invite sent to embermage.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel invite embermage" })).toBeTruthy();
+    expect(within(participants).getByText("1 pending invite")).toBeTruthy();
+  });
+
   it.each([
     ["answer", () => seasonEnvelope({ active_participant_count: 4, lifecycle_phase: "scheduled", name: "Upcoming Season", pending_invite_count: 2, status: "scheduled" })],
     ["error", () => jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 })]
@@ -6626,6 +6713,56 @@ describe("Commissioner portal routes", () => {
       fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
       expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
       await waitFor(() => expect(screen.queryByLabelText("Season name")).toBeNull());
+    });
+
+    // #946: the first Save draft creates the season. When its answer is lost the season was still saved, and the retry
+    // creates it again, which the server refuses: the name is taken, by that season.
+    it.fails("finds the draft a first Save draft saved when its answer was lost (#946)", async () => {
+      const stored: Record<string, unknown>[] = [];
+      const page = createPageFetchMock(() => Promise.resolve(draftListResponse(stored)));
+      const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+        if (path !== "/api/v1/seasons" || init?.method !== "POST") {
+          return page(path, init);
+        }
+        const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+        if (stored.some((draft) => draft.name === sent.name)) {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                error: {
+                  code: "season_name_not_unique",
+                  message: "Season name must be unique across all seasons and drafts."
+                }
+              },
+              { status: 422 }
+            )
+          );
+        }
+        stored.push(seasonDetail({ selected_set: null, ...sent }));
+        return Promise.resolve(seasonEnvelope({ selected_set: null, ...sent }));
+      });
+      await openNewForm(fetchMock);
+      setField("Season name", "Friday Sealed");
+      setField("Regular season end date", "2026-12-05");
+      // Only the first create is held: the retry reaches the server and its answer lands.
+      const lost = holdAnswers((url, init) => url === "/api/v1/seasons" && init?.method === "POST" && lost.length === 0);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await fireConfirmStep("Save draft");
+      await waitFor(() => expect(lost).toHaveLength(1));
+      await lost[0].lose();
+      expect(stored.map((draft) => draft.name)).toEqual(["Friday Sealed"]);
+      expect(await within(await findStepDialog("Save draft")).findByRole("alert")).toBeTruthy();
+
+      await fireConfirmStep("Save draft");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(await screen.findByText("Draft saved.")).toBeTruthy();
+      expect(screen.getByText("Editing a saved draft. Save draft keeps it open.")).toBeTruthy();
+      expect(stored.map((draft) => draft.name)).toEqual(["Friday Sealed"]);
+      expect(within(field("Saved drafts")).getAllByRole("option").map((option) => option.textContent)).toEqual([
+        "---",
+        "Friday Sealed"
+      ]);
     });
 
     it("keeps a playoff start date set by hand through a save, until a draft is loaded", async () => {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter, RouterProvider, type To } from "react-router-dom";
 
 import { useReloadOnNewBuild } from "../../src/app/reloadOnNewBuild";
+import { holdAnswers } from "../heldAnswers";
 
 const RUNNING_BUILD = "http://localhost:3000/assets/index-OLD111.js";
 const RUNNING_ENTRY = "/assets/index-OLD111.js";
@@ -245,6 +246,24 @@ describe("load a new build on the next page change", () => {
     expect(assign).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
 
+    await tab.goTo("/seasons/4");
+
+    expect(assign).toHaveBeenCalledWith(`${window.location.origin}/seasons/4`);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("still full-loads on the next page change when an older check that saw the old build answers last (#951)", async () => {
+    const { assign, reload } = stubLocation();
+    serveEntry(RUNNING_ENTRY);
+    const tab = openTab();
+    const checks = holdAnswers((url) => url === "/");
+
+    showTab("visible");
+    showTab("visible");
+    expect(checks).toHaveLength(2);
+    const [older, newer] = checks;
+    await newer.land(new Response(indexHtml(NEW_ENTRY), { status: 200 }));
+    await older.land(new Response(indexHtml(RUNNING_ENTRY), { status: 200 }));
     await tab.goTo("/seasons/4");
 
     expect(assign).toHaveBeenCalledWith(`${window.location.origin}/seasons/4`);
