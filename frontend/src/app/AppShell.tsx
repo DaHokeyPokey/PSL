@@ -262,8 +262,20 @@ export function AppShell() {
       const period = sessionPeriodRef.current;
       const nextSession = await loadCurrentUser();
       const nextUser = signedInUser(nextSession);
-      // A failure, or an answer a newer check or a session change has overtaken, confirms no one.
-      if (identityCheckRef.current !== checkId || sessionPeriodRef.current !== period || !nextUser) {
+      // An answer a newer check or a session change has overtaken confirms no one.
+      if (identityCheckRef.current !== checkId || sessionPeriodRef.current !== period) {
+        return;
+      }
+      // The 401 handler above ends only a verified session, so a tab not verified yet that finds nobody signed in (a 401)
+      // signs out here, its open step closed. A failure (a 500, no network) confirms no one and changes nothing.
+      if (nextSession.status === "unauthenticated" && !isSignedInRef.current) {
+        if (awaitingRequestRef.current) {
+          cancelAction();
+        }
+        setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" });
+        return;
+      }
+      if (!nextUser) {
         return;
       }
       // Another player, verified or not: one who hasn't verified gets Verify your email.
