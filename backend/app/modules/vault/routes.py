@@ -47,7 +47,8 @@ async def update_card_pool_entry(
     season_id: uuid.UUID,
     payload: CardPoolEntryUpdateRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    # Every player holds season_vault.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> CardPoolEntryEnvelope:
     request_context = request_context_from_request(request)
@@ -182,7 +183,8 @@ async def record_commissioner_weekly_adjustment(
     season_id: uuid.UUID,
     payload: CommissionerWeeklyAdjustmentRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    # Every player holds season_vault.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> WeeklyIntakeEnvelope:
     request_context = request_context_from_request(request)
@@ -208,7 +210,8 @@ async def record_commissioner_weekly_adjustment(
 async def list_weekly_add_reopenings(
     season_id: uuid.UUID,
     owner_user_id: uuid.UUID | None = None,
-    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    # Every player holds season_vault.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> WeeklyAddReopeningsEnvelope:
     try:
@@ -229,7 +232,8 @@ async def reopen_weekly_add_week(
     season_id: uuid.UUID,
     payload: WeeklyAddReopenRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    # Every player holds season_vault.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> WeeklyAddReopeningsEnvelope:
     request_context = request_context_from_request(request)
@@ -257,7 +261,8 @@ async def close_weekly_add_week(
     owner_user_id: uuid.UUID,
     week_number: Annotated[int, Path(ge=1, le=MAX_WEEK_NUMBER)],
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("season_vault.write")),
+    # Every player holds season_vault.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("season_settings.write")),
     db: card_pool_services.CardPoolDbSession = Depends(get_db_session),
 ) -> WeeklyAddReopeningsEnvelope:
     request_context = request_context_from_request(request)

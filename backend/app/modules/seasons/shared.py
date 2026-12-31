@@ -16,6 +16,7 @@ from sqlalchemy.orm import aliased
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
 from app.modules.auth.email import SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole
+from app.modules.auth.rbac import has_permission
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import load_included_basic_land_fallback_set
 from app.modules.imports.limits import MAX_DECK_CARDS
@@ -1098,12 +1099,24 @@ async def _require_commissioner_or_admin(
         raise SeasonForbiddenError()
     return actor_participant
 
+def _commissioner_with_key(
+    participant: SeasonParticipant | None, actor_permissions: Iterable[str], permission_key: str
+) -> bool:
+    """The season's commissioner, holding the key of the area. One whose Commissioner role was
+    removed keeps the seat but is a plain player in every season (#902, #585)."""
+    return (
+        participant is not None
+        and participant.role is SeasonParticipantRole.COMMISSIONER
+        and has_permission(actor_permissions, permission_key)
+    )
+
 async def _require_season_viewer(
     db: SeasonDbSession,
     *,
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...],
 ) -> Season:
     """The season page's access rule: admins, and active participants; a draft only to its
     commissioner."""
@@ -1115,7 +1128,7 @@ async def _require_season_viewer(
         participant is None
         or (
             season.status is SeasonStatus.DRAFT
-            and participant.role is not SeasonParticipantRole.COMMISSIONER
+            and not _commissioner_with_key(participant, actor_permissions, "season_settings.write")
         )
     ):
         raise SeasonNotFoundError()
@@ -1140,11 +1153,11 @@ async def _participation_capabilities(
     actor_user_id: uuid.UUID,
     actor_participant: SeasonParticipant | None,
     actor_is_admin: bool,
+    actor_permissions: tuple[str, ...],
     now: datetime | None = None,
 ) -> SeasonParticipationCapabilities:
-    actor_can_manage = actor_is_admin or (
-        actor_participant is not None
-        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    actor_can_manage = actor_is_admin or _commissioner_with_key(
+        actor_participant, actor_permissions, "season_invites.write"
     )
     roster_locked = await _has_published_regular_schedule(db, season_id=season.id)
     return SeasonParticipationCapabilities(

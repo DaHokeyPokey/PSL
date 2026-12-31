@@ -53,7 +53,11 @@ from app.modules.vault.services import (
     CardPoolNotFoundError,
     CardPoolServiceError,
 )
-from tests.support.season_api_fixtures import _create_cancel_cleanup_sqlite_tables
+from tests.support.season_api_fixtures import (
+    SEASON_MANAGERS,
+    _create_cancel_cleanup_sqlite_tables,
+    _season_manager_context,
+)
 from tests.test_card_pool_api import (
     _add_match,
     _bye_world,
@@ -1297,7 +1301,9 @@ def test_the_weeks_read_their_reopenings_in_one_statement() -> None:
 def test_the_routes_list_reopen_and_close_a_week(monkeypatch: pytest.MonkeyPatch) -> None:
     world = _world()
     monkeypatch.setattr(vault_services, "utc_now", lambda: _NOW)
-    boss = _verified_context(user=world.db.session.get(User, world.players["boss"]))
+    boss = _season_manager_context(
+        "commissioner", user=world.db.session.get(User, world.players["boss"])
+    )
     app.dependency_overrides[get_db_session] = lambda: world.db
     app.dependency_overrides[require_verified_user] = lambda: boss
     url = f"/api/v1/seasons/{world.season.id}/card-pool/weekly-reopenings"
@@ -1360,3 +1366,38 @@ def test_the_routes_need_the_permission_to_change_season_pools() -> None:
     ]
 
     assert [answer.status_code for answer in answers] == [403, 403, 403]
+
+
+@pytest.mark.parametrize("manager", list(SEASON_MANAGERS))
+def test_the_routes_need_the_season_settings_key(
+    manager: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every player holds season_vault.write, so the routes check season_settings.write (#902).
+    world = _world()
+    monkeypatch.setattr(vault_services, "utc_now", lambda: _NOW)
+    boss = _season_manager_context(manager, user=world.db.session.get(User, world.players["boss"]))
+    app.dependency_overrides[get_db_session] = lambda: world.db
+    app.dependency_overrides[require_verified_user] = lambda: boss
+    url = f"/api/v1/seasons/{world.season.id}/card-pool/weekly-reopenings"
+    owner_id = str(world.players["b"])
+
+    async def requests() -> list[httpx.Response]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            return [
+                await client.get(url),
+                await client.post(url, json={"owner_user_id": owner_id, "week_number": 2}),
+                await client.delete(f"{url}/{owner_id}/2"),
+            ]
+
+    answers = asyncio.run(requests())
+
+    if SEASON_MANAGERS[manager][2]:
+        assert [answer.status_code for answer in answers] == [200, 200, 200]
+    else:
+        assert [(answer.status_code, answer.json()["error"]["code"]) for answer in answers] == [
+            (403, "permission_required")
+        ] * 3
+        assert world.db.session.scalars(select(SeasonWeeklyAddReopening)).all() == []
+        assert (_notices(world), _audits(world)) == ([], [])

@@ -4898,7 +4898,7 @@ describe("season routes", () => {
   it("shows the Commissioner panel when a commissioner opens the plain match link (#736)", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse(["results.write"]))
+      .mockResolvedValueOnce(verifiedUserResponse(["user"], null, ["results.write", "matches.write"]))
       .mockResolvedValueOnce(jsonResponse(seasonEnvelope("commissioner", "scheduled")))
       .mockResolvedValueOnce(jsonResponse(scheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(matchResultEnvelope("disputed", [resultSubmissionEnvelope("Close games.")])))
@@ -8521,7 +8521,8 @@ describe("match page decks played", () => {
       path = "/seasons/season-1/matches/match-1",
       respond,
       role = "member",
-      user = verifiedUserResponse()
+      // A commissioner's account holds the Commissioner role's matches.write (#902).
+      user = verifiedUserResponse(["user"], null, role === "commissioner" ? ["matches.write"] : [])
     }: {
       agreedAt?: string;
       matchStatus?: "cancelled" | "completed" | "forfeit" | "scheduled";
@@ -8961,10 +8962,18 @@ describe("match page decks played", () => {
     expect(screen.queryByRole("region", { name: "Decks" })).toBeNull();
   });
 
-  // The server lets only the season's commissioner or an Admin change a result; every member has results.write (#545).
+  // The server lets only the season's commissioner or an Admin change a result; every member has results.write (#545),
+  // so the routes need matches.write, which a commissioner whose Commissioner role was removed no longer holds (#902).
   it.each([
     { who: "a member with results.write", role: "member", roles: ["user"], permissions: ["results.write"], shown: false },
-    { who: "the commissioner", role: "commissioner", roles: ["user"], permissions: [], shown: true },
+    { who: "the commissioner", role: "commissioner", roles: ["user"], permissions: ["matches.write"], shown: true },
+    {
+      who: "the commissioner without matches.write",
+      role: "commissioner",
+      roles: ["user"],
+      permissions: ["results.write"],
+      shown: false
+    },
     { who: "an Admin", role: "member", roles: ["admin"], permissions: [], shown: true }
   ] as const)("shows the result controls from a Commissioner link only to the commissioner or an Admin: $who", async ({
     role,
@@ -11400,7 +11409,9 @@ describe("match page redesign (#733)", () => {
         return answer;
       }
       if (path === "/auth/me") {
-        return verifiedUserResponse(answers.roles ?? ["user"]);
+        // A commissioner's account holds the Commissioner role's matches.write (#902).
+        const keys = answers.role === "commissioner" ? ["matches.write"] : [];
+        return verifiedUserResponse(answers.roles ?? ["user"], null, keys);
       }
       if (path === "/seasons/season-1") {
         return jsonResponse(seasonEnvelope(answers.role === undefined ? "member" : answers.role, "scheduled"));
@@ -13967,7 +13978,7 @@ describe("match page redesign (#733)", () => {
             return answer;
           }
           if (path === "/auth/me") {
-            return verifiedUserResponse(roles, viewerZone);
+            return verifiedUserResponse(roles, viewerZone, role === "commissioner" ? ["matches.write"] : []);
           }
           if (path === "/seasons/season-1" && inCatchUp) {
             const season = seasonEnvelope(role, "scheduled") as { season: Record<string, unknown> };

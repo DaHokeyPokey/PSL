@@ -14,6 +14,7 @@ from app.main import app
 from app.modules.audit.models import AuditLog
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
 from app.modules.auth.email import LocalEmailPreviewSender
+from app.modules.auth.rbac import MEMBER_BASELINE_PERMISSIONS
 from app.modules.seasons import membership as season_membership
 from app.modules.seasons import schedules as season_schedules
 from app.modules.seasons import services as season_services
@@ -124,7 +125,9 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
 
     monkeypatch.setattr(season_services, "list_season_participants", fake_list_participants)
     app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=commissioner)
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(
+        user=commissioner, permissions=("season_invites.write",)
+    )
     client = TestClient(app)
 
     response = client.get(f"/api/v1/seasons/{season.id}/participants")
@@ -132,6 +135,8 @@ def test_list_participants_returns_capabilities_pending_items_and_actions(
     assert response.status_code == 200
     assert calls[0]["args"] == (fake_db,)
     assert calls[0]["season_id"] == season.id
+    # The service offers invites and removals only with the account's key (#902).
+    assert calls[0]["actor_permissions"] == ("season_invites.write",)
     assert response.json() == {
         "items": [
             {
@@ -269,6 +274,7 @@ def test_commissioner_invite_search_returns_username_only_candidates(
         {
             "args": (fake_db,),
             "actor_is_admin": False,
+            "actor_permissions": ("season_invites.write",),
             "actor_user_id": commissioner.id,
             "limit": 25,
             "offset": 0,
@@ -446,6 +452,7 @@ def test_invite_candidate_search_does_not_match_email_substrings() -> None:
             season_id=season.id,
             actor_user_id=actor.id,
             actor_is_admin=False,
+            actor_permissions=("season_invites.write",),
             query="example.test",
             limit=25,
             offset=0,
@@ -510,6 +517,7 @@ def test_invite_candidate_search_matches_percent_and_underscore_as_typed(
             season_id=season.id,
             actor_user_id=commissioner.id,
             actor_is_admin=False,
+            actor_permissions=("season_invites.write",),
             query=query,
             limit=25,
             offset=0,
@@ -995,6 +1003,7 @@ def test_expired_invite_leaves_the_player_inviteable() -> None:
             season_id=season.id,
             actor_user_id=commissioner.id,
             actor_is_admin=False,
+            actor_permissions=("season_invites.write",),
             query=None,
             limit=25,
             offset=0,
@@ -1024,6 +1033,7 @@ def test_participant_list_leaves_out_expired_invites() -> None:
             db,
             season_id=season.id,
             actor_user_id=commissioner.id,
+            actor_permissions=("season_invites.write",),
             limit=50,
             offset=0,
         )
@@ -1179,6 +1189,7 @@ def test_commissioner_cannot_invite_once_a_schedule_is_published() -> None:
             actor_user_id=commissioner.id,
             actor_participant=_commissioner_row(season, commissioner.id),
             actor_is_admin=False,
+            actor_permissions=("season_invites.write",),
             now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
         )
     )
@@ -1272,6 +1283,7 @@ def test_commissioner_cannot_remove_once_a_schedule_is_published() -> None:
             actor_user_id=commissioner.id,
             actor_participant=_commissioner_row(season, commissioner.id),
             actor_is_admin=False,
+            actor_permissions=("season_invites.write",),
             now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
         )
     )
@@ -1295,11 +1307,45 @@ def test_commissioner_can_invite_in_catch_up_after_the_first_week() -> None:
             actor_user_id=commissioner.id,
             actor_participant=_commissioner_row(season, commissioner.id),
             actor_is_admin=False,
+            actor_permissions=("season_invites.write",),
             now=EXPIRED_AT,
         )
     )
 
     assert capabilities.can_invite_users is True
+
+
+@pytest.mark.parametrize(
+    ("permissions", "actor_is_admin", "can_manage"),
+    [
+        pytest.param(("season_invites.write",), False, True, id="commissioner"),
+        # Their Commissioner role was removed: a plain player in every season (#902).
+        pytest.param(tuple(MEMBER_BASELINE_PERMISSIONS), False, False, id="removed_commissioner"),
+        pytest.param((), True, True, id="admin"),
+    ],
+)
+def test_a_season_commissioner_invites_and_removes_only_with_the_invites_key(
+    permissions: tuple[str, ...], actor_is_admin: bool, can_manage: bool
+) -> None:
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+
+    capabilities = asyncio.run(
+        season_shared._participation_capabilities(
+            FakeSeasonSession(execute_results=[[]]),
+            season=season,
+            actor_user_id=commissioner.id,
+            actor_participant=_commissioner_row(season, commissioner.id),
+            actor_is_admin=actor_is_admin,
+            actor_permissions=permissions,
+            now=datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert (capabilities.can_invite_users, capabilities.can_remove_participants) == (
+        can_manage,
+        can_manage,
+    )
 
 
 @pytest.mark.parametrize("path", ["by_id", "by_token"])

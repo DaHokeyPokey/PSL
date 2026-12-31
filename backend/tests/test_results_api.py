@@ -30,6 +30,7 @@ from app.modules.seasons.results import (
 )
 from app.modules.seasons.standings import StandingRow
 from app.modules.users.models import User, UserStatus
+from tests.support.season_api_fixtures import SEASON_MANAGERS, _season_manager_context
 
 
 class FakeDb:
@@ -134,6 +135,44 @@ def test_submit_result_requires_results_write_permission() -> None:
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "permission_required"
+
+
+# The commissioner's result actions: what follows the result's path, and the body.
+_COMMISSIONER_ACTIONS: dict[str, tuple[str, dict[str, object] | None]] = {
+    "resolve_match_result": ("/resolve", {"submission_id": str(uuid.uuid4())}),
+    "reset_match_result": ("/reset", None),
+    "forfeit_match": ("/forfeit", {"winner_user_id": str(uuid.uuid4())}),
+    "cancel_match": ("/cancel", None),
+}
+
+
+@pytest.mark.parametrize("manager", list(SEASON_MANAGERS))
+@pytest.mark.parametrize("action", list(_COMMISSIONER_ACTIONS))
+def test_commissioner_result_actions_need_matches_write(
+    monkeypatch: pytest.MonkeyPatch, action: str, manager: str
+) -> None:
+    # Every member holds results.write, so the route checks matches.write (#902).
+    suffix, body = _COMMISSIONER_ACTIONS[action]
+    calls: list[object] = []
+
+    async def fake_action(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+        raise result_services.ResultNotFoundError()
+
+    monkeypatch.setattr(result_services, action, fake_action)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _season_manager_context(manager)
+
+    response = TestClient(app).post(
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result{suffix}", json=body
+    )
+
+    # The service checks the season seat; the route lets only the key through to it.
+    reaches_service = SEASON_MANAGERS[manager][2]
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        (404, "result_not_found") if reaches_service else (403, "permission_required")
+    )
+    assert len(calls) == int(reaches_service)
 
 
 def test_submit_result_returns_privacy_filtered_submission(

@@ -38,6 +38,12 @@ export function canCancelSeason(season: SeasonDetail, session: AuthSessionState)
   return canWriteSeason(season, session, "season_lifecycle.write");
 }
 
+// Resolve, Forfeit, Reset and Cancel match: the routes need Matches write, as every member has results.write (#545,
+// #902), and the services that season's commissioner or an Admin.
+export function canDecideSeasonResults(season: SeasonDetail, session: AuthSessionState): boolean {
+  return canWriteSeason(season, session, "matches.write");
+}
+
 function canWriteSeason(season: SeasonDetail, session: AuthSessionState, permission: string): boolean {
   if (isAdminSession(session)) {
     return true;

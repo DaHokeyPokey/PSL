@@ -184,6 +184,7 @@ def test_commissioner_upcoming_list_returns_scoped_scheduled_future_seasons(
         {
             "args": (fake_db,),
             "actor_is_admin": False,
+            "actor_permissions": ("season_overview.write",),
             "actor_user_id": commissioner.id,
             "limit": 25,
             "offset": 0,
@@ -481,6 +482,7 @@ def test_commissioner_focus_returns_season_for_current_commissioner(
         {
             "args": (fake_db,),
             "actor_is_admin": False,
+            "actor_permissions": ("season_overview.write",),
             "actor_user_id": commissioner.id,
         }
     ]
@@ -545,6 +547,7 @@ def test_commissioner_focus_passes_admin_flag_for_admin_users(
         {
             "args": (fake_db,),
             "actor_is_admin": True,
+            "actor_permissions": ("season_overview.write",),
             "actor_user_id": admin.id,
         }
     ]
@@ -634,6 +637,7 @@ def test_commissioner_dashboard_returns_current_summary_and_member_cards(
         {
             "args": (fake_db,),
             "actor_is_admin": False,
+            "actor_permissions": ("season_overview.write",),
             "actor_user_id": commissioner.id,
         }
     ]
@@ -715,6 +719,7 @@ def test_commissioner_focus_selects_current_before_upcoming(
     result = asyncio.run(
         season_services.get_commissioner_season_focus(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=actor.id,
         )
     )
@@ -774,6 +779,7 @@ def test_commissioner_focus_selects_completed_buffer_before_upcoming(
     result = asyncio.run(
         season_services.get_commissioner_season_focus(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=actor.id,
         )
     )
@@ -826,6 +832,7 @@ def test_commissioner_focus_keeps_a_fully_past_season_in_catch_up_current(
     result = asyncio.run(
         season_services.get_commissioner_season_focus(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=actor.id,
         )
     )
@@ -888,6 +895,7 @@ def test_commissioner_focus_keeps_an_ended_season_until_it_is_archived(
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=actor.id,
         )
     )
@@ -1037,6 +1045,7 @@ def test_commissioner_dashboard_lists_the_other_seasons_that_need_an_action(
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=actor.id,
         )
     )
@@ -1151,6 +1160,7 @@ def test_commissioner_dashboard_current_includes_week_standings_and_pool_counts(
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=commissioner.id,
         )
     )
@@ -1260,6 +1270,7 @@ def test_commissioner_dashboard_leaves_out_a_commissioner_who_opted_out(
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=commissioner.id,
         )
     )
@@ -1360,6 +1371,7 @@ def test_commissioner_dashboard_keeps_results_against_an_opted_out_commissioner_
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
+            actor_permissions=("season_overview.write",),
             actor_user_id=commissioner.id,
         )
     )
@@ -1468,6 +1480,7 @@ def test_commissioner_dashboard_leaves_a_valid_draft_schedule_unpublished(
     result = asyncio.run(
         season_services.get_commissioner_dashboard(
             db,
+            actor_permissions=("season_overview.write",),
             actor_is_admin=actor_is_admin,
             actor_user_id=uuid.uuid4() if actor_is_admin else commissioner.id,
         )

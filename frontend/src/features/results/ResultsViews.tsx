@@ -61,6 +61,7 @@ import { type Step, Steps } from "../../components/Steps";
 import { CANNOT_UNDO, type ConfirmActionRequest, type useConfirmAction } from "../../components/useConfirmAction";
 import { useIsPhone } from "../../components/useIsPhone";
 import { useTimerAt } from "../../components/useTimerAt";
+import { canDecideSeasonResults } from "../commissioner/seasonPermissions";
 import { type OtherPlayer, describeEntryOpening, describeZones, othersTimes, zonesMoment } from "../schedule/agreedTime";
 import { AgreedTimeCard, type AgreedTimeForm, MatchTimePicker } from "../schedule/MatchTimePicker";
 import { safeSeasonError } from "../seasons/seasonErrors";
@@ -389,7 +390,7 @@ export function MatchResultPanel({
   }, [awaitingRequest, cancelAction, resultRevision, seasonDecks]);
 
   // The Commissioner panel shows to the season's commissioners and admins from every link (#736).
-  const canManageResults = canManageSeasonResults(session, season);
+  const canManageResults = canDecideSeasonResults(season, session);
 
   // The in-page deck pop-up, when the deck's own window (#475) was blocked or the screen is narrow.
   const [openDeck, setOpenDeck] = useState<{ playerName: string; submissionId: string; windowBlocked: boolean } | null>(
@@ -2666,15 +2667,6 @@ function StandingsTable({ standings }: { standings: StandingRow[] }) {
       </table>
     </div>
   );
-}
-
-// As the server allows: the season's commissioner or an Admin. Every member has results.write, so it is not enough (#545).
-// The Commissioner portal checks the same (ManageSeasonSection).
-function canManageSeasonResults(session: ReturnType<typeof useAuthSession>, season: SeasonDetail): boolean {
-  if (season.currentUserRole === "commissioner") {
-    return true;
-  }
-  return session.status === "authenticated" && session.user.roles.includes("admin");
 }
 
 // Managers see both decks in a dispute; a player sees only their own.

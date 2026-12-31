@@ -35,6 +35,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.shared import (
     _business_today,
+    _commissioner_with_key,
     _date_in_round,
     _load_match_notice,
     _load_pending_invites,
@@ -460,6 +461,7 @@ async def _require_draft_schedule_reader(
     season: Season,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...],
 ) -> SeasonParticipant | None:
     actor_participant = await _require_member_or_admin(
         db,
@@ -471,7 +473,7 @@ async def _require_draft_schedule_reader(
         return actor_participant
     if actor_participant is None:
         return None
-    if actor_participant.role is SeasonParticipantRole.COMMISSIONER:
+    if _commissioner_with_key(actor_participant, actor_permissions, "schedule.write"):
         return actor_participant
     if season.status is SeasonStatus.SCHEDULED:
         return actor_participant
@@ -1256,6 +1258,7 @@ async def get_schedule(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
     include_draft: bool = False,
 ) -> ScheduleResult:
     season = await _load_season(db, season_id=season_id)
@@ -1267,6 +1270,7 @@ async def get_schedule(
             season=season,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            actor_permissions=actor_permissions,
         )
         schedule_status = SeasonScheduleStatus.DRAFT
     else:

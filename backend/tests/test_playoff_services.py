@@ -1454,7 +1454,8 @@ def test_playoff_bracket_response_carries_each_linked_matchs_result_status(by_id
     ("activity", "started"),
     [("none", False), ("recorded", True), ("withdrawn", True), ("reset", True), ("time-only", True)],
 )
-@pytest.mark.parametrize("viewer", ["member", "commissioner", "admin"])
+# A removed commissioner keeps the seat but not the Commissioner role's playoffs.write (#902).
+@pytest.mark.parametrize("viewer", ["member", "commissioner", "removed commissioner", "admin"])
 def test_only_a_bracket_manager_learns_that_a_playoff_result_was_started(
     by_id: bool, activity: str, started: bool, viewer: str
 ) -> None:
@@ -1505,12 +1506,13 @@ def test_only_a_bracket_manager_learns_that_a_playoff_result_was_started(
                 attempt_number=2 if activity == "reset" else 1,
             )
         )
+    manages = viewer in {"commissioner", "admin"}
     participants: list[list[object]] = []
     if viewer != "admin":
         role = (
-            SeasonParticipantRole.COMMISSIONER
-            if viewer == "commissioner"
-            else SeasonParticipantRole.MEMBER
+            SeasonParticipantRole.MEMBER
+            if viewer == "member"
+            else SeasonParticipantRole.COMMISSIONER
         )
         participants.append([_participant(season_id=season.id, user_id=actor.id, role=role)])
     db = FakePlayoffSession(
@@ -1526,13 +1528,14 @@ def test_only_a_bracket_manager_learns_that_a_playoff_result_was_started(
             # A pending result's entry rows: none is left.
             *([[]] if activity in {"withdrawn", "reset"} else []),
             # Read again only for whoever may reopen.
-            *([] if viewer == "member" else [list(results)]),
+            *([list(results)] if manages else []),
         ]
     )
     kwargs: dict[str, Any] = {
         "season_id": season.id,
         "actor_user_id": actor.id,
         "actor_global_roles": (GlobalRole.ADMIN,) if viewer == "admin" else (),
+        "actor_permissions": ("playoffs.write",) if viewer == "commissioner" else (),
     }
 
     result = asyncio.run(
@@ -1542,7 +1545,7 @@ def test_only_a_bracket_manager_learns_that_a_playoff_result_was_started(
     )
 
     response = PlayoffBracketResponse.from_result(result)
-    assert response.result_activity_started is (None if viewer == "member" else started)
+    assert response.result_activity_started is (started if manages else None)
     assert response.matches[0].result_status == ("dispute" if activity == "recorded" else "tbd")
     assert db.execute_results == []
 

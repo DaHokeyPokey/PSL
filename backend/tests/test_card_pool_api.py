@@ -79,10 +79,12 @@ from app.modules.vault.services import (
 from tests.support.db_fakes import FakeExecuteResult
 from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 from tests.support.season_api_fixtures import (
+    SEASON_MANAGERS,
     SQLITE_CANCEL_MODELS,
     SQLiteSeasonSession,
     _cancel_cleanup_engine,
     _create_cancel_cleanup_sqlite_tables,
+    _season_manager_context,
 )
 
 
@@ -350,7 +352,9 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
         fake_update_card_pool_entry,
     )
     app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    app.dependency_overrides[require_verified_user] = lambda: _season_manager_context(
+        "commissioner", user=actor
+    )
     client = TestClient(app)
 
     response = client.put(
@@ -396,7 +400,10 @@ def test_update_card_pool_entry_route_refuses_a_players_own_pool() -> None:
     # Only the season and membership reads: any pool or Vault read or write would run out.
     db = FakeCardPoolSession(execute_results=[[season], [participant]])
     app.dependency_overrides[get_db_session] = lambda: db
-    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    # The Commissioner keys, as a commissioner of another season holds: only the service refuses.
+    app.dependency_overrides[require_verified_user] = lambda: _season_manager_context(
+        "commissioner", user=actor
+    )
     client = TestClient(app)
 
     response = client.put(
@@ -411,6 +418,58 @@ def test_update_card_pool_entry_route_refuses_a_players_own_pool() -> None:
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "card_pool_player_edit_not_allowed"
     assert [type(item) for item in db.added] == [AuditLog]
+
+
+_OTHER_PLAYERS_CARD = {"card_printing_id": str(uuid.uuid4()), "owner_user_id": str(uuid.uuid4())}
+
+
+@pytest.mark.parametrize("manager", list(SEASON_MANAGERS))
+@pytest.mark.parametrize(
+    ("service", "method", "path", "body"),
+    [
+        (
+            "update_card_pool_entry",
+            "PUT",
+            "card-pool/entries",
+            {**_OTHER_PLAYERS_CARD, "quantity": 4},
+        ),
+        (
+            "record_commissioner_weekly_adjustment",
+            "POST",
+            "card-pool/weekly-adjustments",
+            {**_OTHER_PLAYERS_CARD, "week_number": 1, "quantity_delta": 1},
+        ),
+    ],
+)
+def test_commissioner_pool_tools_need_season_settings_write(
+    monkeypatch: pytest.MonkeyPatch,
+    service: str,
+    method: str,
+    path: str,
+    body: dict[str, object],
+    manager: str,
+) -> None:
+    # Every player holds season_vault.write, so the route checks season_settings.write (#902).
+    calls: list[object] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+        raise card_pool_services.CardPoolNotFoundError()
+
+    monkeypatch.setattr(card_pool_services, service, fake_service)
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _season_manager_context(manager)
+
+    response = TestClient(app).request(
+        method, f"/api/v1/seasons/{uuid.uuid4()}/{path}", json=body
+    )
+
+    # The service checks the season seat; the route lets only the key through to it.
+    reaches_service = SEASON_MANAGERS[manager][2]
+    assert (response.status_code, response.json()["error"]["code"]) == (
+        (404, "card_pool_not_found") if reaches_service else (403, "permission_required")
+    )
+    assert len(calls) == int(reaches_service)
 
 
 def test_the_player_weekly_intake_route_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1111,7 +1170,9 @@ def test_commissioner_weekly_adjustment_route_targets_owner_after_week_end(
         fake_record_adjustment,
     )
     app.dependency_overrides[get_db_session] = lambda: fake_db
-    app.dependency_overrides[require_verified_user] = lambda: _verified_context(user=actor)
+    app.dependency_overrides[require_verified_user] = lambda: _season_manager_context(
+        "commissioner", user=actor
+    )
     client = TestClient(app)
 
     response = client.post(
@@ -6770,7 +6831,7 @@ def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_
         .values(role=SeasonParticipantRole.COMMISSIONER)
     )
     world.db.session.commit()
-    commissioner = _verified_context(user=world.viewer)
+    commissioner = _season_manager_context("commissioner", user=world.viewer)
     app.dependency_overrides[get_db_session] = lambda: world.db
     app.dependency_overrides[require_verified_user] = lambda: commissioner
     url = f"/api/v1/seasons/{world.season.id}/card-pool/entries"
@@ -7060,7 +7121,10 @@ def test_card_pool_routes_cap_each_number(
 
     monkeypatch.setattr(card_pool_services, service, fake_service)
     app.dependency_overrides[get_db_session] = lambda: FakeDb()
-    app.dependency_overrides[require_verified_user] = lambda: _verified_context()
+    # The Commissioner keys open every one of these routes, the commissioner's tools too.
+    app.dependency_overrides[require_verified_user] = lambda: _season_manager_context(
+        "commissioner"
+    )
     client = TestClient(app)
 
     def send(value: int) -> Any:
