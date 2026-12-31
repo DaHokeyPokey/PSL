@@ -1872,7 +1872,13 @@ function useVaultWorkspace({
     const takeSavedDeck = (savedDeck: (currentDeck: VaultDeck) => VaultDeck) => {
       // A Weekly Add changed the deck while this save was out, so the answer may hold its cards from before that (#335).
       const answerMayBeOld = (deckDetailRequestRef.current[activeDeck.deckId] ?? 0) !== sentDetailRequest;
-      if (answerMayBeOld && decksRef.current.find((deck) => deck.deckId === activeDeck.deckId)?.cards === sentCards) {
+      // Once a read finds the season archived, its decks are only what the server saved (#914): the reset to the cards
+      // saved before this one is no edit to keep.
+      const isArchived = isSeasonArchivedRef.current === true;
+      if (
+        answerMayBeOld &&
+        (isArchived || decksRef.current.find((deck) => deck.deckId === activeDeck.deckId)?.cards === sentCards)
+      ) {
         reloadDeck(activeDeck.deckId);
         return;
       }
@@ -1883,7 +1889,7 @@ function useVaultWorkspace({
             return currentDeck;
           }
           const nextDeck = savedDeck(currentDeck);
-          return currentDeck.cards === sentCards ? nextDeck : { ...nextDeck, cards: currentDeck.cards };
+          return currentDeck.cards === sentCards || isArchived ? nextDeck : { ...nextDeck, cards: currentDeck.cards };
         })
       );
       if (!answerMayBeOld) {

@@ -371,19 +371,39 @@ function changingSeasonWorkspace() {
   };
   const week = { locked: false };
   const deckDetail: { held: Promise<void> | null } = { held: null };
+  // Every season and deck-detail answer sent so far, so a test can wait until the page has them.
+  const seasonAnswers: Promise<unknown>[] = [];
+  const deckDetailAnswers: Promise<unknown>[] = [];
   const baseFetch = seasonFetch();
+  const answerSeason = async (input: RequestInfo | URL, init?: RequestInit) => {
+    await season.held;
+    if (season.answer === "error") {
+      return jsonResponse({ detail: { code: "internal_error", message: "Try again." } }, { status: 500 });
+    }
+    const body = (await (await baseFetch(input, init)).json()) as { season: Record<string, unknown> };
+    return jsonResponse({ season: { ...body.season, status: season.answer } });
+  };
+  const answerDeckDetail = async (input: RequestInfo | URL, init?: RequestInit) => {
+    await deckDetail.held;
+    return baseFetch(input, init);
+  };
+  // Waits for every answer sent that isn't held, then for the page to take them in.
+  const settled = () =>
+    act(async () => {
+      await Promise.allSettled([...(season.held ? [] : seasonAnswers), ...(deckDetail.held ? [] : deckDetailAnswers)]);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = requestUrl(input);
     if (pathname.endsWith("/seasons/season-1")) {
-      await season.held;
-      if (season.answer === "error") {
-        return jsonResponse({ detail: { code: "internal_error", message: "Try again." } }, { status: 500 });
-      }
-      const body = (await (await baseFetch(input, init)).json()) as { season: Record<string, unknown> };
-      return jsonResponse({ season: { ...body.season, status: season.answer } });
+      const answer = answerSeason(input, init);
+      seasonAnswers.push(answer);
+      return answer;
     }
     if (pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
-      await deckDetail.held;
+      const answer = answerDeckDetail(input, init);
+      deckDetailAnswers.push(answer);
+      return answer;
     }
     if (pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
       const lockedWeek = { submitted_cards: 0, week_number: 1 };
@@ -415,22 +435,21 @@ function changingSeasonWorkspace() {
   const otherPage = new BroadcastChannel("psl");
   onTestFinished(() => otherPage.close());
   const seasonReads = () => fetchCalls((pathname) => pathname.endsWith("/seasons/season-1")).length;
-  const announcePoolChange = () =>
-    otherPage.postMessage({ deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
+  const announcePoolChange = (deckIds: string[]) =>
+    otherPage.postMessage({ deckIds, from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
   return {
     deckDetail,
     season,
-    // Week 1 locks, as archiving does, and the page reads the season again, which answers `answer` (held or not).
-    async lockWeekAndReadSeason(answer: "active" | "archived" | "error") {
+    settled,
+    // Week 1 locks, as archiving does, and the page reads the season again, which answers `answer`. Unless the
+    // read is held, this waits until the page has the answer. The save that locked it may change `changedDeckIds`.
+    async lockWeekAndReadSeason(answer: "active" | "archived" | "error", changedDeckIds: string[] = []) {
       const readsBefore = seasonReads();
       season.answer = answer;
       week.locked = true;
-      announcePoolChange();
+      announcePoolChange(changedDeckIds);
       await waitFor(() => expect(seasonReads()).toBe(readsBefore + 1));
-      // The page takes the answer, unless it is held.
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
+      await settled();
     }
   };
 }
@@ -672,23 +691,23 @@ describe("Active deck workspace", () => {
         answerRead = resolve;
       });
       await page.lockWeekAndReadSeason("error");
-      expect(["Save Deck", "Discard Deck", "Rename deck"].map((name) => shows(deckPanel, name))).toEqual([
-        false,
-        false,
-        false
-      ]);
+      await waitFor(() =>
+        expect(["Save Deck", "Discard Deck", "Rename deck"].map((name) => shows(deckPanel, name))).toEqual([
+          false,
+          false,
+          false
+        ])
+      );
       draftKept();
 
       // It fails: still unknown, so still no changes, and the draft stays.
-      await act(async () => {
-        answerRead();
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      });
+      answerRead();
+      page.season.held = null;
+      await page.settled();
       expect(shows(deckPanel, "Save Deck")).toBe(false);
       draftKept();
 
       // The next Weekly Add answer reads the season again, and the page follows that answer.
-      page.season.held = null;
       await page.lockWeekAndReadSeason(answer);
       await waitFor(() => expect(shows(deckPanel, "Save Deck")).toBe(keepsDraft));
       if (keepsDraft) {
@@ -2032,6 +2051,51 @@ describe("Edits made while a save runs", () => {
     }
   );
 
+  // A save that lands after a read found the season archived is the deck now (#914): the reset to the cards saved
+  // before it is no edit to keep. When a Weekly Add changed the deck meanwhile, the answer may be old, so the deck
+  // loads again: this server's detail holds 3 cards. On an active season a card added while it saved still stays.
+  it.each([
+    ["archived", [], "4 of 40 cards", false],
+    ["archived", ["season-deck-1"], "3 of 40 cards", false],
+    ["active", [], "5 of 40 cards", true]
+  ] as const)(
+    "takes a season deck's save answered after a later read finds the season %s, deck changed: %j (#914)",
+    async (answer, changedDeckIds, shownCount, keepsEdit) => {
+      const page = changingSeasonWorkspace();
+      const save = holdSave(globalThis.fetch, "/seasons/season-1/decks/season-deck-1/cards");
+      const user = userEvent.setup();
+      renderSeasonVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+      const poolPanel = screen.getByRole("region", { name: "Season pool" });
+      await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+      const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+      expect(await within(deckStatus(deckPanel)).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
+      const addPooledBolt = async () => {
+        await user.click(within(poolPanel).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+        dragSelectedTileToTarget(within(poolPanel).getByRole("article", { name: "Lightning Bolt" }), deckPanel);
+      };
+      await addPooledBolt();
+      expect(await within(deckStatus(deckPanel)).findByText(deckCount("4 of 40 cards"))).toBeTruthy();
+      await user.click(within(deckPanel).getByRole("button", { name: "Save Deck" }));
+      await confirmStep(user, "Save Deck");
+      await waitFor(() => expect(save.answer).toBeDefined());
+      if (keepsEdit) {
+        await addPooledBolt();
+        expect(await within(deckStatus(deckPanel)).findByText(deckCount("5 of 40 cards"))).toBeTruthy();
+      }
+
+      await page.lockWeekAndReadSeason(answer, [...changedDeckIds]);
+      await act(async () => save.answer?.(jsonResponse(seasonDeckDetail(4))));
+      await page.settled();
+
+      await waitFor(() => expect(within(deckStatus(deckPanel)).getByText(deckCount(shownCount))).toBeTruthy());
+      expect(within(deckStatus(deckPanel)).queryByText("Unsaved changes") !== null).toBe(keepsEdit);
+      expect(leaveWarns()).toBe(keepsEdit);
+      expect(within(deckPanel).getByRole("button", { name: "Export to Profile" })).toBeTruthy();
+    }
+  );
+
   it("takes the saved season deck and keeps a card added while it saved", async () => {
     const save = holdSave(seasonFetch(), "/seasons/season-1/decks/season-deck-1/cards");
     const user = userEvent.setup();
@@ -2299,10 +2363,9 @@ describe("Drops on a deck before it loads", () => {
     dragSelectedTileToTarget(boltTile, deckTile);
 
     await page.lockWeekAndReadSeason("archived");
-    await act(async () => {
-      answerDetail();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    answerDetail();
+    page.deckDetail.held = null;
+    await page.settled();
 
     const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
     expect(await within(deckStatus(deckPanel)).findByText(deckCount("3 of 40 cards"))).toBeTruthy();

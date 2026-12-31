@@ -457,12 +457,14 @@ def test_a_season_deck_write_racing_the_seasons_archive_queues_on_the_season_row
         elif write != "create":
             ids["deck_id"] = burn.id
         if write == "save":
-            # A card from the owner's pool, into the empty deck.
+            # A card from the owner's pool, into the empty deck, saved on the version it was opened
+            # at: without one, only a repeat of the saved cards passes the stale check (#810).
             ids["cards"] = [
                 profile_decks.ProfileDeckSaveCard(
                     selected_card_id=None, card_printing_id=world.season_only
                 )
             ]
+            ids["version"] = profile_decks.deck_cards_version({})
         before = await _season_deck_rows(world.one_id)
         archive = _run(
             season_lifecycle.archive_season,
