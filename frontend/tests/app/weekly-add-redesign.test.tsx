@@ -530,7 +530,7 @@ describe("Weekly Add: over the allowance (frame 5, #702)", () => {
     const save = within(header).getByRole("button", { name: "Save Weekly Add · 87" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     // The disabled look every button shares (#685), readable rather than gold on gold.
-    expect(cascadedValue(save, "color")).toBe("var(--psl-text-muted) !important");
+    expect(cascadedValue(save, "color")).toBe("var(--psl-button-disabled-text) !important");
 
     for (let copies = 0; copies < 3; copies += 1) {
       fireEvent.click(within(add).getByRole("button", { name: "Remove one Lightning Bolt" }));
