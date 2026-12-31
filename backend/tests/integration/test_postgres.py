@@ -2240,6 +2240,7 @@ def test_commissioner_dashboard_loads_a_current_season_without_a_published_sched
             async with sessionmaker() as session:
                 result = await season_services.get_commissioner_dashboard(
                     session,
+                    actor_permissions=("season_overview.write",),
                     actor_user_id=user_id,
                 )
             assert result.focus == "current"
@@ -6394,6 +6395,7 @@ def test_a_rules_version_is_only_read_through_its_own_season_in_postgres(
                 season_id=season_b.season_id,
                 actor_user_id=season_b.commissioner_id,
                 actor_is_admin=False,
+                actor_permissions=("season_settings.write",),
             )
             own = await season_services.get_season_rules_version(
                 session,
@@ -6401,6 +6403,7 @@ def test_a_rules_version_is_only_read_through_its_own_season_in_postgres(
                 version_id=version_b.id,
                 actor_user_id=season_b.commissioner_id,
                 actor_is_admin=False,
+                actor_permissions=("season_settings.write",),
             )
             assert own.rules_text == "# B rules"
 
@@ -6417,6 +6420,7 @@ def test_a_rules_version_is_only_read_through_its_own_season_in_postgres(
                         version_id=version_b.id,
                         actor_user_id=actor_user_id,
                         actor_is_admin=actor_is_admin,
+                        actor_permissions=("season_settings.write",),
                     )
                 assert raised.value.status_code == 404
                 assert raised.value.code == "season_rules_version_not_found"
@@ -6528,6 +6532,7 @@ def test_saving_season_rules_notifies_the_other_players_and_keeps_every_version_
                 season_id=season.season_id,
                 actor_user_id=season.commissioner_id,
                 actor_is_admin=False,
+                actor_permissions=("season_settings.write",),
             )
             oldest = await season_services.get_season_rules_version(
                 session,
@@ -6535,6 +6540,7 @@ def test_saving_season_rules_notifies_the_other_players_and_keeps_every_version_
                 version_id=versions[-1].id,
                 actor_user_id=season.commissioner_id,
                 actor_is_admin=False,
+                actor_permissions=("season_settings.write",),
             )
             detail = await season_services.get_season_detail(
                 session, season_id=season.season_id, actor_user_id=season.member_id
@@ -6566,6 +6572,7 @@ def test_rules_copy_sources_are_the_managed_seasons_with_rules_in_postgres(
                 session,
                 actor_user_id=actor_user_id,
                 actor_is_admin=actor_is_admin,
+                actor_permissions=("season_settings.write",),
                 exclude_season_id=exclude,
             )
         return [source.season_id for source in sources]
@@ -6608,6 +6615,7 @@ def test_rules_copy_sources_are_the_managed_seasons_with_rules_in_postgres(
                     season_id=with_rules.season_id,
                     actor_user_id=commissioner_id,
                     actor_is_admin=False,
+                    actor_permissions=("season_settings.write",),
                 )
             )[0]
             copied = await season_services.get_season_rules_version(
@@ -6616,6 +6624,7 @@ def test_rules_copy_sources_are_the_managed_seasons_with_rules_in_postgres(
                 version_id=latest.id,
                 actor_user_id=commissioner_id,
                 actor_is_admin=False,
+                actor_permissions=("season_settings.write",),
             )
         assert copied.rules_text == "# Copy me"
         assert (
@@ -8947,7 +8956,9 @@ def test_a_fully_past_catch_up_season_stays_open_until_it_is_finished_in_postgre
         async def dashboard() -> season_services.CommissionerDashboardResult:
             async with sessionmaker() as session:
                 return await season_services.get_commissioner_dashboard(
-                    session, actor_user_id=world.commissioner_id
+                    session,
+                    actor_permissions=("season_overview.write",),
+                    actor_user_id=world.commissioner_id,
                 )
 
         current = await dashboard()

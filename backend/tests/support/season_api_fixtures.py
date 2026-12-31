@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Generator
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.main import app
 from app.modules.audit.models import AuditLog
+from app.modules.auth import rbac
 from app.modules.auth.models import GlobalRole, UserSession
 from app.modules.auth.services import AuthenticatedSessionContext
 from app.modules.cards.models import ScryfallSet
@@ -336,6 +338,27 @@ def _verified_context(
         global_roles=roles,
         permissions=permissions,
         session=session,
+    )
+
+# Who calls a commissioner's route: their account roles and keys, and whether its key lets them
+# through. A season commissioner whose Commissioner role was removed keeps only the member keys:
+# a plain player in every season (#585, #902).
+SEASON_MANAGERS: dict[str, tuple[tuple[str, ...], frozenset[str], bool]] = {
+    "removed commissioner": ((rbac.MEMBER_ROLE_SLUG,), rbac.MEMBER_BASELINE_PERMISSIONS, False),
+    "commissioner": (
+        (rbac.MEMBER_ROLE_SLUG, rbac.COMMISSIONER_ROLE_SLUG),
+        rbac.MEMBER_BASELINE_PERMISSIONS | rbac.COMMISSIONER_BASELINE_PERMISSIONS,
+        True,
+    ),
+    "admin": ((rbac.ADMIN_ROLE_SLUG,), frozenset(), True),
+}
+
+def _season_manager_context(
+    manager: str, *, user: User | None = None
+) -> AuthenticatedSessionContext:
+    roles, permissions, _ = SEASON_MANAGERS[manager]
+    return replace(
+        _verified_context(permissions=tuple(sorted(permissions)), user=user), roles=roles
     )
 
 def _set_record(**overrides: object) -> ScryfallSet:

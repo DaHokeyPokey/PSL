@@ -1401,11 +1401,14 @@ def test_get_schedule_lists_the_saved_roster_including_a_player_with_no_fixtures
     assert [player.id for player in ScheduleResponse.from_result(result).participants] == roster
 
 
+# The season's commissioner hears of it only while their account holds schedule.write: one whose
+# Commissioner role was removed keeps the seat, with the member keys only (#902, AID-952).
+@pytest.mark.parametrize("commissioner_keys", [["schedule.write"], ["schedule.read"]])
 @pytest.mark.parametrize("agreement", ["time", "date", "cleared"])
 @pytest.mark.parametrize("in_catch_up", [False, True])
 @pytest.mark.parametrize("kind", [SeasonScheduleKind.REGULAR_SEASON, SeasonScheduleKind.PLAYOFF])
 def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
-    in_catch_up: bool, kind: SeasonScheduleKind, agreement: str
+    in_catch_up: bool, kind: SeasonScheduleKind, agreement: str, commissioner_keys: list[str]
 ) -> None:
     # Each reader sees the time in their profile timezone, else the league's (#272). A date
     # without a time reads as the date alone (D-155).
@@ -1446,14 +1449,23 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
     )
     agreed_time = datetime(2099, 6, 2, 23, 0, tzinfo=UTC) if agreement == "time" else None
     agreed_date = None if cleared else date(2099, 6, 2)
+    told = "schedule.write" in commissioner_keys
     # Catch-up sends no notifications, so it never looks up the managers or the match's names.
     notice: list[list[object]] = (
-        [] if in_catch_up else [[round_record], [opponent, actor, commissioner, admin]]
+        []
+        if in_catch_up
+        else [[round_record], [opponent, actor, *([commissioner] if told else []), admin]]
     )
     managers: list[list[object]] = (
         []
         if in_catch_up
-        else [[actor_participant, opponent_participant, commissioner_participant], [admin]]
+        # The seats, the Admins, then the commissioner's roles and keys.
+        else [
+            [actor_participant, opponent_participant, commissioner_participant],
+            [admin],
+            [],
+            list(commissioner_keys),
+        ]
     )
     # A date or time is checked against the match's round (#813).
     round_check: list[list[object]] = [] if cleared else [[round_record]]
@@ -1492,7 +1504,7 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
     assert result.match.agreed_match_time_set_by_user_id == actor.id
     notifications = [item for item in db.added if isinstance(item, Notification)]
     assert {notification.user_id for notification in notifications} == (
-        set() if in_catch_up else {opponent.id, commissioner.id, admin.id}
+        set() if in_catch_up else {opponent.id, admin.id, *([commissioner.id] if told else [])}
     )
     assert all(notification.resource_id == match.id for notification in notifications)
     assert {notification.type for notification in notifications} == (
@@ -1510,8 +1522,15 @@ def test_set_agreed_match_time_notifies_opponent_managers_and_audits(
         if in_catch_up
         else {
             opponent.id: f"Your {week} match vs Player One {change('Tue, Jun 2, 6:00 PM CDT')}",
-            commissioner.id: (
-                f"The {week} match Player One vs Player Two {change('Tue, Jun 2, 7:00 PM EDT')}"
+            **(
+                {
+                    commissioner.id: (
+                        f"The {week} match Player One vs Player Two"
+                        f" {change('Tue, Jun 2, 7:00 PM EDT')}"
+                    )
+                }
+                if told
+                else {}
             ),
             admin.id: f"The {week} match Player One vs Player Two {change('Tue, Jun 2, 4:00 PM PDT')}",
         }

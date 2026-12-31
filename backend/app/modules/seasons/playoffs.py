@@ -47,6 +47,7 @@ from app.modules.seasons.shared import (
     ARCHIVE_GRACE_PERIOD,
     MAX_PLAYOFF_PLAYERS,
     _clear_agreement_outside_round,
+    _commissioner_with_key,
     _notify_user,
     derive_playoff_end_date,
     format_display_date,
@@ -448,10 +449,12 @@ async def _load_final_snapshot(
 
 
 def _can_manage(
-    participant: SeasonParticipant | None, actor_global_roles: tuple[GlobalRole, ...]
+    participant: SeasonParticipant | None,
+    actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...],
 ) -> bool:
-    return _is_admin(actor_global_roles) or (
-        participant is not None and participant.role is SeasonParticipantRole.COMMISSIONER
+    return _is_admin(actor_global_roles) or _commissioner_with_key(
+        participant, actor_permissions, "playoffs.write"
     )
 
 
@@ -1175,6 +1178,7 @@ async def get_playoff_bracket(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
 ) -> PlayoffBracketResult:
     season = await _load_season(db, season_id=season_id)
     if season is None:
@@ -1210,7 +1214,7 @@ async def get_playoff_bracket(
                 results=await _load_results(db, schedule_id=schedule.id),
                 season_matches=season_matches,
             )
-            if _can_manage(participant, actor_global_roles)
+            if _can_manage(participant, actor_global_roles, actor_permissions)
             else None
         ),
     )
@@ -1223,6 +1227,7 @@ async def get_playoff_bracket_by_id(
     playoff_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
 ) -> PlayoffBracketResult:
     season = await _load_season(db, season_id=season_id)
     if season is None:
@@ -1238,7 +1243,7 @@ async def get_playoff_bracket_by_id(
     if bracket is None:
         raise PlayoffNotFoundError()
     if bracket.status is SeasonPlayoffBracketStatus.DRAFT and not _can_manage(
-        participant, actor_global_roles
+        participant, actor_global_roles, actor_permissions
     ):
         raise PlayoffNotPublishedError()
     schedule = await _load_schedule(db, schedule_id=bracket.schedule_id)
@@ -1262,7 +1267,7 @@ async def get_playoff_bracket_by_id(
                 results=await _load_results(db, schedule_id=schedule.id),
                 season_matches=season_matches,
             )
-            if _can_manage(participant, actor_global_roles)
+            if _can_manage(participant, actor_global_roles, actor_permissions)
             else None
         ),
     )
@@ -1275,6 +1280,7 @@ async def get_regular_season_snapshot_for_playoff(
     playoff_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
 ) -> SeasonFinalSnapshot:
     bracket_result = await get_playoff_bracket_by_id(
         db,
@@ -1282,6 +1288,7 @@ async def get_regular_season_snapshot_for_playoff(
         playoff_id=playoff_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
     )
     if bracket_result.bracket.status is SeasonPlayoffBracketStatus.DRAFT:
         raise PlayoffSnapshotNotFoundError()

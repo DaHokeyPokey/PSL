@@ -222,6 +222,7 @@ async def get_commissioner_season_focus(
         result = await season_services.get_commissioner_season_focus(
             db,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_permissions=context.permissions,
             actor_user_id=context.user.id,
         )
     except season_services.SeasonServiceError as exc:
@@ -238,6 +239,7 @@ async def get_commissioner_dashboard(
         result = await season_services.get_commissioner_dashboard(
             db,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_permissions=context.permissions,
             actor_user_id=context.user.id,
         )
     except season_services.SeasonServiceError as exc:
@@ -256,6 +258,7 @@ async def list_commissioner_upcoming_seasons(
         page = await season_services.list_commissioner_upcoming_seasons(
             db,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_permissions=context.permissions,
             actor_user_id=context.user.id,
             limit=limit,
             offset=offset,
@@ -490,6 +493,7 @@ async def list_season_rules_copy_sources(
         db,
         actor_user_id=context.user.id,
         actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+        actor_permissions=context.permissions,
         exclude_season_id=exclude_season_id,
     )
     return SeasonRulesCopySourcesResponse(
@@ -509,6 +513,7 @@ async def get_season(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
@@ -599,6 +604,7 @@ async def list_season_decks(
             owner_user_id=owner_user_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except deck_services.SeasonDeckServiceError as exc:
         _raise_deck_api_error(exc)
@@ -624,6 +630,7 @@ async def get_season_deck(
             actor_user_id=context.user.id,
             deck_id=deck_id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except deck_services.SeasonDeckServiceError as exc:
         _raise_deck_api_error(exc)
@@ -797,6 +804,7 @@ async def list_season_participants(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             limit=limit,
             offset=offset,
         )
@@ -832,6 +840,7 @@ async def get_season_member_avatar(
             user_id=user_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             settings=settings,
         )
     except season_services.SeasonServiceError as exc:
@@ -860,6 +869,7 @@ async def search_season_invite_candidates(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_permissions=context.permissions,
             query=_normalize_optional_query(q),
             limit=limit,
             offset=offset,
@@ -882,6 +892,7 @@ async def get_schedule(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             include_draft=view == "draft",
         )
     except schedule_services.ScheduleServiceError as exc:
@@ -1118,6 +1129,7 @@ async def submit_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             score=payload.to_score(),
             note=payload.note,
             season_deck_id=payload.season_deck_id,
@@ -1148,6 +1160,7 @@ async def edit_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=payload.entry_version,
             score=payload.to_score(),
             note=payload.note,
@@ -1179,6 +1192,7 @@ async def withdraw_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=entry_version,
             request_id=request_context.request_id,
         )
@@ -1207,6 +1221,7 @@ async def confirm_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=payload.entry_version,
             season_deck_id=payload.season_deck_id,
             request_id=request_context.request_id,
@@ -1236,6 +1251,7 @@ async def dispute_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=payload.entry_version,
             note=payload.note,
             season_deck_id=payload.season_deck_id,
@@ -1263,6 +1279,7 @@ async def get_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except result_services.ResultServiceError as exc:
         _raise_result_api_error(exc)
@@ -1278,7 +1295,8 @@ async def resolve_match_result(
     match_id: uuid.UUID,
     payload: ResultResolutionRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    # Every member holds results.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("matches.write")),
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> MatchResultEnvelope:
     request_context = request_context_from_request(request)
@@ -1306,7 +1324,8 @@ async def reset_match_result(
     season_id: uuid.UUID,
     match_id: uuid.UUID,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    # Every member holds results.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("matches.write")),
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> MatchResultEnvelope:
     request_context = request_context_from_request(request)
@@ -1333,7 +1352,8 @@ async def forfeit_match(
     match_id: uuid.UUID,
     payload: ResultForfeitRequest,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    # Every member holds results.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("matches.write")),
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> MatchResultEnvelope:
     request_context = request_context_from_request(request)
@@ -1360,7 +1380,8 @@ async def cancel_match(
     season_id: uuid.UUID,
     match_id: uuid.UUID,
     request: Request,
-    context: AuthenticatedSessionContext = Depends(require_permission("results.write")),
+    # Every member holds results.write: a removed commissioner is a player here (#902, #585).
+    context: AuthenticatedSessionContext = Depends(require_permission("matches.write")),
     db: result_services.ResultDbSession = Depends(get_db_session),
 ) -> MatchResultEnvelope:
     request_context = request_context_from_request(request)
@@ -1421,6 +1442,7 @@ async def get_playoff_bracket(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except playoff_services.PlayoffServiceError as exc:
         _raise_playoff_api_error(exc)
@@ -1441,6 +1463,7 @@ async def get_playoff_bracket_by_id(
             playoff_id=playoff_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except playoff_services.PlayoffServiceError as exc:
         _raise_playoff_api_error(exc)
@@ -1464,6 +1487,7 @@ async def get_regular_season_snapshot_for_playoff(
             playoff_id=playoff_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except playoff_services.PlayoffServiceError as exc:
         _raise_playoff_api_error(exc)
@@ -1659,6 +1683,7 @@ async def list_season_rules_versions(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_permissions=context.permissions,
         )
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)
@@ -1684,6 +1709,7 @@ async def get_season_rules_version(
             version_id=version_id,
             actor_user_id=context.user.id,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            actor_permissions=context.permissions,
         )
     except season_services.SeasonServiceError as exc:
         _raise_api_error(exc)

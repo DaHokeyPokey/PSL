@@ -512,8 +512,9 @@ def test_a_draft_bracket_tells_only_a_member_that_it_is_not_published(
         execute_results=[[season], participants, [bracket], [schedule], [], [], [], []]
     )
     app.dependency_overrides[get_db_session] = lambda: db
+    # The Commissioner role's keys: only the season seat decides (#902).
     app.dependency_overrides[require_verified_user] = lambda: _verified_context(
-        permissions=("playoffs.read",),
+        permissions=("playoffs.read", "playoffs.write"),
         user=actor,
     )
 

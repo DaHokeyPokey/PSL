@@ -14,6 +14,7 @@ from app.core.security import utc_now
 from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.audit.service import write_audit_event
 from app.modules.auth.models import GlobalRole
+from app.modules.auth.rbac import has_permission
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
 from app.modules.seasons.models import (
     Notification,
@@ -77,6 +78,7 @@ from .shared import (
     SeasonDbSession,
     SeasonDetailResult,
     SeasonDraftPage,
+    SeasonForbiddenError,
     SeasonInCatchUpError,
     SeasonListPage,
     SeasonNotFoundError,
@@ -91,6 +93,7 @@ from .shared import (
     _business_today,
     _catch_up_current_week,
     _clear_agreement_outside_round,
+    _commissioner_with_key,
     _count_active_members,
     _date_on_or_after_week_day,
     _has_published_regular_schedule,
@@ -412,9 +415,13 @@ async def list_commissioner_upcoming_seasons(
     *,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool = False,
+    actor_permissions: tuple[str, ...] = (),
     limit: int,
     offset: int,
 ) -> SeasonListPage:
+    if not actor_is_admin and not has_permission(actor_permissions, "season_overview.write"):
+        # No seat counts without the key: a removed commissioner is a player (#902).
+        return SeasonListPage(results=[], limit=limit, offset=offset, has_more=False)
     season_query = select(Season).where(Season.status.in_(PUBLISHED_LIFECYCLE_STATUSES))
     if not actor_is_admin:
         season_query = season_query.join(
@@ -491,12 +498,14 @@ async def get_season_detail(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
+    actor_permissions: tuple[str, ...] = (),
 ) -> SeasonDetailResult:
     season = await _require_season_viewer(
         db,
         season_id=season_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
     )
     selected_set = (
         await _load_allowed_set(db, set_id=season.selected_set_id, held=True)
@@ -1761,16 +1770,21 @@ async def _load_rules_season(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
+    actor_permissions: tuple[str, ...],
 ) -> Season:
     season = await _load_season(db, season_id=season_id)
     if season is None:
         raise SeasonNotFoundError()
-    await _require_commissioner_or_admin(
+    actor_participant = await _require_commissioner_or_admin(
         db,
         season_id=season.id,
         actor_user_id=actor_user_id,
         actor_is_admin=actor_is_admin,
     )
+    if not actor_is_admin and not _commissioner_with_key(
+        actor_participant, actor_permissions, "season_settings.write"
+    ):
+        raise SeasonForbiddenError()
     return season
 
 async def list_season_rules_versions(
@@ -1779,9 +1793,14 @@ async def list_season_rules_versions(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
+    actor_permissions: tuple[str, ...] = (),
 ) -> list[SeasonRulesVersionResult]:
     season = await _load_rules_season(
-        db, season_id=season_id, actor_user_id=actor_user_id, actor_is_admin=actor_is_admin
+        db,
+        season_id=season_id,
+        actor_user_id=actor_user_id,
+        actor_is_admin=actor_is_admin,
+        actor_permissions=actor_permissions,
     )
     # shortcut: unpaged, fine for the few dozen saves a season gets; page it if that grows.
     result = await db.execute(
@@ -1811,9 +1830,14 @@ async def get_season_rules_version(
     version_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
+    actor_permissions: tuple[str, ...] = (),
 ) -> SeasonRulesVersionResult:
     season = await _load_rules_season(
-        db, season_id=season_id, actor_user_id=actor_user_id, actor_is_admin=actor_is_admin
+        db,
+        season_id=season_id,
+        actor_user_id=actor_user_id,
+        actor_is_admin=actor_is_admin,
+        actor_permissions=actor_permissions,
     )
     result = await db.execute(
         select(SeasonRulesVersion, User.display_name, User.username)
@@ -1840,9 +1864,12 @@ async def list_season_rules_copy_sources(
     *,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
+    actor_permissions: tuple[str, ...] = (),
     exclude_season_id: uuid.UUID | None = None,
 ) -> list[SeasonRulesCopySourceResult]:
     """Seasons the actor manages whose current rules are not blank, newest rules first."""
+    if not actor_is_admin and not has_permission(actor_permissions, "season_settings.write"):
+        return []  # no seat counts without the key: a removed commissioner is a player (#902)
     other_versions = aliased(SeasonRulesVersion)
     latest_created_at = (
         select(func.max(other_versions.created_at))

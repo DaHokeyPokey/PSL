@@ -13,7 +13,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.modules.audit.models import AuditLog
-from app.modules.auth.models import Role, UserRole
+from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks.models import SeasonDeckCard
 from app.modules.sandbox.week_results import WeekResultsOutcome, report_week_results
@@ -54,7 +54,8 @@ from tests.support.season_api_fixtures import (
 )
 from tests.test_sandbox_users import SyncBackedSession
 
-# Confirmation reads the admin roles and saves deck snapshots, so those tables come along too.
+# Confirmation reads the admin roles and the commissioners' keys (#902) and saves deck snapshots,
+# so those tables come along too.
 SQLITE_MODELS = (
     *SQLITE_CANCEL_MODELS,
     SeasonResultSubmissionDeckCard,
@@ -63,6 +64,8 @@ SQLITE_MODELS = (
     User,
     Role,
     UserRole,
+    ModulePermission,
+    RolePermission,
 )
 COMMISSIONER = uuid.UUID(int=99)
 VERIFIED_AT = datetime(2026, 5, 25, 12, 0, tzinfo=UTC)

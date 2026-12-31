@@ -84,6 +84,7 @@ async def list_season_participants(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
+    actor_permissions: tuple[str, ...] = (),
     limit: int,
     offset: int,
 ) -> SeasonParticipantsPage:
@@ -105,6 +106,7 @@ async def list_season_participants(
         actor_user_id=actor_user_id,
         actor_participant=actor_participant,
         actor_is_admin=actor_is_admin,
+        actor_permissions=actor_permissions,
         now=timestamp,
     )
     pending_invites = (
@@ -149,6 +151,7 @@ async def get_season_member_avatar_file(
     user_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
+    actor_permissions: tuple[str, ...] = (),
     settings: Settings,
 ) -> tuple[Path, str]:
     try:
@@ -157,6 +160,7 @@ async def get_season_member_avatar_file(
             season_id=season_id,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            actor_permissions=actor_permissions,
         )
     except SeasonNotFoundError as exc:
         raise SeasonMemberAvatarNotFoundError() from exc
@@ -180,6 +184,7 @@ async def search_season_invite_candidates(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
+    actor_permissions: tuple[str, ...] = (),
     query: str | None,
     limit: int,
     offset: int,
@@ -200,6 +205,7 @@ async def search_season_invite_candidates(
         actor_user_id=actor_user_id,
         actor_participant=actor_participant,
         actor_is_admin=actor_is_admin,
+        actor_permissions=actor_permissions,
         now=timestamp,
     )
     if not capabilities.can_invite_users:
@@ -880,6 +886,8 @@ async def decline_season_invite(
             body="An invitee declined a season invite.",
             resource_type="season_invite",
             resource_id=invite.id,
+            # The key of sending and cancelling invites (#902).
+            permission_key="season_invites.write",
             metadata={"invite_id": str(invite.id)},
         )
         await _mark_invite_notification_read(db, invite=invite, timestamp=timestamp)
@@ -940,6 +948,8 @@ async def decline_current_user_season_invite(
             body="An invitee declined a season invite.",
             resource_type="season_invite",
             resource_id=invite.id,
+            # The key of sending and cancelling invites (#902).
+            permission_key="season_invites.write",
             metadata={"invite_id": str(invite.id)},
         )
         await write_audit_event(

@@ -1440,6 +1440,7 @@ def test_get_season_deck_allows_commissioner_to_read_member_deck() -> None:
             owner_user_id=member_id,
             actor_user_id=commissioner_id,
             deck_id=season_deck.id,
+            actor_permissions=("season_settings.write",),
         )
     )
 

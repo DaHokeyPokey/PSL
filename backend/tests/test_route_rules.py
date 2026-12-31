@@ -18,8 +18,9 @@ worked out with the app's own helpers.
   season is active.
 - SEASON_ROLE: no route opens on the season role alone (D-282). A season commissioner whose
   account lost the Commissioner role, and a player whose account lost the route's key, get 403.
-  COMMISSIONER_READS holds the reads only a commissioner may make; EXPORT_KEYS checks each key
-  a season deck export needs.
+  COMMISSIONER_READS holds the reads only a commissioner may make, and COMMISSIONER_STILL_READS
+  what the season's commissioner with the Commissioner keys still reads of them (#902);
+  EXPORT_KEYS checks each key a season deck export needs.
 - PUBLISHED_FIELDS: a settings save can't empty a field publishing needs (AID-930).
 
 A row that fails on today's code is a strict expected failure naming its issue and the wrong
@@ -59,7 +60,7 @@ from app.modules.auth.dependencies import (
     require_verified_user,
 )
 from app.modules.auth.email import LocalEmailPreviewSender
-from app.modules.auth.models import Role, UserRole
+from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -316,10 +317,11 @@ PERMISSION_KEYS: dict[str, AccountCheck | Fails] = {
     "withdraw_match_result": ("results.write",),
     "confirm_match_result": ("results.write",),
     "dispute_match_result": ("results.write",),
-    "resolve_match_result": ("results.write",),
-    "reset_match_result": ("results.write",),
-    "forfeit_match": ("results.write",),
-    "cancel_match": ("results.write",),
+    # A commissioner's: every member holds results.write (#902).
+    "resolve_match_result": ("matches.write",),
+    "reset_match_result": ("matches.write",),
+    "forfeit_match": ("matches.write",),
+    "cancel_match": ("matches.write",),
     # Playoffs
     "generate_playoff_bracket": ("playoffs.write",),
     "adjust_draft_playoff_seeds": ("playoffs.write",),
@@ -338,12 +340,13 @@ PERMISSION_KEYS: dict[str, AccountCheck | Fails] = {
     "send_season_invite": ("season_invites.write",),
     "cancel_season_invite": ("season_invites.write",),
     # Season Pool and Weekly Add
-    "update_card_pool_entry": ("season_vault.write",),
     "change_card_pool_finish": ("season_vault.write",),
     "upsert_weekly_submission": ("season_vault.write",),
-    "record_commissioner_weekly_adjustment": ("season_vault.write",),
-    "reopen_weekly_add_week": ("season_vault.write",),
-    "close_weekly_add_week": ("season_vault.write",),
+    # A commissioner's tools: every player holds season_vault.write (D-291, #902).
+    "update_card_pool_entry": ("season_settings.write",),
+    "record_commissioner_weekly_adjustment": ("season_settings.write",),
+    "reopen_weekly_add_week": ("season_settings.write",),
+    "close_weekly_add_week": ("season_settings.write",),
 }
 
 # --- Rule: signed in and same origin (D-284) -------------------------------------------------
@@ -526,10 +529,10 @@ SEASON_ROLE: dict[str, str | Fails] = {
     "withdraw_match_result": PLAYER,
     "confirm_match_result": PLAYER,
     "dispute_match_result": PLAYER,
-    "resolve_match_result": fails("#902: decides a disputed result", COMMISSIONER, today=_SAVED),
-    "reset_match_result": fails("#902: resets a result", COMMISSIONER, today=_SAVED),
-    "forfeit_match": fails("#902: forfeits a match", COMMISSIONER, today=_SAVED),
-    "cancel_match": fails("#902: cancels a match", COMMISSIONER, today=_SAVED),
+    "resolve_match_result": COMMISSIONER,
+    "reset_match_result": COMMISSIONER,
+    "forfeit_match": COMMISSIONER,
+    "cancel_match": COMMISSIONER,
     # Playoffs
     "generate_playoff_bracket": COMMISSIONER,
     "adjust_draft_playoff_seeds": COMMISSIONER,
@@ -549,20 +552,12 @@ SEASON_ROLE: dict[str, str | Fails] = {
     "send_season_invite": COMMISSIONER,
     "cancel_season_invite": COMMISSIONER,
     # Season Pool and Weekly Add: a player's own pool, or a commissioner's tools
-    "update_card_pool_entry": fails(
-        "#902: changes another player's Season Pool", COMMISSIONER, today=_SAVED
-    ),
+    "update_card_pool_entry": COMMISSIONER,
     "change_card_pool_finish": PLAYER,
     "upsert_weekly_submission": PLAYER,
-    "record_commissioner_weekly_adjustment": fails(
-        "#902: records a weekly adjustment", COMMISSIONER, today=_SAVED
-    ),
-    "reopen_weekly_add_week": fails(
-        "#902: reopens a player's Weekly Add week", COMMISSIONER, today=_SAVED
-    ),
-    "close_weekly_add_week": fails(
-        "#902: closes a player's Weekly Add week", COMMISSIONER, today=_SAVED
-    ),
+    "record_commissioner_weekly_adjustment": COMMISSIONER,
+    "reopen_weekly_add_week": COMMISSIONER,
+    "close_weekly_add_week": COMMISSIONER,
 }
 # Opened by the invite or the notification itself, not by a season role.
 NO_SEASON_ROLE = frozenset(
@@ -581,15 +576,16 @@ def _answer(response: httpx.Response) -> Answer:
 
 
 def _shows(summary: Callable[[Any], object]) -> Callable[[httpx.Response], object]:
-    """An error's Answer, or for a success the part of its data the row compares."""
-    return lambda response: _answer(response) if response.is_error else summary(response.json())
+    """For a 200 the part of its data the row compares; any other answer's Answer (AID-940)."""
+    return lambda response: (
+        summary(response.json()) if response.status_code == 200 else _answer(response)
+    )
 
 
 @dataclass(frozen=True)
 class Read:
     """A read only a commissioner may make. A season commissioner whose account lost the
-    Commissioner role gets `expected`, what a player of the season gets. A marked row's `today`
-    is the season's data they see instead."""
+    Commissioner role gets `expected`, what a player of the season gets."""
 
     path: Callable[[SimpleNamespace], str]
     expected: object
@@ -627,14 +623,10 @@ COMMISSIONER_READS: dict[str, Read] = {
     ),
     "validate_draft_schedule": Read(_season_path("/schedule/draft/validation"), _ROLE_REFUSED),
     "get_catch_up_status": Read(_season_path("/catch-up"), _ROLE_REFUSED),
-    # Open on the season role alone.
+    # Behind the season seat and the key of its area (D-292, #902).
     "list_weekly_add_reopenings": Read(
         _season_path("/card-pool/weekly-reopenings"),
-        fails(
-            "#902: lists the reopened Weekly Add weeks",
-            Answer(403, "season_vault_permission_denied"),
-            today=[("a", 2)],
-        ),
+        _ROLE_REFUSED,
         _shows(
             lambda body: [
                 (row["owner"]["username"], row["week_number"])
@@ -644,16 +636,12 @@ COMMISSIONER_READS: dict[str, Read] = {
     ),
     "get_commissioner_season_focus": Read(
         lambda world: "/seasons/commissioner-focus",
-        fails("#902: names the season they run", ("none", None), today=("current", _SEASON)),
+        ("none", None),
         _shows(lambda body: (body["focus"], _season_name(body["season"]))),
     ),
     "get_commissioner_dashboard": Read(
         lambda world: "/seasons/commissioner/dashboard",
-        fails(
-            "#902: shows the season's dashboard",
-            ("none", None, None, [], []),
-            today=("current", _SEASON, "Week 1", ["a", "b"], []),
-        ),
+        ("none", None, None, [], []),
         _shows(
             lambda body: (
                 body["focus"],
@@ -666,21 +654,13 @@ COMMISSIONER_READS: dict[str, Read] = {
     ),
     "list_commissioner_upcoming_seasons": Read(
         lambda world: "/seasons/commissioner/upcoming",
-        fails("#902: lists the upcoming season they run", [], today=[_SEASON]),
+        [],
         _shows(lambda body: [item["name"] for item in body["items"]]),
         status=SeasonStatus.SCHEDULED,
     ),
     "list_season_participants (management)": Read(
         _season_path("/participants"),
-        fails(
-            "#902: offers invites, removals and the pending invites",
-            ({"can_invite_users": False, "can_remove_participants": False}, [], [[], [], []]),
-            today=(
-                {"can_invite_users": True, "can_remove_participants": True},
-                ["x"],
-                [["remove"], ["remove"], []],
-            ),
-        ),
+        ({"can_invite_users": False, "can_remove_participants": False}, [], [[], [], []]),
         _shows(
             lambda body: (
                 body["capabilities"],
@@ -692,21 +672,17 @@ COMMISSIONER_READS: dict[str, Read] = {
     ),
     "list_season_decks (another player's)": Read(
         lambda world: f"/seasons/{world.season.id}/decks/{world.users['a'].id}",
-        fails("#902: lists another player's season decks", _NO_DECK, today=[_DECK]),
+        _NO_DECK,
         _shows(lambda body: [deck["name"] for deck in body["decks"]]),
     ),
     "get_season_deck (another player's)": Read(
         lambda world: f"/seasons/{world.season.id}/decks/{world.users['a'].id}/{world.deck.id}",
-        fails("#902: reads another player's season deck", _NO_DECK, today=_DECK),
+        _NO_DECK,
         _shows(lambda body: body["deck"]["name"]),
     ),
     "get_schedule (draft view)": Read(
         _season_path("/schedule"),
-        fails(
-            "#902: reads the draft schedule",
-            Answer(403, "schedule_permission_denied"),
-            today=("draft", [1]),
-        ),
+        Answer(403, "schedule_permission_denied"),
         _shows(
             lambda body: (
                 body["schedule"]["status"],
@@ -717,50 +693,68 @@ COMMISSIONER_READS: dict[str, Read] = {
     ),
     "get_playoff_bracket_by_id (draft)": Read(
         _bracket_path,
-        fails(
-            "#902: reads the draft playoff bracket",
-            Answer(404, "playoff_not_published"),
-            today=("draft", 2),
-        ),
+        Answer(404, "playoff_not_published"),
         _shows(lambda body: (body["playoff_bracket"]["status"], body["playoff_bracket"]["size"])),
     ),
     "get_playoff_bracket (result_activity_started)": Read(
-        _season_path("/playoffs"),
-        fails("#902: tells whether playoff results started", None, today=False),
-        _RESULT_ACTIVITY,
-        published_bracket=True,
+        _season_path("/playoffs"), None, _RESULT_ACTIVITY, published_bracket=True
     ),
     "get_playoff_bracket_by_id (result_activity_started)": Read(
-        _bracket_path,
-        fails("#902: tells whether playoff results started", None, today=False),
-        _RESULT_ACTIVITY,
-        published_bracket=True,
+        _bracket_path, None, _RESULT_ACTIVITY, published_bracket=True
     ),
     "list_season_rules_versions": Read(
         _season_path("/rules/versions"),
-        fails("#902: lists the saved rules versions", _NOT_A_COMMISSIONER, today=["Player"]),
+        _NOT_A_COMMISSIONER,
         _shows(lambda body: [item["created_by_name"] for item in body["items"]]),
     ),
     "get_season_rules_version": Read(
         lambda world: f"/seasons/{world.season.id}/rules/versions/{world.rules_version.id}",
-        fails("#902: reads a saved rules version", _NOT_A_COMMISSIONER, today="Bring sleeves."),
+        _NOT_A_COMMISSIONER,
         _shows(lambda body: body["rules_text"]),
     ),
     "list_season_rules_copy_sources": Read(
         lambda world: "/seasons/rules/copy-sources",
-        fails("#902: offers the season's rules to copy", [], today=[_SEASON]),
+        [],
         _shows(lambda body: [item["name"] for item in body["items"]]),
     ),
     "get_season (draft)": Read(
         lambda world: f"/seasons/{world.season.id}",
-        fails(
-            "#902: reads the draft season",
-            Answer(404, "season_not_found"),
-            today=(_SEASON, "draft"),
-        ),
+        Answer(404, "season_not_found"),
         _shows(lambda body: (body["season"]["name"], body["season"]["status"])),
         status=SeasonStatus.DRAFT,
     ),
+    # The players' time zones on a match the commissioner isn't playing: like the other manager
+    # fields of the result read, they need matches.write (AID-950). test_results_services.py
+    # checks the pending entries and the dispute decks, which SQLite's naive times can't reach.
+    "get_match_result (the players' time zones)": Read(
+        lambda world: f"/seasons/{world.season.id}/matches/{world.match.id}/result",
+        None,
+        _shows(lambda body: body["player_one"]["time_zone"]),
+    ),
+}
+# The control for the rows #902 gated: what the season's commissioner, with the Commissioner
+# keys, still reads.
+COMMISSIONER_STILL_READS: dict[str, object] = {
+    "list_weekly_add_reopenings": [("a", 2)],
+    "get_commissioner_season_focus": ("current", _SEASON),
+    "get_commissioner_dashboard": ("current", _SEASON, "Week 1", ["a", "b"], []),
+    "list_commissioner_upcoming_seasons": [_SEASON],
+    "list_season_participants (management)": (
+        {"can_invite_users": True, "can_remove_participants": True},
+        ["x"],
+        [["remove"], ["remove"], []],
+    ),
+    "list_season_decks (another player's)": [_DECK],
+    "get_season_deck (another player's)": _DECK,
+    "get_schedule (draft view)": ("draft", [1]),
+    "get_playoff_bracket_by_id (draft)": ("draft", 2),
+    "get_playoff_bracket (result_activity_started)": False,
+    "get_playoff_bracket_by_id (result_activity_started)": False,
+    "list_season_rules_versions": ["Player"],
+    "get_season_rules_version": "Bring sleeves.",
+    "list_season_rules_copy_sources": [_SEASON],
+    "get_season (draft)": (_SEASON, "draft"),
+    "get_match_result (the players' time zones)": "America/Chicago",
 }
 
 # --- Rule: a published season keeps the fields publishing needs (AID-930) --------------------
@@ -869,7 +863,15 @@ _ENTRY_VERSION = _T0.isoformat()  # the entered result's updated_at
 _BEFORE_THE_SEASON = datetime(2026, 5, 20, 16, 0, tzinfo=UTC)
 _MID_SEASON = datetime(2026, 6, 20, 16, 0, tzinfo=UTC)  # A's Pre-Week 1 is locked
 _AFTER_THE_SEASON = datetime(2026, 10, 1, 16, 0, tzinfo=UTC)  # a season archives after this
-_MODELS = (*_POOL_WORLD_MODELS, SeasonResultSubmissionDeckCard, Role, UserRole)
+# The RBAC tables: a manager notice reads each commissioner seat holder's keys (#902).
+_MODELS = (
+    *_POOL_WORLD_MODELS,
+    SeasonResultSubmissionDeckCard,
+    Role,
+    UserRole,
+    ModulePermission,
+    RolePermission,
+)
 
 _MEMBER_KEYS = frozenset(rbac.MEMBER_BASELINE_PERMISSIONS)
 _COMMISSIONER_KEYS = _MEMBER_KEYS | rbac.COMMISSIONER_BASELINE_PERMISSIONS
@@ -882,8 +884,8 @@ def _world(
     schedule_published: bool = True,
 ) -> SimpleNamespace:
     """Boss runs the season without playing, A and B play, X holds a pending invite, and
-    Stranger is not in it. A owns a season deck, a Season Pool card, a notification and a
-    reopened week 2.
+    Stranger is not in it. A saved a time zone, and owns a season deck, a Season Pool card, a
+    notification and a reopened week 2.
 
     The published regular schedule has two round 1 matches between A and B: `match`, agreed for
     Jun 2 with no result, and `entered`, whose result A entered for B to answer. A draft
@@ -898,6 +900,7 @@ def _world(
         name: _user(username=name, email=f"{name}@example.com")
         for name in ("boss", "a", "b", "x", "stranger")
     }
+    users["a"].timezone = "America/Chicago"
     season = _season(
         set_record.id,
         users["boss"].id,
@@ -1603,6 +1606,19 @@ def _world_for(read: Read, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return _world(read.status, schedule_published=False)
 
 
+def _boss_reads(
+    read: Read, keys: frozenset[str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[object, str]:
+    """What the season's commissioner, holding `keys`, sees of the read, and the answer's text."""
+    world = _world_for(read, monkeypatch)
+    if read.published_bracket:
+        world.bracket.status = SeasonPlayoffBracketStatus.PUBLISHED
+        world.db.session.commit()
+
+    response = _send_as(world, "boss", keys, "GET", f"{_API}{read.path(world)}", query=read.query)
+    return read.see(response), response.text
+
+
 @pytest.mark.parametrize(
     ("label", "read", "expected"),
     [_param(label, read, read.expected) for label, read in COMMISSIONER_READS.items()],
@@ -1610,17 +1626,18 @@ def _world_for(read: Read, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 def test_a_season_commissioner_without_the_role_reads_as_a_player(
     label: str, read: Read, expected: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    world = _world_for(read, monkeypatch)
-    if read.published_bracket:
-        world.bracket.status = SeasonPlayoffBracketStatus.PUBLISHED
-        world.db.session.commit()
+    seen, text = _boss_reads(read, _MEMBER_KEYS, monkeypatch)
 
-    response = _send_as(
-        world, "boss", _MEMBER_KEYS, "GET", f"{_API}{read.path(world)}", query=read.query
-    )
+    assert seen == _expected(expected, seen), text
 
-    seen = read.see(response)
-    assert seen == _expected(expected, seen), response.text
+
+@pytest.mark.parametrize(("label", "expected"), _rows(COMMISSIONER_STILL_READS))
+def test_the_seasons_commissioner_still_reads_what_they_run(
+    label: str, expected: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen, text = _boss_reads(COMMISSIONER_READS[label], _COMMISSIONER_KEYS, monkeypatch)
+
+    assert seen == expected, text
 
 
 # --- Rule: a published season keeps the fields publishing needs ------------------------------

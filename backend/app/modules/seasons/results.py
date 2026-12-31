@@ -13,7 +13,7 @@ from sqlalchemy import and_, delete, select
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
-from app.modules.auth.models import GlobalRole, Role, UserRole
+from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchResult
 from app.modules.decks.models import SeasonDeck, SeasonDeckCard
@@ -40,6 +40,8 @@ from app.modules.seasons.models import (
 from app.modules.seasons.shared import (
     BUSINESS_TIMEZONE,
     MatchNotice,
+    _commissioner_with_key,
+    _load_active_manager_user_ids,
     _load_match_notice,
     _notify_user,
     _round_last_day,
@@ -47,7 +49,7 @@ from app.modules.seasons.shared import (
     format_match_time,
 )
 from app.modules.seasons.standings import StandingRow, build_regular_season_standings
-from app.modules.users.models import User, UserStatus
+from app.modules.users.models import User
 from app.modules.vault.services import weekly_adds_opened_by_result
 
 logger = logging.getLogger(__name__)
@@ -174,10 +176,12 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
 def _is_manager(
     actor_global_roles: tuple[GlobalRole, ...],
     actor_participant: SeasonParticipant | None,
+    actor_permissions: tuple[str, ...],
 ) -> bool:
-    return _is_admin(actor_global_roles) or (
-        actor_participant is not None
-        and actor_participant.role is SeasonParticipantRole.COMMISSIONER
+    """Who sees a result's manager fields: an Admin, or the season's commissioner with the key
+    the four decisions need. Every member holds results.write (#902, AID-950)."""
+    return _is_admin(actor_global_roles) or _commissioner_with_key(
+        actor_participant, actor_permissions, "matches.write"
     )
 
 
@@ -565,31 +569,6 @@ async def _require_manager_or_admin(
     return participant
 
 
-async def _load_active_manager_user_ids(
-    db: ResultDbSession,
-    *,
-    season_id: uuid.UUID,
-) -> set[uuid.UUID]:
-    active_participants = await _load_active_participants(db, season_id=season_id)
-    manager_user_ids = {
-        participant.user_id
-        for participant in active_participants
-        if participant.role is SeasonParticipantRole.COMMISSIONER
-    }
-    result = await db.execute(
-        select(User)
-        .join(UserRole, UserRole.user_id == User.id)
-        .join(Role, Role.id == UserRole.role_id)
-        .where(
-            Role.is_admin_role.is_(True),
-            UserRole.revoked_at.is_(None),
-            User.status == UserStatus.ACTIVE,
-        )
-    )
-    admin_users = cast(list[User], result.scalars().all())
-    manager_user_ids.update(user.id for user in admin_users)
-    return manager_user_ids
-
 
 async def _notify_match_recipients(
     db: ResultDbSession,
@@ -649,7 +628,12 @@ async def _notify_match_recipients(
     )
     recipient_user_ids = {match.player_one_user_id, match.player_two_user_id}
     if notify_managers:
-        recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
+        # The managers who decide the result: the key of resolve, reset, forfeit and cancel.
+        recipient_user_ids.update(
+            await _load_active_manager_user_ids(
+                db, season_id=season.id, permission_key="matches.write"
+            )
+        )
     recipient_user_ids.discard(cast(uuid.UUID, actor_user_id))
     opened_weeks = (
         await weekly_adds_opened_by_result(
@@ -887,6 +871,7 @@ async def _load_player_action(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...],
 ) -> _PlayerAction:
     """A match player's result action: the season and match locked, in the order every result
     write takes them."""
@@ -911,7 +896,7 @@ async def _load_player_action(
         season=season,
         schedule=schedule,
         match=match,
-        actor_is_manager=_is_manager(actor_global_roles, actor_participant),
+        actor_is_manager=_is_manager(actor_global_roles, actor_participant, actor_permissions),
     )
 
 
@@ -1124,6 +1109,7 @@ async def submit_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
     score: MatchResultScore,
     note: str | None = None,
     season_deck_id: uuid.UUID | None = None,
@@ -1140,6 +1126,7 @@ async def submit_match_result(
             match_id=match_id,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            actor_permissions=actor_permissions,
         )
         match = action.match
         _validate_score(match=match, score=score)
@@ -1239,6 +1226,7 @@ async def edit_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
     entry_version: datetime,
     score: MatchResultScore,
     note: str | None = None,
@@ -1256,6 +1244,7 @@ async def edit_match_result(
             match_id=match_id,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            actor_permissions=actor_permissions,
         )
         match = action.match
         _validate_score(match=match, score=score)
@@ -1333,6 +1322,7 @@ async def withdraw_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
     entry_version: datetime,
     request_id: str | None = None,
     now: Any | None = None,
@@ -1347,6 +1337,7 @@ async def withdraw_match_result(
             match_id=match_id,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            actor_permissions=actor_permissions,
         )
         match = action.match
         result, _submissions, entry = await _load_open_entry(
@@ -1485,6 +1476,7 @@ async def _answer_entry(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...],
     entry_version: datetime,
     kind: SeasonResultSubmissionKind,
     note: str | None,
@@ -1502,6 +1494,7 @@ async def _answer_entry(
             match_id=match_id,
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
+            actor_permissions=actor_permissions,
         )
         match = action.match
         result, submissions, entry = await _load_open_entry(
@@ -1606,6 +1599,7 @@ async def confirm_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
     entry_version: datetime,
     season_deck_id: uuid.UUID | None = None,
     request_id: str | None = None,
@@ -1617,6 +1611,7 @@ async def confirm_match_result(
         match_id=match_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
         entry_version=entry_version,
         kind=SeasonResultSubmissionKind.CONFIRM,
         note=None,
@@ -1633,6 +1628,7 @@ async def dispute_match_result(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
     entry_version: datetime,
     note: str | None = None,
     season_deck_id: uuid.UUID | None = None,
@@ -1645,6 +1641,7 @@ async def dispute_match_result(
         match_id=match_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
         entry_version=entry_version,
         kind=SeasonResultSubmissionKind.DISPUTE,
         note=note,
@@ -1795,6 +1792,7 @@ async def get_match_result_context(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
 ) -> MatchResultContext:
     view = await get_match_result_view(
         db,
@@ -1802,6 +1800,7 @@ async def get_match_result_context(
         match_id=match_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
     )
     if view.context is None:
         raise ResultNotFoundError()
@@ -1850,6 +1849,7 @@ async def get_match_result_view(
     match_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...] = (),
 ) -> MatchResultView:
     season = await _load_season(db, season_id=season_id)
     if season is None:
@@ -1868,7 +1868,7 @@ async def get_match_result_view(
     )
     result = await _load_match_result(db, match_id=match.id)
     locked_reason = await _locked_reason(db, season=season, schedule=schedule, match=match)
-    actor_is_manager = _is_manager(actor_global_roles, actor_participant)
+    actor_is_manager = _is_manager(actor_global_roles, actor_participant, actor_permissions)
     # The two players agree a time with each other, and managers set one for them (D-214).
     player_one, player_two = await _match_players(
         db,

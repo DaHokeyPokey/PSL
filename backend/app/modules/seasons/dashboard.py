@@ -7,6 +7,7 @@ from typing import cast
 
 from sqlalchemy import func, select
 
+from app.modules.auth.rbac import has_permission
 from app.modules.cards.models import CardPrinting
 from app.modules.seasons.models import (
     Season,
@@ -44,8 +45,12 @@ async def get_commissioner_season_focus(
     db: SeasonDbSession,
     *,
     actor_is_admin: bool = False,
+    actor_permissions: tuple[str, ...] = (),
     actor_user_id: uuid.UUID,
 ) -> CommissionerSeasonFocusResult:
+    if not actor_is_admin and not has_permission(actor_permissions, "season_overview.write"):
+        # No seat counts without the key: a removed commissioner is a player (#902).
+        return CommissionerSeasonFocusResult(focus="none", detail=None)
     season_query = select(Season).where(Season.status != SeasonStatus.DRAFT)
     if not actor_is_admin:
         season_query = season_query.join(
@@ -83,8 +88,12 @@ async def get_commissioner_dashboard(
     db: SeasonDbSession,
     *,
     actor_is_admin: bool = False,
+    actor_permissions: tuple[str, ...] = (),
     actor_user_id: uuid.UUID,
 ) -> CommissionerDashboardResult:
+    if not actor_is_admin and not has_permission(actor_permissions, "season_overview.write"):
+        # No seat counts without the key: a removed commissioner is a player (#902).
+        return CommissionerDashboardResult(focus="none", detail=None)
     season_query = select(Season).where(Season.status != SeasonStatus.DRAFT)
     if not actor_is_admin:
         season_query = season_query.join(

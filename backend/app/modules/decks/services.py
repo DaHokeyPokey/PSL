@@ -71,7 +71,6 @@ from app.modules.seasons.models import (
     SeasonMatch,
     SeasonMatchResult,
     SeasonParticipant,
-    SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonResultSubmission,
     SeasonResultSubmissionDeckCard,
@@ -80,7 +79,7 @@ from app.modules.seasons.models import (
     SeasonScheduleRound,
     SeasonScheduleStatus,
 )
-from app.modules.seasons.shared import season_pool_row_conditions
+from app.modules.seasons.shared import _commissioner_with_key, season_pool_row_conditions
 from app.modules.seasons.standings import read_finished_match
 from app.modules.users.models import User
 from app.modules.vault.models import SeasonCardPoolEntry
@@ -763,6 +762,7 @@ async def _require_season_deck_read_owner(
     owner_user_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...],
+    actor_permissions: tuple[str, ...],
 ) -> tuple[Season, SeasonParticipant]:
     season = await _load_season(db, season_id=season_id)
     if season is None:
@@ -784,10 +784,7 @@ async def _require_season_deck_read_owner(
             season_id=season.id,
             user_id=actor_user_id,
         )
-        if (
-            actor_participant is None
-            or actor_participant.role is not SeasonParticipantRole.COMMISSIONER
-        ):
+        if not _commissioner_with_key(actor_participant, actor_permissions, "season_settings.write"):
             raise SeasonDeckNotFoundError()
 
     owner_participant = await _load_active_season_participant(
@@ -882,6 +879,7 @@ async def list_season_decks(
     owner_user_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
+    actor_permissions: tuple[str, ...] = (),
 ) -> list[SeasonDeckResult]:
     season, _ = await _require_season_deck_read_owner(
         db,
@@ -889,6 +887,7 @@ async def list_season_decks(
         owner_user_id=owner_user_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
     )
     decks = await _load_season_decks(db, season_id=season.id, user_id=owner_user_id)
     counts_by_deck_id = await _load_season_deck_card_counts(
@@ -921,6 +920,7 @@ async def get_season_deck(
     actor_user_id: uuid.UUID,
     deck_id: uuid.UUID,
     actor_global_roles: tuple[GlobalRole, ...] = (),
+    actor_permissions: tuple[str, ...] = (),
 ) -> SeasonDeckResult:
     season, _ = await _require_season_deck_read_owner(
         db,
@@ -928,6 +928,7 @@ async def get_season_deck(
         owner_user_id=owner_user_id,
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
+        actor_permissions=actor_permissions,
     )
     deck = await _load_season_deck(
         db,
@@ -975,6 +976,7 @@ async def get_season_card_usage(
         owner_user_id=actor_user_id,
         actor_user_id=actor_user_id,
         actor_global_roles=(),
+        actor_permissions=(),
     )
     search_name = card_name.casefold()
     deck_result = await db.execute(

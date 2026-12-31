@@ -551,6 +551,8 @@ def _season_avatar_world(tmp_path: Path, *, season_status: SeasonStatus) -> Simp
         # Nobody else, and nobody's picture outside the season.
         (SeasonStatus.ACTIVE, "outsider", "pictured", 404),
         (SeasonStatus.DRAFT, "viewer", "pictured", 404),
+        # The draft's commissioner whose Commissioner role was removed is a player there (#902).
+        (SeasonStatus.DRAFT, "removed commissioner", "pictured", 404),
         (SeasonStatus.ACTIVE, "viewer", "outsider", 404),
         # A player with no picture gets the same 404.
         (SeasonStatus.ACTIVE, "viewer", "plain", 404),
@@ -565,10 +567,12 @@ def test_season_member_avatar_is_served_to_whoever_can_view_the_season(
 ) -> None:
     world = _season_avatar_world(tmp_path, season_status=season_status)
     roles = (GlobalRole.ADMIN,) if viewer == "admin" else ()
+    # A draft shows to its commissioner with the Commissioner role's season_settings.write.
+    keys = ("season_settings.write",) if viewer == "commissioner" else ()
     app.dependency_overrides[get_db_session] = lambda: world.db
     app.dependency_overrides[get_settings] = lambda: Settings(profile_avatar_storage_dir=tmp_path)
     app.dependency_overrides[require_verified_user] = lambda: make_context(
-        world.users[viewer], roles=roles
+        world.users[viewer.removeprefix("removed ")], roles=roles, permissions=keys
     )
     client = TestClient(app)
     target_user = world.users[target]

@@ -289,6 +289,7 @@ def test_commissioner_lists_versions_newest_first_without_their_text() -> None:
             season_id=season.id,
             actor_user_id=commissioner.id,
             actor_is_admin=False,
+            actor_permissions=("season_settings.write",),
         )
     )
 
