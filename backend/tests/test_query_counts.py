@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -22,20 +22,38 @@ from app.core.security import utc_now
 from app.modules.admin import services as admin_services
 from app.modules.audit.models import AuditLog
 from app.modules.auth import rbac
-from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
+from app.modules.auth.models import GlobalRole, ModulePermission, Role, RolePermission, UserRole
 from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting, ScryfallSet
-from app.modules.decks.models import SeasonDeckCard
+from app.modules.decks import profile_decks
+from app.modules.decks import services as deck_services
+from app.modules.decks.models import ProfileDeck, SeasonDeck, SeasonDeckCard
+from app.modules.imports.domain import SourceSection
 from app.modules.profile import services as profile_services
+from app.modules.seasons import lifecycle as season_lifecycle
+from app.modules.seasons import playoffs as playoff_services
+from app.modules.seasons import schedules as schedule_services
 from app.modules.seasons.models import (
+    Notification,
+    SeasonFinalSnapshot,
+    SeasonHistoryEvent,
+    SeasonInvite,
     SeasonMatch,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
+    SeasonPlayoffMatch,
+    SeasonPlayoffSeed,
+    SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleKind,
+    SeasonScheduleParticipant,
     SeasonScheduleRound,
     SeasonScheduleStatus,
+    SeasonStatus,
+    SeasonWeeklySnapshot,
 )
 from app.modules.users.models import User
 from app.modules.vault import models as vault_models
@@ -45,8 +63,17 @@ from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _create_cancel_cleanup_sqlite_tables,
     _season,
+    _season_deck,
 )
 from tests.test_admin_rbac_api import _search_user, _sqlite_admin_db
+from tests.test_deck_services import (
+    _added,
+    _cover_kind_deck,
+    _load_kind_deck,
+    _rename_world,
+    _store_deck_cards,
+    make_deck,
+)
 from tests.test_profile_services import (
     _pool_card,
     _season_progress_world,
@@ -888,3 +915,606 @@ def test_the_admin_member_list_shows_the_roles_and_permissions_requests_are_chec
         "revoked_role": ((), ()),
         "scorer": (("scorer",), ("cards.edit", "results.score")),
     }
+
+
+# Bulk writes at real size (#950): one row or 1,000 run the same statements, never one per row.
+# Real data is far bigger than the fixtures: the audit's 5,000-card Vault took 93 s (#918).
+
+_REAL_SIZE = 1_000
+
+
+def _vault_change_statements(change: str, card_count: int) -> int:
+    """The statements of a Vault save that adds, updates or removes `card_count` cards."""
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session, models=(vault_models.ProfileVaultEntry, AuditLog)
+    )
+    db = _WritingSession(world.db.session)
+    card_ids = [card.id for card in _cards(world, card_count)]
+    me_id = world.me.id
+
+    def save(quantity: int, version: str) -> Coroutine[Any, Any, profile_vault.ProfileVaultResult]:
+        # A removal leaves the cards out of the list, as the Vault page does.
+        return profile_vault.save_profile_vault(
+            db,
+            user_id=me_id,
+            items=[
+                profile_vault.ProfileVaultSaveItem(
+                    card_printing_id=card_id, personal_quantity=quantity
+                )
+                for card_id in card_ids
+                if quantity
+            ],
+            vault_version=version,
+        )
+
+    version = profile_vault.profile_vault_version([])
+    if change != "additions":
+        version = asyncio.run(save(1, version)).version
+    quantity = {"additions": 2, "updates": 3, "removals": 0}[change]
+
+    statements, saved = _count(db, lambda: save(quantity, version))
+
+    assert sorted((item.card.id, item.total_quantity) for item in saved.items) == [
+        (card_id, quantity) for card_id in card_ids if quantity
+    ]
+    return statements
+
+
+@pytest.mark.parametrize("change", ["additions", "updates", "removals"])
+def test_a_vault_save_runs_the_same_statements_for_one_card_or_a_thousand(change: str) -> None:
+    assert _vault_change_statements(change, 1) == _vault_change_statements(change, _REAL_SIZE)
+
+
+def _deck_world() -> SimpleNamespace:
+    world = _rename_world()
+    _create_cancel_cleanup_sqlite_tables(world.db.session, models=(AuditLog,))
+    world.db = _WritingSession(world.db.session)
+    return world
+
+
+def _deck_save(
+    world: SimpleNamespace, kind: str, deck_id: uuid.UUID, cards: list[Any], version: str | None
+) -> Coroutine[Any, Any, Any]:
+    if kind == "profile":
+        return deck_services.save_profile_deck_cards(
+            world.db, user_id=world.me.id, deck_id=deck_id, cards=cards, version=version
+        )
+    return deck_services.save_season_deck_cards(
+        world.db,
+        season_id=world.season.id,
+        actor_user_id=world.me.id,
+        deck_id=deck_id,
+        cards=cards,
+        version=version,
+    )
+
+
+def _deck_change_statements(kind: str, change: str, card_count: int) -> int:
+    """The statements of a deck save that adds `card_count` cards or removes them all."""
+    world = _deck_world()
+    cards = _cards(world, card_count)
+    deck = _cover_kind_deck(world, kind)
+    if change == "removals":
+        _store_deck_cards(world, deck, *cards)
+    loaded = _load_kind_deck(world, deck)
+    saved_cards = [] if change == "removals" else [_added(card) for card in cards]
+    deck_id = deck.id
+
+    statements, saved = _count(
+        world.db, lambda: _deck_save(world, kind, deck_id, saved_cards, loaded.version)
+    )
+
+    names = [selected.card.id for group in saved.groups for selected in group.selected_cards]
+    assert sorted(names) == ([] if change == "removals" else sorted(card.id for card in cards))
+    return statements
+
+
+@pytest.mark.parametrize("change", ["additions", "removals"])
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_save_runs_the_same_statements_for_one_card_or_a_thousand(
+    kind: str, change: str
+) -> None:
+    assert _deck_change_statements(kind, change, 1) == _deck_change_statements(
+        kind, change, _REAL_SIZE
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=pytest.fail.Exception,
+    reason="#932: a deck save takes any number of cards; nothing refuses a 10,001-card deck",
+)
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_save_over_ten_thousand_cards_is_refused(kind: str) -> None:
+    world = _deck_world()
+    (card,) = _cards(world, 1)
+    deck = _cover_kind_deck(world, kind)
+    loaded = _load_kind_deck(world, deck)
+
+    with pytest.raises(
+        (deck_services.ProfileDeckServiceError, deck_services.SeasonDeckServiceError)
+    ):
+        asyncio.run(_deck_save(world, kind, deck.id, [_added(card)] * 10_001, loaded.version))
+
+
+def _ownership_statements(kind: str, card_count: int) -> int:
+    world = _deck_world()
+    quantities = {card.id: 2 for card in _cards(world, card_count)}
+    season_id, me_id = world.season.id, world.me.id
+
+    statements, checked = _count(
+        world.db,
+        lambda: (
+            deck_services.check_profile_deck_ownership(
+                world.db, user_id=me_id, quantities=quantities
+            )
+            if kind == "profile"
+            else deck_services.check_season_deck_ownership(
+                world.db, season_id=season_id, actor_user_id=me_id, quantities=quantities
+            )
+        ),
+    )
+
+    # None of the cards is owned yet.
+    assert sorted(
+        (group.name, group.total_quantity, group.owned_quantity) for group in checked.groups
+    ) == sorted((f"Pick {number}", 2, 0) for number in range(card_count))
+    return statements
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_ownership_check_runs_the_same_statements_for_one_card_or_a_thousand(
+    kind: str,
+) -> None:
+    assert _ownership_statements(kind, 1) == _ownership_statements(kind, _REAL_SIZE)
+
+
+def _reorder_statements(kind: str, deck_count: int) -> int:
+    world = _deck_world()
+    decks: list[ProfileDeck] | list[SeasonDeck] = (
+        [make_deck(user_id=world.me.id, name=f"Deck {n}", sort_order=n) for n in range(deck_count)]
+        if kind == "profile"
+        else [
+            _season_deck(
+                season_id=world.season.id, user_id=world.me.id, name=f"Deck {n}", sort_order=n
+            )
+            for n in range(deck_count)
+        ]
+    )
+    _store_rows(world, *decks)
+    order = [deck.id for deck in decks][::-1]
+    season_id, me_id = world.season.id, world.me.id
+
+    statements, reordered = _count(
+        world.db,
+        lambda: (
+            deck_services.reorder_profile_decks(world.db, user_id=me_id, deck_ids=order)
+            if kind == "profile"
+            else deck_services.reorder_season_decks(
+                world.db, season_id=season_id, actor_user_id=me_id, deck_ids=order
+            )
+        ),
+    )
+
+    assert [result.deck.id for result in reordered] == order
+    return statements
+
+
+@pytest.mark.parametrize("kind", ["profile", "season"])
+def test_a_deck_reorder_runs_the_same_statements_for_one_deck_or_a_thousand(kind: str) -> None:
+    assert _reorder_statements(kind, 1) == _reorder_statements(kind, _REAL_SIZE)
+
+
+def _vault_import_statements(change: str, card_count: int) -> int:
+    """The statements of an import that adds `card_count` new cards, or copies of owned ones."""
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session, models=(vault_models.ProfileVaultEntry, AuditLog)
+    )
+    db = _WritingSession(world.db.session)
+    card_ids = [card.id for card in _cards(world, card_count)]
+    me_id = world.me.id
+
+    def imported(quantity: int) -> Coroutine[Any, Any, profile_vault.ProfileVaultResult]:
+        return profile_vault.import_profile_vault(
+            db,
+            user_id=me_id,
+            items=[
+                profile_vault.ProfileVaultImportItem(card_id, quantity, line_number=line)
+                for line, card_id in enumerate(card_ids, start=1)
+            ],
+        )
+
+    if change == "updates":
+        asyncio.run(imported(1))
+
+    statements, result = _count(db, lambda: imported(2))
+
+    assert sorted((item.card.id, item.total_quantity) for item in result.items) == [
+        (card_id, 3 if change == "updates" else 2) for card_id in card_ids
+    ]
+    return statements
+
+
+@pytest.mark.parametrize("change", ["additions", "updates"])
+def test_a_vault_import_runs_the_same_statements_for_one_card_or_a_thousand(change: str) -> None:
+    assert _vault_import_statements(change, 1) == _vault_import_statements(change, _REAL_SIZE)
+
+
+def _deck_import_statements(card_count: int) -> int:
+    world = _deck_world()
+    card_ids = [card.id for card in _cards(world, card_count)]
+    me_id = world.me.id
+
+    statements, deck = _count(
+        world.db,
+        lambda: profile_decks.import_profile_deck(
+            world.db,
+            user_id=me_id,
+            name="Imported",
+            minimum_legal_card_count=60,
+            items=[
+                profile_decks.ProfileDeckImportItem(card_id, 1, SourceSection.MAINBOARD, line)
+                for line, card_id in enumerate(card_ids, start=1)
+            ],
+        ),
+    )
+
+    assert (
+        sorted(selected.card.id for group in deck.groups for selected in group.selected_cards)
+        == card_ids
+    )
+    return statements
+
+
+def test_a_deck_import_runs_the_same_statements_for_one_card_or_a_thousand() -> None:
+    assert _deck_import_statements(1) == _deck_import_statements(_REAL_SIZE)
+
+
+def _weekly_add_statements(change: str, card_count: int) -> int:
+    """The statements of a Pre-Week 1 save that adds, updates or removes `card_count` picks."""
+    world = _save_world()
+    # 150 packs of 14 cards in the week and 200 in the season: room for two copies of 1,000
+    # cards beside the world's own pool.
+    world.season.initial_pack_count = 150
+    world.season.season_pack_count = 200
+    _store_rows(world, world.season)
+    card_ids = [card.id for card in _cards(world, card_count)]
+    saved: dict[uuid.UUID, int] = {}
+    if change != "additions":
+        saved = dict.fromkeys(card_ids, 2 if change == "updates" else 1)
+        assert _save_picks(world, saved) == "saved"
+    picks = {"additions": dict.fromkeys(card_ids, 1), "updates": dict.fromkeys(card_ids, 1)}.get(
+        change, {}
+    )
+
+    with _statements(world.db) as ran:
+        assert _save_picks(world, picks, saved=saved) == "saved"
+
+    pool = _pool(world)
+    assert {card_id: pool[card_id] for card_id in card_ids if pool.get(card_id)} == picks
+    return len(ran)
+
+
+class StatementBudgetExceeded(Exception):
+    """Raised only where a size test compares its statement counts, so a strict xfail for a known
+    per-row cost never hides a refused save or a wrong result: those stay plain assertions."""
+
+
+def _within_statement_budget(small: int, large: int) -> None:
+    if large > small:
+        raise StatementBudgetExceeded(
+            f"{small} statements at the small size, {large} at the real size"
+        )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=StatementBudgetExceeded,
+    reason="#971: a Weekly Add save runs about 8 statements per pick",
+)
+@pytest.mark.parametrize("change", ["additions", "updates", "removals"])
+def test_a_weekly_add_save_runs_the_same_statements_for_one_pick_or_a_thousand(
+    change: str,
+) -> None:
+    _within_statement_budget(
+        _weekly_add_statements(change, 1), _weekly_add_statements(change, _REAL_SIZE)
+    )
+
+
+def _ended_season_world(
+    status: SeasonStatus, card_count: int
+) -> tuple[SimpleNamespace, list[uuid.UUID]]:
+    """A season whose only pool is the player's `card_count` cards, two copies each, some
+    already in the Vault."""
+    world = _season_progress_world(status=status)
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session,
+        models=(
+            vault_models.ProfileVaultEntry,
+            AuditLog,
+            SeasonInvite,
+            Notification,
+            SeasonRulesVersion,
+            SeasonHistoryEvent,
+            SeasonWeeklySnapshot,
+            SeasonFinalSnapshot,
+            SeasonPlayoffBracket,
+            SeasonPlayoffSeed,
+        ),
+    )
+    world.db.session.execute(delete(vault_models.SeasonCardPoolEntry))
+    world.db = _WritingSession(world.db.session)
+    return world, _store_pool(world, world.me.id, card_count)
+
+
+def _store_pool(world: SimpleNamespace, user_id: uuid.UUID, card_count: int) -> list[uuid.UUID]:
+    """The player's only pool: `card_count` cards, two copies each."""
+    card_ids = [card.id for card in _cards(world, card_count)]
+    _store_rows(
+        world,
+        *(
+            vault_models.SeasonCardPoolEntry(
+                id=uuid.uuid4(),
+                season_id=world.season.id,
+                user_id=user_id,
+                card_printing_id=card_id,
+                finish=CardFinish.NONFOIL,
+                quantity=2,
+            )
+            for card_id in card_ids
+        ),
+        # Every other card has a copy of the player's own already: it gets the season's two.
+        *(
+            vault_models.ProfileVaultEntry(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                card_printing_id=card_id,
+                finish=CardFinish.NONFOIL,
+                personal_quantity=1,
+                season_floor_quantity=0,
+            )
+            for card_id in card_ids[1::2]
+        ),
+    )
+    return card_ids
+
+
+def _vault_copies(world: SimpleNamespace) -> list[tuple[uuid.UUID, int, int]]:
+    entry = vault_models.ProfileVaultEntry
+    return sorted(
+        world.db.session.execute(
+            select(entry.card_printing_id, entry.personal_quantity, entry.season_floor_quantity)
+        ).tuples()
+    )
+
+
+def _moved_copies(card_ids: list[uuid.UUID]) -> list[tuple[uuid.UUID, int, int]]:
+    # Two season copies each, on top of the one personal copy every other card had.
+    return sorted((card_id, 3 if number % 2 else 2, 0) for number, card_id in enumerate(card_ids))
+
+
+def _archive_statements(card_count: int) -> int:
+    # Archive ends an active season past its playoffs; a completed one had its cards moved by the
+    # finalize.
+    world, card_ids = _ended_season_world(SeasonStatus.ACTIVE, card_count)
+    season_id, me_id = world.season.id, world.me.id
+
+    statements, _ = _count(
+        world.db,
+        lambda: season_lifecycle.archive_season(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_is_admin=True
+        ),
+    )
+
+    assert world.season.status is SeasonStatus.ARCHIVED
+    assert _vault_copies(world) == _moved_copies(card_ids)
+    return statements
+
+
+def _finalize_statements(card_count: int) -> int:
+    """The statements of finalizing a resolved two-player bracket whose champion has
+    `card_count` pool cards: the whole call, the season's end and the move included."""
+    world, _ = _season_of_players(
+        SeasonStatus.ACTIVE,
+        2,
+        extra_models=(
+            vault_models.ProfileVaultEntry,
+            SeasonInvite,
+            SeasonRulesVersion,
+            SeasonHistoryEvent,
+            SeasonWeeklySnapshot,
+            SeasonFinalSnapshot,
+        ),
+    )
+    world.db.session.execute(delete(vault_models.SeasonCardPoolEntry))
+    season_id, me_id, admin = world.season.id, world.me.id, (GlobalRole.ADMIN,)
+    asyncio.run(
+        playoff_services.generate_playoff_bracket(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_global_roles=admin
+        )
+    )
+    asyncio.run(
+        playoff_services.publish_playoff_bracket(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_global_roles=admin
+        )
+    )
+    bracket = world.db.session.scalars(
+        select(SeasonPlayoffBracket).where(SeasonPlayoffBracket.season_id == season_id)
+    ).one()
+    (final,) = world.db.session.scalars(
+        select(SeasonPlayoffMatch).where(SeasonPlayoffMatch.bracket_id == bracket.id)
+    ).all()
+    # The final's result is in: its first player won.
+    champion = final.player_one_user_id
+    final.winner_user_id, final.loser_user_id = champion, final.player_two_user_id
+    world.db.session.commit()
+    assert champion is not None
+    card_ids = _store_pool(world, champion, card_count)
+
+    statements, _ = _count(
+        world.db,
+        lambda: playoff_services.finalize_playoff_bracket(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_global_roles=admin
+        ),
+    )
+
+    assert (world.season.status, bracket.status, bracket.champion_user_id) == (
+        SeasonStatus.COMPLETED,
+        SeasonPlayoffBracketStatus.FINALIZED,
+        champion,
+    )
+    assert _vault_copies(world) == _moved_copies(card_ids)
+    return statements
+
+
+def _round_robin(user_ids: list[uuid.UUID]) -> list[schedule_services.ScheduleMatchDraft]:
+    """Every pair once, by the circle method: the first player stays, the others turn."""
+    fixed, *turning = user_ids
+    matches = []
+    for round_number in range(1, len(user_ids)):
+        circle = [fixed, *turning]
+        half = len(circle) // 2
+        matches += [
+            schedule_services.ScheduleMatchDraft(
+                round_number=round_number, player_one_user_id=one, player_two_user_id=two
+            )
+            for one, two in zip(circle[:half], reversed(circle[half:]), strict=True)
+        ]
+        turning = turning[-1:] + turning[:-1]
+    return matches
+
+
+def _season_of_players(
+    status: SeasonStatus, player_count: int, extra_models: tuple[type[Any], ...] = ()
+) -> tuple[SimpleNamespace, list[User]]:
+    """The season, with `player_count` new players as its only members."""
+    world = _season_progress_world(status=status)
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session,
+        models=(
+            SeasonScheduleParticipant,
+            AuditLog,
+            Notification,
+            SeasonPlayoffBracket,
+            SeasonPlayoffSeed,
+            *extra_models,
+        ),
+    )
+    world.db.session.execute(delete(SeasonParticipant))
+    players = [
+        _search_user(f"Player{number}", f"Player {number}") for number in range(player_count)
+    ]
+    _store_rows(world, *players)
+    _store_rows(
+        world,
+        *(
+            SeasonParticipant(
+                id=uuid.uuid4(),
+                season_id=world.season.id,
+                user_id=player.id,
+                role=SeasonParticipantRole.MEMBER,
+                status=SeasonParticipantStatus.ACTIVE,
+            )
+            for player in players
+        ),
+    )
+    world.db = _WritingSession(world.db.session)
+    return world, players
+
+
+def _schedule_draft_statements(player_count: int) -> int:
+    """The statements of a manual draft schedule for a round robin of `player_count` players."""
+    world, players = _season_of_players(SeasonStatus.SCHEDULED, player_count)
+    matches = tuple(_round_robin([player.id for player in players]))
+    season_id, me_id = world.season.id, world.me.id
+
+    statements, _ = _count(
+        world.db,
+        lambda: schedule_services.replace_manual_draft_schedule(
+            world.db,
+            season_id=season_id,
+            actor_user_id=me_id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+            matches=matches,
+            replace_existing=False,
+        ),
+    )
+
+    drafted = world.db.session.scalars(
+        select(SeasonMatch)
+        .join(SeasonSchedule)
+        .where(SeasonSchedule.status == SeasonScheduleStatus.DRAFT)
+    ).all()
+    assert len(drafted) == {2: 1, 46: 1_035}[player_count]
+    return statements
+
+
+def test_a_draft_schedule_runs_one_statement_more_per_thousand_matches() -> None:
+    # 46 players meet in 1,035 matches over 45 rounds; SQLAlchemy inserts 1,000 rows a statement,
+    # so the matches take a second INSERT, and nothing grows per match.
+    assert _schedule_draft_statements(46) == _schedule_draft_statements(2) + 1
+
+
+def _seeds(world: SimpleNamespace) -> list[uuid.UUID]:
+    seed = SeasonPlayoffSeed
+    return list(world.db.session.scalars(select(seed.user_id).order_by(seed.seed_number)))
+
+
+def _seed_adjustment_statements(player_count: int) -> int:
+    """The statements of a seed change that turns a draft bracket's order around."""
+    world, _ = _season_of_players(SeasonStatus.ACTIVE, player_count)
+    season_id, me_id = world.season.id, world.me.id
+    # The regular season has no matches, so every player qualifies, seeded by username.
+    asyncio.run(
+        playoff_services.generate_playoff_bracket(
+            world.db,
+            season_id=season_id,
+            actor_user_id=me_id,
+            actor_global_roles=(GlobalRole.ADMIN,),
+        )
+    )
+    turned = tuple(reversed(_seeds(world)))
+
+    with _statements(world.db) as ran:
+        asyncio.run(
+            playoff_services.adjust_draft_playoff_seeds(
+                world.db,
+                season_id=season_id,
+                seed_user_ids=turned,
+                actor_user_id=me_id,
+                actor_global_roles=(GlobalRole.ADMIN,),
+            )
+        )
+
+    assert (len(turned), _seeds(world)) == (player_count, list(turned))
+    # The flush batches the matches' new sides only while rows in id order change the same
+    # columns, so their UPDATE count follows the random ids; only those are left out. The seed
+    # and schedule participant updates are counted.
+    match_sides = ("UPDATE season_matches ", "UPDATE season_playoff_matches ")
+    counted = [statement for statement in ran if not statement.startswith(match_sides)]
+    updated = {
+        statement.split(" SET ")[0] for statement in counted if statement.startswith("UPDATE")
+    }
+    assert updated == {"UPDATE season_playoff_seeds", "UPDATE season_schedule_participants"}
+    return len(counted)
+
+
+def test_a_seed_change_reads_and_writes_the_same_for_two_seeds_or_the_most() -> None:
+    # A playoff takes 17 players at most, so this is as big as a seed list gets.
+    assert _seed_adjustment_statements(2) == _seed_adjustment_statements(17)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=StatementBudgetExceeded,
+    reason="#921: ending a season runs about 6 statements per pool card",
+)
+@pytest.mark.parametrize("end", ["finalize", "archive"])
+def test_ending_a_season_runs_the_same_statements_for_one_pool_card_or_a_thousand(
+    end: str,
+) -> None:
+    # Finalizing the playoffs and archiving both end the season by moving its cards to the Vaults.
+    statements = _finalize_statements if end == "finalize" else _archive_statements
+    _within_statement_budget(statements(1), statements(_REAL_SIZE))

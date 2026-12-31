@@ -5,6 +5,7 @@ import threading
 import time
 import uuid
 import zlib
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
@@ -60,6 +61,11 @@ from app.modules.vault import models as vault_models
 from app.modules.vault import profile_vault as vault_profile_vault
 from app.modules.vault import services as vault_services
 from tests.support.db_fakes import FakeExecuteResult
+from tests.support.real_world import (
+    MOTION_PHOTO_VIDEO,
+    make_motion_photo_jpeg,
+    make_ultra_hdr_jpeg,
+)
 from tests.support.sandbox_fakes import POSTGRESQL_DIALECT
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
@@ -455,6 +461,43 @@ def test_normalize_avatar_upload_rejects_animated_images(
         )
 
     assert exc_info.value.code == "avatar_animated_not_allowed"
+
+
+_PHONE_PHOTOS = pytest.mark.parametrize(
+    "make_photo", [make_ultra_hdr_jpeg, make_motion_photo_jpeg], ids=["ultra-hdr", "motion-photo"]
+)
+
+
+@_PHONE_PHOTOS
+def test_a_phone_photo_opens_as_its_96_by_72_first_image(make_photo: Callable[[], bytes]) -> None:
+    data = make_photo()
+
+    with Image.open(BytesIO(data)) as image:
+        image.load()
+        assert (image.format, image.size) == (
+            ("MPO", (96, 72)) if make_photo is make_ultra_hdr_jpeg else ("JPEG", (96, 72))
+        )
+    assert (MOTION_PHOTO_VIDEO in data) is (make_photo is make_motion_photo_jpeg)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=profile_services.ProfileValidationError,
+    reason="#924: an Ultra HDR or motion photo from a phone is refused as an invalid image",
+)
+@_PHONE_PHOTOS
+def test_normalize_avatar_upload_keeps_only_a_phone_photos_first_image(
+    make_photo: Callable[[], bytes],
+) -> None:
+    inspection, normalized_data = profile_services.normalize_avatar_upload(
+        data=make_photo(), declared_content_type="image/jpeg"
+    )
+
+    assert (inspection.content_type, inspection.width, inspection.height) == ("image/jpeg", 96, 72)
+    with Image.open(BytesIO(normalized_data)) as image:
+        image.load()
+        assert (image.format, image.size, getattr(image, "n_frames", 1)) == ("JPEG", (96, 72), 1)
+    assert b"ftyp" not in normalized_data
 
 
 def test_normalize_avatar_upload_applies_orientation_and_strips_exif() -> None:

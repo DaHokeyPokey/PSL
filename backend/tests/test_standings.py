@@ -15,6 +15,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.seasons.standings import build_regular_season_standings
 from app.modules.users.models import User, UserStatus
+from tests.support.real_world import PLAYERS
 
 SEASON_ID = uuid.uuid4()
 
@@ -142,6 +143,21 @@ def test_full_tie_is_ordered_by_username_ignoring_case() -> None:
     amy, bob, cat = (_player(name) for name in ("amy", "Bob", "cat"))
 
     assert _usernames((bob, cat, amy), []) == ["amy", "Bob", "cat"]
+
+
+def test_a_full_tie_of_real_world_usernames_is_ordered_ignoring_case() -> None:
+    players = [_player(username) for username, _ in PLAYERS]
+    for (_, user), (_, display_name) in zip(players, PLAYERS, strict=True):
+        user.display_name = display_name
+
+    assert _usernames(tuple(reversed(players)), []) == [
+        "Ash",
+        "bree",
+        "jeanluc",
+        "Kai",
+        "ONeil",
+        "Zoe",
+    ]
 
 
 def test_head_to_head_win_ranks_a_lowercase_name_above_a_capitalised_one() -> None:

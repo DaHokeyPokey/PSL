@@ -123,6 +123,18 @@ def test_unicode_card_names_are_preserved_exactly() -> None:
     ]
 
 
+def test_curly_apostrophes_and_no_break_spaces_from_a_phone_are_kept_as_written() -> None:
+    # Matching them to the cards' names is the resolver's job (#925).
+    result = parse_text(_fixture("phone-names.txt"), kind=ImportKind.DECK)
+
+    assert result.issues == ()
+    assert [(row.quantity, row.card_name) for row in result.rows] == [
+        (1, "Urza\N{RIGHT SINGLE QUOTATION MARK}s Saga"),
+        (1, "Lightning\N{NO-BREAK SPACE}Bolt"),
+        (2, "Lim-Dûl\N{RIGHT SINGLE QUOTATION MARK}s Vault"),
+    ]
+
+
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
 def test_line_endings_bom_and_blank_lines(newline: str) -> None:
     lines = ["4 Lightning Bolt", "", "   ", "2x  Counterspell  "]

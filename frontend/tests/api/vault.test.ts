@@ -504,3 +504,69 @@ describe("card pool API", () => {
     expect(saved.items[0]).toMatchObject({ quantity: 2, card: { name: "Helpful Hunter" } });
   });
 });
+
+describe("card pool and Weekly Add answers missing a required field (#950)", () => {
+  type Envelope = Record<string, Record<string, unknown>>;
+
+  function answerWith(body: unknown): void {
+    globalThis.fetch = vi.fn(async () => jsonResponse(body)) as unknown as typeof fetch;
+  }
+
+  function pool(change: (pool: Record<string, unknown>) => void): unknown {
+    const envelope = cardPoolEnvelope() as Envelope;
+    change(envelope.pool);
+    return envelope;
+  }
+
+  function submission(change: (submission: Record<string, unknown>) => void): unknown {
+    const envelope = weeklySubmissionEnvelope() as Envelope;
+    change(envelope.submission);
+    return envelope;
+  }
+
+  const firstItem = (value: Record<string, unknown>) => (value.items as Record<string, unknown>[])[0];
+  const loadPool = () => loadCardPool({ ownerUserId: "user-1", seasonId: "season-1" });
+  const loadSubmission = () => loadWeeklySubmission({ seasonId: "season-1", weekNumber: 1 });
+
+  it("reads the unchanged answers", async () => {
+    answerWith(cardPoolEnvelope());
+    await expect(loadPool()).resolves.toMatchObject({ items: [{ quantity: 3 }] });
+    answerWith(weeklySubmissionEnvelope());
+    await expect(loadSubmission()).resolves.toMatchObject({ items: [{ quantity: 2 }] });
+  });
+
+  it("refuses a pool card whose quantity is a string", async () => {
+    answerWith(pool((value) => (firstItem(value).quantity = "3")));
+    await expect(loadPool()).rejects.toThrow();
+  });
+
+  it("refuses a Weekly Add pick whose quantity is a string", async () => {
+    answerWith(submission((value) => (firstItem(value).quantity = "2")));
+    await expect(loadSubmission()).rejects.toThrow();
+  });
+
+  it.fails("refuses a pool without its items list (fails until #937)", async () => {
+    answerWith(pool((value) => delete value.items));
+    await expect(loadPool()).rejects.toThrow();
+  });
+
+  it.fails("refuses a pool whose items list is a string (fails until #937)", async () => {
+    answerWith(pool((value) => (value.items = "none")));
+    await expect(loadPool()).rejects.toThrow();
+  });
+
+  it.fails("refuses a Weekly Add without its picks list (fails until #937)", async () => {
+    answerWith(submission((value) => delete value.items));
+    await expect(loadSubmission()).rejects.toThrow();
+  });
+
+  it.fails("refuses a Weekly Add whose open weeks list is a string (fails until #937)", async () => {
+    answerWith(submission((value) => ((value.allowance as Record<string, unknown>).open_weeks = "none")));
+    await expect(loadSubmission()).rejects.toThrow();
+  });
+
+  it.fails("refuses a Weekly Add allowance without its eligible flag (fails until #937)", async () => {
+    answerWith(submission((value) => delete (value.allowance as Record<string, unknown>).eligible));
+    await expect(loadSubmission()).rejects.toThrow();
+  });
+});

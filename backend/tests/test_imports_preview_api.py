@@ -666,6 +666,64 @@ def test_preview_never_changes_the_vault_decks_or_season_pools(catalog: Catalog)
     assert all(before[table] for table in WRITE_TABLES)
 
 
+# Size (#950): a preview runs the same statements for one row or 1,000, and its answer stays
+# small at the row cap. A 10,000-line preview answered 21 MiB on the audit's data (#923).
+
+
+def _lines(count: int, kind: str = "both") -> str:
+    """Rows a real list mixes: names only and set and number hints, none known here."""
+    return "".join(
+        f"1 Card Number {line}\n"
+        if kind == "names" or (kind == "both" and line % 2)
+        else f"1 Opt (NEW) {line + 100}\n"
+        for line in range(count)
+    )
+
+
+def _preview_statements(catalog: Catalog, post: Any, kind: str, count: int) -> int:
+    body = _lines(count, kind)
+    catalog.statements.clear()
+    preview = _preview(post(body))
+    assert len(preview["rows"]) == count
+    return len(catalog.statements)
+
+
+@pytest.mark.parametrize("kind", ["names", "printings"])
+@pytest.mark.parametrize(
+    "post",
+    [
+        lambda body: _post_text("profile_vault", body),
+        lambda body: _post_file(body.encode(), "cards.txt", destination="profile_deck"),
+    ],
+    ids=["text", "file"],
+)
+def test_a_preview_runs_the_same_statements_for_one_row_or_a_thousand(
+    catalog: Catalog, post: Any, kind: str
+) -> None:
+    assert _preview_statements(catalog, post, kind, 1) == _preview_statements(
+        catalog, post, kind, 1_000
+    )
+
+
+class AnswerTooLarge(Exception):
+    """Raised only at the answer-size comparison, so the strict xfail for #923 never hides a
+    refused or cut-short preview: those stay plain assertions."""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AnswerTooLarge,
+    reason="#923: a preview at the 10,000-row cap answers several MiB",
+)
+def test_a_preview_at_the_row_cap_answers_under_two_mib(catalog: Catalog) -> None:
+    response = _post_text("profile_vault", _lines(limits.MAX_ROWS))
+
+    assert len(_preview(response)["rows"]) == 10_000
+    # Twice the largest text a preview takes (1 MiB): #950's chosen bound, for #923 to confirm.
+    if len(response.content) > 2 * 1024 * 1024:
+        raise AnswerTooLarge(f"{len(response.content):,} bytes")
+
+
 def test_openapi_documents_the_raw_file_body() -> None:
     operation = app.openapi()["paths"][FILE_URL]["post"]
 

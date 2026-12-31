@@ -35,6 +35,13 @@ from app.modules.seasons.models import (
     WeekDay,
 )
 from app.modules.users.models import User, UserStatus
+from tests.support.real_world import (
+    CARD_NAMES,
+    CURLY_APOSTROPHE,
+    NO_BREAK_SPACE,
+    TYPED_CARD_NAMES,
+)
+from tests.test_profile_services import _pool_card, _season_progress_world, _store_rows
 
 
 class FakeDb:
@@ -1057,6 +1064,36 @@ def test_search_sets_breaks_ties_on_the_set_id() -> None:
     assert _order_by(db.statements[0]) == (
         "scryfall_sets.released_at DESC NULLS LAST, scryfall_sets.name ASC, scryfall_sets.id ASC"
     )
+
+
+@pytest.mark.parametrize(
+    ("typed", "name"),
+    [
+        pytest.param(
+            typed,
+            name,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="#925: a curly apostrophe or a no-break space in a card name finds no card",
+            )
+            if CURLY_APOSTROPHE in typed or NO_BREAK_SPACE in typed
+            else [],
+        )
+        for typed, name in TYPED_CARD_NAMES
+    ],
+)
+def test_a_card_name_as_a_player_types_it_finds_the_card(typed: str, name: str) -> None:
+    world = _season_progress_world()
+    cards = {card: _pool_card(world.main_set, card, f"8{n}") for n, card in enumerate(CARD_NAMES)}
+    _store_rows(world, *cards.values())
+    # PostgreSQL's byte-order "C" collation, which the name sort asks for.
+    raw = world.db.session.connection().connection.driver_connection
+    raw.create_collation("C", lambda left, right: (left > right) - (left < right))
+
+    page = asyncio.run(search_cards(world.db, query=typed, limit=25, offset=0))
+
+    found = {result.card.id for result in page.results}
+    assert [card for card, printing in cards.items() if printing.id in found] == [name]
 
 
 def test_search_cards_query_filters_card_name_only_not_set_metadata() -> None:
