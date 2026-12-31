@@ -8,6 +8,7 @@ import {
   registerUser,
   requestPasswordReset,
   resetPasswordWithToken,
+  setSessionRequestHandler,
   verifyEmailToken
 } from "../../src/api/auth";
 
@@ -23,6 +24,42 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
 afterEach(() => {
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
+});
+
+// The shell's Sign in again step waits while any of these is out (#939).
+describe("setSessionRequestHandler", () => {
+  afterEach(() => setSessionRequestHandler(null));
+
+  it.each([
+    ["a sign-out", () => logoutUser(), 1],
+    ["a password change", () => changePassword({ currentPassword: "Current1!", newPassword: "Passw0rd!" }), 1],
+    ["a password reset", () => resetPasswordWithToken({ password: "Passw0rd!", token: "token-1" }), 1],
+    ["a session check", () => loadCurrentUser(), 1],
+    ["a sign-in", () => loginUser({ identifier: "planeswalker", password: "Passw0rd!" }), 0]
+  ])("tells the shell while %s is out, as one that can end or replace the session", async (_label, request, counted) => {
+    let answer: (response: Response) => void = () => undefined;
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+    ) as unknown as typeof fetch;
+    let out = 0;
+    setSessionRequestHandler(() => {
+      out += 1;
+      return () => {
+        out -= 1;
+      };
+    });
+
+    const pending = request().catch(() => undefined);
+    expect(out).toBe(counted);
+    answer(jsonResponse({ error: { code: "server_error", message: "Try again." } }, { status: 503 }));
+    await pending;
+
+    // Over once it answers, failed or not.
+    expect(out).toBe(0);
+  });
 });
 
 describe("loadCurrentUser", () => {

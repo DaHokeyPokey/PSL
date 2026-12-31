@@ -10594,8 +10594,13 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(loginCalls(fetchMock)).toBe(0);
     });
 
-    it("offers the sign-in step once a running Sign out fails after the session ended under it, and another account gets the page anew", async () => {
-      const { fetchMock, logout, user } = await endTheSessionUnderARunningSignOut(otherCommissionerResponse);
+    it.each([
+      ["another account gets the page anew", "other_commish"],
+      ["the same player keeps the draft and saves it", "commish"]
+    ])("offers the sign-in step once a running Sign out fails after the session ended under it, and %s", async (_label, username) => {
+      const { fetchMock, logout, user } = await endTheSessionUnderARunningSignOut(
+        username === "commish" ? undefined : otherCommissionerResponse
+      );
 
       await logout.answer(
         jsonResponse({ error: { code: "service_unavailable", message: "Try again later." } }, { status: 503 })
@@ -10604,13 +10609,20 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       // The failed Sign out's step names the ended page's changes, so the sign-in step takes its place.
       const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull());
-      await signInAgain(user, signIn, "other_commish");
+      await signInAgain(user, signIn, username);
 
-      await waitFor(() => expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe(""));
-      expect(await screen.findByText("Signed in as other_commish.")).toBeTruthy();
+      expect(await screen.findByText(`Signed in as ${username}.`)).toBeTruthy();
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
       expect(logoutCalls(fetchMock)).toBe(1);
+      if (username === "commish") {
+        expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Winter Sealed");
+        fireEvent.click(await findEnabledButton("Save draft"));
+        await fireConfirmStep("Save draft");
+        expect(await screen.findByText("Draft saved.")).toBeTruthy();
+      } else {
+        await waitFor(() => expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe(""));
+      }
     });
 
     // The shell's Logout step names the ended page's unsaved changes and would sign out whoever is signed in by then.

@@ -1,7 +1,7 @@
 import { createContext, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
-import { loadCurrentUser, logoutUser } from "../api/auth";
+import { loadCurrentUser, logoutUser, setSessionRequestHandler } from "../api/auth";
 import { ApiClientError, setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
@@ -65,6 +65,16 @@ export function AppShell() {
   }, []);
   // Set while the step's sign-in request is out: its answer sets a session cookie, so Leave waits for it.
   const [isSigningInAgain, setIsSigningInAgain] = useState(false);
+  // How many requests that can end or replace the session are out (a sign-out, a password change or reset, a session
+  // check): the step waits for their answers, so no sign-in races one for the cookie (#939).
+  const [sessionRequestsOut, setSessionRequestsOut] = useState(0);
+  useEffect(() => {
+    setSessionRequestHandler(() => {
+      setSessionRequestsOut((count) => count + 1);
+      return () => setSessionRequestsOut((count) => count - 1);
+    });
+    return () => setSessionRequestHandler(null);
+  }, []);
   // Bumped to start the page over, so another account never gets the kept page's edits (#939).
   const [pageKey, setPageKey] = useState(0);
   const signInAgainHeadingId = useId();
@@ -448,9 +458,10 @@ export function AppShell() {
     );
   }
 
-  // The kept page stays only for the account that made its edits; anyone else gets the page anew (#939).
+  // The kept page stays only for the account that made its edits; anyone else gets the page anew (#939). Checked against
+  // who is signed in when the answer lands, so even a late answer never keeps another account's page.
   function handleSignedInAgain(nextSession: CurrentUserSession) {
-    if (nextSession.status !== "authenticated" || nextSession.user.id !== authenticatedUserId) {
+    if (nextSession.status !== "authenticated" || nextSession.user.id !== menuUserIdRef.current) {
       setPageKey((key) => key + 1);
     }
     // A new period, so a late 401 from a request of the ended session leaves this sign-in alone.
@@ -733,9 +744,9 @@ export function AppShell() {
           </div>
         </main>
       </div>
-      {/* Outside the inert shell, over the kept page and any dialog it has open. No Escape: sign in or leave. A Sign out
-          the player confirmed and that is still out decides first: its answer ends the session (Log in) or, failing,
-          gives way to this step, so no sign-in races it for the session cookie. */}
+      {/* Outside the inert shell, over the kept page and any dialog it has open. No Escape: sign in or leave. A request
+          that can end or replace the session and is still out (a confirmed Sign out, a password change) decides first:
+          its answer ends the session (Log in) or, failing, gives way to this step, so no sign-in races it. */}
       <ConfirmationDialog
         actions={
           <button
@@ -748,7 +759,7 @@ export function AppShell() {
           </button>
         }
         headingId={signInAgainHeadingId}
-        isOpen={keptUnsaved !== null && !isLoggingOut}
+        isOpen={keptUnsaved !== null && sessionRequestsOut === 0}
         title="Sign in again"
       >
         <p>
