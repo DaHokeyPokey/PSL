@@ -1148,6 +1148,14 @@ function seasonPageFetch(
 // Your week's own requests (#704) answer here, so a test's ordered answers keep the page's own order: the Weekly
 // Add's status and the member's decks, and the season again for the Weekly Add, as the season first answered.
 // It returns a stop, for a test that leaves the page for one whose own requests it answers in order.
+// The shell asks who is signed in as it opens and on each return to the tab (#941): answered apart from a test's queue,
+// so a page's own refresh on focus keeps its place in it.
+function answerSessionChecks(): void {
+  const pageFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/v1/auth/me" ? verifiedUserResponse() : pageFetch(input, init)) as typeof fetch;
+}
+
 function answerYourWeek(): () => void {
   const pageFetch = globalThis.fetch;
   const seasonAnswers = new Map<string, Promise<string>>();
@@ -4185,11 +4193,11 @@ describe("season routes", () => {
   it("refreshes the accepted member upcoming schedule while the season page stays open", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerSessionChecks();
     answerYourWeek();
     const addEventListenerSpy = vi.spyOn(window, "addEventListener");
 
@@ -4205,7 +4213,7 @@ describe("season routes", () => {
     });
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
     expect(await screen.findByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => (url as string).includes("/participants"))).toBe(false);
@@ -4214,12 +4222,12 @@ describe("season routes", () => {
   it("keeps the upcoming schedule after a failed background refresh and retries on the next one", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(verifiedUserResponse())
       .mockResolvedValueOnce(jsonResponse(upcomingSeasonEnvelope()))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope()))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
+    answerSessionChecks();
     answerYourWeek();
     const addEventListenerSpy = vi.spyOn(window, "addEventListener");
 
@@ -4234,14 +4242,14 @@ describe("season routes", () => {
       window.dispatchEvent(new Event("focus"));
     });
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
 
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(5);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
     });
 
     expect(await screen.findByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();

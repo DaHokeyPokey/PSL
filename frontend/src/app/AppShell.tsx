@@ -68,10 +68,12 @@ export function AppShell() {
   // How many requests that can end or replace the session are out (a sign-out, a password change or reset, a session
   // check): the step waits for their answers, so no sign-in races one for the cookie (#939).
   const [sessionRequestsOut, setSessionRequestsOut] = useState(0);
+  // The same count, for the return-to-tab check, which reads it before the next render (#941).
+  const sessionRequestsOutRef = useRef(0);
   useEffect(() => {
     setSessionRequestHandler(() => {
-      setSessionRequestsOut((count) => count + 1);
-      return () => setSessionRequestsOut((count) => count - 1);
+      setSessionRequestsOut(++sessionRequestsOutRef.current);
+      return () => setSessionRequestsOut(--sessionRequestsOutRef.current);
     });
     return () => setSessionRequestHandler(null);
   }, []);
@@ -178,6 +180,11 @@ export function AppShell() {
       cancelAction();
     }
   }, [awaitingRequest, cancelAction, keptUnsaved]);
+  // The same rule for a return to the tab that finds another player (#941), which reads the step when its answer lands.
+  const awaitingRequestRef = useRef(awaitingRequest);
+  useEffect(() => {
+    awaitingRequestRef.current = awaitingRequest;
+  });
 
   const refreshSession = useCallback(async () => {
     const checkId = ++sessionCheckRef.current;
@@ -187,6 +194,51 @@ export function AppShell() {
     }
     return nextSession;
   }, [setSession]);
+
+  // Another tab may have signed out and someone else in, whose cookie this tab's saves would carry (#941): each return
+  // to the tab asks who is signed in. Not under the sign-in step, which it would close under the player's typing, nor
+  // while a request that can end or replace the session is out; this check is one, so focus and visibility together ask
+  // once. Nobody signed in is a 401, which the handler above answers as for any request.
+  useEffect(() => {
+    async function checkWhoIsSignedIn() {
+      if (
+        document.visibilityState !== "visible" ||
+        !isSignedInRef.current ||
+        keptUnsavedRef.current ||
+        sessionRequestsOutRef.current > 0
+      ) {
+        return;
+      }
+      const checkId = ++sessionCheckRef.current;
+      const nextSession = await loadCurrentUser();
+      // A late answer, the same player or a failed check changes nothing.
+      if (
+        sessionCheckRef.current !== checkId ||
+        !("user" in nextSession) ||
+        !nextSession.user ||
+        nextSession.user.id === menuUserIdRef.current
+      ) {
+        return;
+      }
+      // Another player gets the page anew, as a sign-in as them through the step does (#939): the edits are dropped.
+      const dropped = currentUnsavedChanges() ? " Changes that weren't saved were dropped." : "";
+      // The shell's own step (Logout's) spoke for the first player, so confirming it can't sign out this one; a step
+      // already running finishes.
+      if (awaitingRequestRef.current) {
+        cancelAction();
+      }
+      setPageKey((key) => key + 1);
+      setSession(nextSession);
+      showSuccess(`Signed in as ${nextSession.user.username} in another tab.${dropped}`);
+    }
+    const onReturn = () => void checkWhoIsSignedIn();
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [cancelAction, setSession, showSuccess]);
 
   const loadMenuProfile = useCallback(async (load: () => Promise<MenuProfile>) => {
     const loadId = ++menuLoadRef.current;
@@ -246,9 +298,10 @@ export function AppShell() {
   }, [setSession]);
 
   // The sandbox status route needs a signed-in user: check once per signed-in period. Leaving
-  // "authenticated" ends the period, so a late answer is ignored and the next sign-in checks again.
+  // "authenticated" or another player's session (#941) ends the period, so a late answer is ignored and the next
+  // sign-in checks again.
   useEffect(() => {
-    if (session.status !== "authenticated") {
+    if (!authenticatedUserId) {
       return;
     }
     let isCurrent = true;
@@ -260,7 +313,7 @@ export function AppShell() {
     return () => {
       isCurrent = false;
     };
-  }, [session.status]);
+  }, [authenticatedUserId]);
 
   useEffect(() => {
     const theme = "dark";
@@ -716,7 +769,8 @@ export function AppShell() {
           </nav>
         ) : null}
         {!isViewerWindow && session.status === "authenticated" && sandboxStatus ? (
-          <SandboxToolbar status={sandboxStatus} />
+          // Keyed by player, so its picks start over with another player's status (#941).
+          <SandboxToolbar key={sandboxStatus.currentUserId} status={sandboxStatus} />
         ) : null}
         {!isViewerWindow && session.status === "authenticated" && sandboxStatus === undefined ? (
           <SandboxToolbarPlaceholder />

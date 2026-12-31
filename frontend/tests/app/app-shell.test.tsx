@@ -4510,6 +4510,221 @@ describe("AppShell", () => {
     });
   });
 
+  // Another tab of this browser signs out and someone else signs in: this tab asks who is signed in each time it comes
+  // back into view, so its saves never run as a player it doesn't show (#941).
+  describe("another tab signs in as someone else (#941)", () => {
+    const TAB_USER_IDS: Record<string, string> = { alphaplayer: "user-1", bravoplayer: "user-2" };
+
+    function tabUserResponse(username: string): Response {
+      return jsonResponse({
+        user: {
+          id: TAB_USER_IDS[username],
+          email: `${username}@example.test`,
+          username,
+          display_name: null,
+          email_verified: true,
+          disabled: false,
+          roles: ["member"],
+          permissions: [],
+          titles: [],
+          timezone: null
+        }
+      });
+    }
+
+    // Profile as alphaplayer. tab.signedIn is whom the cookie belongs to now (null: nobody); with tab.holdCheck set,
+    // each session check waits for tab.answerCheck.
+    function renderProfileTab() {
+      const tab = {
+        answerCheck: async () => undefined as void,
+        holdCheck: false,
+        signedIn: "alphaplayer" as string | null
+      };
+      const sessionAnswer = () => (tab.signedIn ? tabUserResponse(tab.signedIn) : endedSessionLogout());
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          if (!tab.holdCheck) {
+            return sessionAnswer();
+          }
+          return new Promise<Response>((resolve) => {
+            tab.answerCheck = async () => {
+              await act(async () => {
+                resolve(sessionAnswer());
+                await new Promise((wait) => setTimeout(wait, 50));
+              });
+            };
+          });
+        }
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          return tab.signedIn ? profileResponse({ username: tab.signedIn }) : endedSessionLogout();
+        }
+        if (url === "/api/v1/auth/logout" && method === "POST") {
+          return new Response(undefined, { status: 204 });
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const sessionChecks = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/me").length;
+      const logoutCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/logout").length;
+      renderProfileShell();
+      return { logoutCalls, sessionChecks, tab };
+    }
+
+    async function openLogoutStep(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+      return findStepDialog("Leave without saving");
+    }
+
+    // The window gets focus and the page becomes visible again, together, as on a return to the tab.
+    async function comeBackToTheTab() {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+
+    async function typeUnsavedPassword(user: ReturnType<typeof userEvent.setup>) {
+      await screen.findByRole("heading", { name: "alphaplayer" });
+      await user.click(screen.getByRole("tab", { name: "Settings" }));
+      await user.type(screen.getByLabelText("Current password"), "Alpha1!");
+    }
+
+    it("starts the page over for the player another tab signed in, and says the unsaved changes were dropped", async () => {
+      const { sessionChecks, tab } = renderProfileTab();
+      const user = userEvent.setup();
+      await typeUnsavedPassword(user);
+      expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("A");
+      const checksBefore = sessionChecks();
+
+      tab.signedIn = "bravoplayer";
+      await comeBackToTheTab();
+
+      expect(screen.getByRole("button", { name: "Open user menu" }).textContent).not.toBe("A");
+      expect(
+        await screen.findByText("Signed in as bravoplayer in another tab. Changes that weren't saved were dropped.")
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("B");
+      expect(await screen.findByRole("heading", { name: "bravoplayer" })).toBeTruthy();
+      // The page started over: alphaplayer's typed password is gone, with no leave warning for it.
+      expect(screen.queryByDisplayValue("Alpha1!")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // Focus and visibility together asked once.
+      expect(sessionChecks()).toBe(checksBefore + 1);
+    });
+
+    // The step spoke for the first player and their dropped changes: confirming it would sign out the new player.
+    it("closes a Logout step the first player hadn't confirmed, so it can't sign out the player another tab signed in", async () => {
+      const { logoutCalls, tab } = renderProfileTab();
+      const user = userEvent.setup();
+      await typeUnsavedPassword(user);
+      await openLogoutStep(user);
+
+      tab.signedIn = "bravoplayer";
+      await comeBackToTheTab();
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        await screen.findByText("Signed in as bravoplayer in another tab. Changes that weren't saved were dropped.")
+      ).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "bravoplayer" })).toBeTruthy();
+      expect(screen.queryByDisplayValue("Alpha1!")).toBeNull();
+      expect(logoutCalls()).toBe(0);
+    });
+
+    it("keeps a Logout step open when the same player is still signed in", async () => {
+      const { logoutCalls } = renderProfileTab();
+      const user = userEvent.setup();
+      await typeUnsavedPassword(user);
+      const step = await openLogoutStep(user);
+
+      await comeBackToTheTab();
+
+      expect(await findStepDialog("Leave without saving")).toBe(step);
+      expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Alpha1!");
+      expect(logoutCalls()).toBe(0);
+    });
+
+    it("changes nothing for the same player, keeps an open edit, and asks once while a check is out", async () => {
+      const { sessionChecks, tab } = renderProfileTab();
+      const user = userEvent.setup();
+      await typeUnsavedPassword(user);
+      const checksBefore = sessionChecks();
+
+      tab.holdCheck = true;
+      await comeBackToTheTab();
+      await comeBackToTheTab();
+      expect(sessionChecks()).toBe(checksBefore + 1);
+      await tab.answerCheck();
+
+      expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Alpha1!");
+      expect(screen.getByLabelText("Current password").closest("[inert]")).toBeNull();
+      expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("A");
+      expect(screen.queryByText(/in another tab/)).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      // Once it answered, the next return asks again.
+      tab.holdCheck = false;
+      await comeBackToTheTab();
+      expect(sessionChecks()).toBe(checksBefore + 2);
+    });
+
+    it("ends on Log in with the ended-session message when nobody is signed in any more", async () => {
+      const { tab } = renderProfileTab();
+      await screen.findByRole("heading", { name: "alphaplayer" });
+
+      tab.signedIn = null;
+      await comeBackToTheTab();
+
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+    });
+
+    it("keeps a page with unsaved changes under Sign in again when nobody is signed in, and doesn't ask while it is open", async () => {
+      const { sessionChecks, tab } = renderProfileTab();
+      const user = userEvent.setup();
+      await typeUnsavedPassword(user);
+
+      tab.signedIn = null;
+      await comeBackToTheTab();
+      const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+      expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Alpha1!");
+      expect(screen.getByLabelText("Current password").closest("[inert]")).not.toBeNull();
+
+      // Under the step, a return to the tab asks nothing, so the step never closes under the player's typing.
+      const checksUnderTheStep = sessionChecks();
+      tab.signedIn = "bravoplayer";
+      await comeBackToTheTab();
+      expect(sessionChecks()).toBe(checksUnderTheStep);
+      expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBe(signIn);
+      expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Alpha1!");
+    });
+
+    it("ignores a check's late answer once this tab has signed out", async () => {
+      const { sessionChecks, tab } = renderProfileTab();
+      const user = userEvent.setup();
+      await screen.findByRole("heading", { name: "alphaplayer" });
+      const checksBefore = sessionChecks();
+
+      tab.holdCheck = true;
+      await comeBackToTheTab();
+      expect(sessionChecks()).toBe(checksBefore + 1);
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+      await confirmStep(user, "Sign out");
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+
+      tab.signedIn = "bravoplayer";
+      await tab.answerCheck();
+      expect(screen.getByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(screen.queryByText(/in another tab/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+    });
+  });
+
   it("keeps backend details out of user-facing session errors", async () => {
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ detail: "traceback: internal database host" }), {
