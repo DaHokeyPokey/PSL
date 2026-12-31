@@ -154,9 +154,17 @@ const readers: Reader[] = [
   ["seasons.createSeason", () => seasons.createSeason({ ...seasonSettings, name: "Friday Sealed" })],
   [
     "seasons.updateSeasonDraft",
-    () => seasons.updateSeasonDraft("season-1", { ...seasonSettings, name: "Friday Sealed" })
+    () =>
+      seasons.updateSeasonDraft(
+        "season-1",
+        { ...seasonSettings, name: "Friday Sealed" },
+        "2026-12-31T00:00:00+00:00"
+      )
   ],
-  ["seasons.updateSeasonSettings", () => seasons.updateSeasonSettings("season-1", seasonSettings)],
+  [
+    "seasons.updateSeasonSettings",
+    () => seasons.updateSeasonSettings("season-1", seasonSettings, "2026-12-31T00:00:00+00:00")
+  ],
   ["seasons.publishSeason", () => seasons.publishSeason("season-1")],
   ["seasons.archiveSeason", () => seasons.archiveSeason("season-1")],
   ["seasons.finishCatchUp", () => seasons.finishCatchUp("season-1")],
