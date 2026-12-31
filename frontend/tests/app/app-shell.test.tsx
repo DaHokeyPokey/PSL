@@ -4585,8 +4585,8 @@ describe("AppShell", () => {
       };
     }
 
-    async function openTimeZoneStep(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
-      await screen.findByRole("heading", { name: "alphaplayer" });
+    async function openTimeZoneStep(user: ReturnType<typeof userEvent.setup>, username = "alphaplayer"): Promise<HTMLElement> {
+      await screen.findByRole("heading", { name: username });
       await user.click(screen.getByRole("tab", { name: "Settings" }));
       await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
       await user.click(screen.getByRole("button", { name: "Save time zone" }));
@@ -4770,8 +4770,8 @@ describe("AppShell", () => {
       expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
     });
 
-    // A step the first player left open can't change the new player's account (AID-963): while a check is out, or
-    // after one failed, every write waits for a check that started after the latest return.
+    // A step the first player left open can't change the new player's account (AID-963): a write goes out only once a
+    // check started after the tab's latest leave and return, and after the last check before it, confirms its player.
     describe("writes wait for the check", () => {
       it("sends a held write once, after the check finds the same player", async () => {
         const { saveCalls, tab } = renderProfileTab();
@@ -4930,6 +4930,96 @@ describe("AppShell", () => {
           expect(sessionChecks()).toBe(checksBefore + 1);
           expect(saveCalls()).toBe(0);
         });
+      });
+
+      // A focus with no leave since the last check starts a new one: the cookie may have changed, so the last check's
+      // answer no longer lets a write go.
+      describe("while a check started with no leave since the last one is out", () => {
+        async function confirmTheSaveWhileTheSecondCheckIsOut(signedIn: string) {
+          const controls = renderProfileTab();
+          const { saveCalls, sessionChecks, tab } = controls;
+          const user = userEvent.setup();
+          await openTimeZoneStep(user);
+          await comeBackToTheTab();
+          const checksBefore = sessionChecks();
+
+          tab.holdCheck = true;
+          tab.signedIn = signedIn;
+          await comeBackToTheTab();
+          expect(sessionChecks()).toBe(checksBefore + 1);
+          await confirmStep(user, "Save time zone");
+          await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+          expect(saveCalls()).toBe(0);
+          tab.holdCheck = false;
+          return { ...controls, user };
+        }
+
+        it("never sends the write when the check finds the player another tab signed in", async () => {
+          const { saveCalls, tab } = await confirmTheSaveWhileTheSecondCheckIsOut("bravoplayer");
+          await tab.answerCheck();
+
+          expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+          expect(saveCalls()).toBe(0);
+        });
+
+        it("fails the write when the check fails, and checks again before the retry saves", async () => {
+          const { saveCalls, sessionChecks, tab, user } = await confirmTheSaveWhileTheSecondCheckIsOut("alphaplayer");
+          await tab.answerCheck(jsonResponse({ error: { code: "internal_error", message: "Server error." } }, { status: 500 }));
+          expect(
+            await within(await findStepDialog("Save time zone")).findByText("Couldn't check who's signed in. Try again.")
+          ).toBeTruthy();
+          expect(saveCalls()).toBe(0);
+
+          const checksAfterTheFailure = sessionChecks();
+          await confirmStep(user, "Save time zone");
+          expect(await screen.findByText("Time zone saved.")).toBeTruthy();
+          expect(sessionChecks()).toBe(checksAfterTheFailure + 1);
+          expect(saveCalls()).toBe(1);
+        });
+
+        it("sends the write once, only after the check finds the same player", async () => {
+          const { saveCalls, tab } = await confirmTheSaveWhileTheSecondCheckIsOut("alphaplayer");
+          await tab.answerCheck();
+
+          expect(await screen.findByText("Time zone saved.")).toBeTruthy();
+          expect(saveCalls()).toBe(1);
+        });
+
+        it("never sends a write made as the player another tab signed in when the next check finds the first again", async () => {
+          const { saveCalls, tab } = renderProfileTab();
+          const user = userEvent.setup();
+          await screen.findByRole("heading", { name: "alphaplayer" });
+          tab.signedIn = "bravoplayer";
+          await comeBackToTheTab();
+          await openTimeZoneStep(user, "bravoplayer");
+
+          tab.holdCheck = true;
+          tab.signedIn = "alphaplayer";
+          await comeBackToTheTab();
+          await confirmStep(user, "Save time zone");
+          await tab.answerCheck();
+
+          expect(await screen.findByText(/^Signed in as alphaplayer in another tab\./)).toBeTruthy();
+          expect(await screen.findByRole("heading", { name: "alphaplayer" })).toBeTruthy();
+          expect(saveCalls()).toBe(0);
+        });
+      });
+
+      // The unsent time zone is an unsaved change, so the page stays under Sign in again (#939).
+      it("never sends a write whose check finds nobody signed in, and ends the session as for any request", async () => {
+        const { saveCalls, tab } = renderProfileTab();
+        const user = userEvent.setup();
+        await openTimeZoneStep(user);
+
+        tab.holdCheck = true;
+        tab.signedIn = null;
+        await comeBackToTheTab();
+        await confirmStep(user, "Save time zone");
+        await tab.answerCheck();
+
+        expect(await screen.findByRole("dialog", { name: "Sign in again" })).toBeTruthy();
+        expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+        expect(saveCalls()).toBe(0);
       });
     });
 

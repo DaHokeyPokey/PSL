@@ -52,6 +52,11 @@ const SIGN_IN_PATHS = ["/login", "/signup", "/reset-password", "/verification-re
 const SESSION_ENDED_MESSAGE = "Your session ended. Sign in again.";
 const SESSION_CHECK_FAILED_MESSAGE = "Couldn't check who's signed in. Try again.";
 
+// Who a check of who is signed in found, and the tab's leave-and-return count when it was sent: the writes it lets go
+// (#941). No signed-in player has a null id, so NO_CONFIRMATION lets none go.
+type WriteConfirmation = { epoch: number; userId: string | null };
+const NO_CONFIRMATION: WriteConfirmation = { epoch: 0, userId: null };
+
 // A write the shell's check of who is signed in refused unsent (#941).
 function isRefusedWrite(error: unknown): boolean {
   return error instanceof ApiClientError && error.code === "session_check_failed";
@@ -137,7 +142,7 @@ export function AppShell() {
   const lastTabEventRef = useRef<"leave" | "return" | null>(null);
   const lastReturnEpochRef = useRef(0);
   // Who the latest check (or sign-in) found signed in, and the tab's state when it was sent: the writes it lets go.
-  const confirmedRef = useRef<{ epoch: number; userId: string | null }>({ epoch: 0, userId: null });
+  const confirmedRef = useRef<WriteConfirmation>(NO_CONFIRMATION);
   // Paths match as the router matches them: in any case, with or without a trailing slash (#684).
   const isHomePage = matchPath("/home", location.pathname) !== null;
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
@@ -209,12 +214,16 @@ export function AppShell() {
   });
 
   const refreshSession = useCallback(async () => {
-    identityCheckRef.current += 1;
+    const identityCheckId = ++identityCheckRef.current;
+    confirmedRef.current = NO_CONFIRMATION;
     const epoch = tabEpochRef.current;
     const checkId = ++sessionCheckRef.current;
     const nextSession = await loadCurrentUser();
     if (sessionCheckRef.current === checkId) {
       setSession(nextSession, epoch);
+      if (identityCheckRef.current === identityCheckId && nextSession.status === "authenticated") {
+        confirmedRef.current = { epoch, userId: nextSession.user.id };
+      }
     }
     return nextSession;
   }, [setSession]);
@@ -224,8 +233,9 @@ export function AppShell() {
   // player's typing) nor while a request that can end or replace the session is out; a return while one is out asks
   // again once it answers, as that answer was true when it was sent. Nobody signed in is a 401, which the handler above
   // answers as for any request.
-  // A write goes out only for the player who made it, confirmed by a check that started after the tab's latest leave
-  // (a blur or a hide) and return (a focus or a show), or by the sign-in since (AID-963). Otherwise it waits for the
+  // A write goes out only for the player who made it, confirmed by the latest check (or the sign-in since), which must
+  // have started after the tab's latest leave (a blur or a hide) and return (a focus or a show) (AID-963); a check
+  // starting voids the last one's confirmation, and one that fails leaves none. Otherwise it waits for the
   // check that is out, or starts one, and is refused unsent unless that check confirms that player; a refused write
   // fails with SESSION_CHECK_FAILED_MESSAGE, so the page keeps its edit for a try that checks again.
   const sessionCheckOutRef = useRef<Promise<void> | null>(null);
@@ -233,6 +243,8 @@ export function AppShell() {
     async function checkOnce(): Promise<void> {
       const epoch = tabEpochRef.current;
       const checkId = ++identityCheckRef.current;
+      // The cookie may have changed since the last check, also with no leave between, so its answer lets no write go.
+      confirmedRef.current = NO_CONFIRMATION;
       const period = sessionPeriodRef.current;
       const nextSession = await loadCurrentUser();
       // A failure, or an answer a newer check or a session change has overtaken, confirms no one.
