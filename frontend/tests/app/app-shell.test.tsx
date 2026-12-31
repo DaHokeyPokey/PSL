@@ -4602,6 +4602,21 @@ describe("AppShell", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     }
 
+    // The player leaves the tab (the window's blur and the tab's hide), then shows it again (the two again, back).
+    async function leaveTheTab() {
+      await act(async () => {
+        window.dispatchEvent(new Event("blur"));
+        setVisibility("hidden");
+      });
+    }
+    async function showTheTabAgain() {
+      await act(async () => {
+        setVisibility("visible");
+        window.dispatchEvent(new Event("focus"));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    }
+
     async function openLogoutStep(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
       await user.click(screen.getByRole("button", { name: "Open user menu" }));
       await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
@@ -4831,6 +4846,90 @@ describe("AppShell", () => {
         expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("B");
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(logoutCalls()).toBe(0);
+      });
+
+      // The second check of a return compares the new player with themselves: it never speaks for the first one's write.
+      it.each([
+        ["never sends it when both checks find the player another tab signed in", "bravoplayer", 0],
+        ["sends it once when both checks find the same player", "alphaplayer", 1]
+      ])("holds a write over a leave and a return while the check is out: %s", async (_case, signedIn, saves) => {
+        const { saveCalls, sessionChecks, tab } = renderProfileTab();
+        const user = userEvent.setup();
+        await openTimeZoneStep(user);
+        const checksBefore = sessionChecks();
+
+        tab.holdCheck = true;
+        tab.signedIn = signedIn;
+        await comeBackToTheTab();
+        await confirmStep(user, "Save time zone");
+        await leaveTheTab();
+        await showTheTabAgain();
+        await tab.answerCheck();
+        await tab.answerCheck();
+
+        expect(sessionChecks()).toBe(checksBefore + 2);
+        expect(saveCalls()).toBe(saves);
+        if (saves) {
+          expect(await screen.findByText("Time zone saved.")).toBeTruthy();
+        } else {
+          expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+        }
+      });
+
+      // A leave voids the check that is out: its answer was true before the player left (R5).
+      describe("once the tab is left", () => {
+        async function confirmTheSaveThenLeave(signedInMeanwhile: string) {
+          const controls = renderProfileTab();
+          const { saveCalls, tab } = controls;
+          const user = userEvent.setup();
+          await openTimeZoneStep(user);
+          tab.holdCheck = true;
+          await comeBackToTheTab();
+          await confirmStep(user, "Save time zone");
+          await leaveTheTab();
+          tab.signedIn = signedInMeanwhile;
+          await tab.answerCheck();
+          expect(saveCalls()).toBe(0);
+          tab.holdCheck = false;
+          return { ...controls, user };
+        }
+
+        it("never sends a held write on the answer of a check sent before the leave, and sends none for the new player", async () => {
+          const { saveCalls } = await confirmTheSaveThenLeave("bravoplayer");
+          expect(
+            await within(await findStepDialog("Save time zone")).findByText("Couldn't check who's signed in. Try again.")
+          ).toBeTruthy();
+
+          await showTheTabAgain();
+          expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+          expect(saveCalls()).toBe(0);
+        });
+
+        it("sends the same player's retry once, after the return checks again", async () => {
+          const { saveCalls, user } = await confirmTheSaveThenLeave("alphaplayer");
+          const step = await findStepDialog("Save time zone");
+          expect(await within(step).findByText("Couldn't check who's signed in. Try again.")).toBeTruthy();
+
+          await showTheTabAgain();
+          await confirmStep(user, "Save time zone");
+          expect(await screen.findByText("Time zone saved.")).toBeTruthy();
+          expect(saveCalls()).toBe(1);
+        });
+
+        it("checks first before a write made while the tab is away, and never sends it for another player", async () => {
+          const { saveCalls, sessionChecks, tab } = renderProfileTab();
+          const user = userEvent.setup();
+          await openTimeZoneStep(user);
+          const checksBefore = sessionChecks();
+
+          await leaveTheTab();
+          tab.signedIn = "bravoplayer";
+          await confirmStep(user, "Save time zone");
+
+          expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+          expect(sessionChecks()).toBe(checksBefore + 1);
+          expect(saveCalls()).toBe(0);
+        });
       });
     });
 
