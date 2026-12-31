@@ -596,6 +596,28 @@ interface HandwrittenShape {
   required: Record<string, string>;
 }
 
+function completedWeek(): Record<string, unknown> {
+  return {
+    phase: "regular_season",
+    week_completed: 2,
+    sandbox_date: "2026-06-09",
+    clock_advanced: true,
+    playoffs_finalized: false,
+    players: [
+      {
+        user_id: "user-2",
+        username: "commish",
+        cards_added: 5,
+        remaining_allowance: 0,
+        deck_card_count: 45,
+        matches_reported: 1,
+        errors: []
+      }
+    ],
+    open_matches: [{ match_id: "match-1", reason: "excluded_player", error_code: null }]
+  };
+}
+
 const handwrittenShapes: HandwrittenShape[] = [
   {
     shape: "SandboxStatusResponse",
@@ -620,25 +642,7 @@ const handwrittenShapes: HandwrittenShape[] = [
     shape: "SandboxCompleteWeekResponse",
     reader: "sandbox.completeSandboxWeek",
     read: () => sandbox.completeSandboxWeek("season-1", true),
-    answer: () => ({
-      phase: "regular_season",
-      week_completed: 2,
-      sandbox_date: "2026-06-09",
-      clock_advanced: true,
-      playoffs_finalized: false,
-      players: [
-        {
-          user_id: "user-2",
-          username: "commish",
-          cards_added: 5,
-          remaining_allowance: 0,
-          deck_card_count: 45,
-          matches_reported: 1,
-          errors: []
-        }
-      ],
-      open_matches: [{ match_id: "match-1", reason: "excluded_player", error_code: null }]
-    }),
+    answer: () => completedWeek(),
     required: {
       phase: "string",
       week_completed: "integer",
@@ -799,6 +803,19 @@ for (const { shape, reader, read, answer: build, required } of handwrittenShapes
     }
   });
 }
+
+describe("SandboxCompleteWeekResponse (read by sandbox.completeSandboxWeek, answer written by hand)", () => {
+  // week_completed is required but nullable: a playoff week has none, so refusing a missing week
+  // (#977) must still read an explicit null.
+  it("reads a playoff summary whose week_completed is null", async () => {
+    answer({ ...completedWeek(), phase: "playoffs", week_completed: null });
+
+    await expect(sandbox.completeSandboxWeek("season-1", true)).resolves.toMatchObject({
+      phase: "playoffs",
+      weekCompleted: null
+    });
+  });
+});
 
 describe("auth.loadCurrentUser", () => {
   // It never throws: a session check that can't be read is an error state, not a signed-out one.
