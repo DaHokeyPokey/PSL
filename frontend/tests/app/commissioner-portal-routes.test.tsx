@@ -10540,17 +10540,20 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(logoutCalls(fetchMock)).toBe(0);
     });
 
-    // Sign out's own step, already running when a request found the session ended, can still end it under the sign-in
-    // step: a sign-in that answers after that ends the session it made, so the browser stays signed out.
-    it("signs nothing back in when a sign-in answers after the session ended under its step", async () => {
+    function loginCalls(fetchMock: ReturnType<typeof vi.fn>): number {
+      return fetchMock.mock.calls.filter(([path]) => path === "/api/v1/auth/login").length;
+    }
+
+    // Confirms Sign out on the typed form and holds its request; meanwhile the user menu's loads find the session ended.
+    // Sign out decides first: the page stays out of reach with no sign-in offered, which would race it for the cookie.
+    async function endTheSessionUnderARunningSignOut(login?: () => Response) {
       let endMenuLoads: () => void = () => undefined;
       const menuLoadsEnd = new Promise<void>((resolve) => {
         endMenuLoads = resolve;
       });
-      const login = held();
       const logout = held();
       const fetchMock = sessionEndsAtSaveDraft({
-        login: login.response,
+        login,
         logout: logout.response,
         menuLoad: async () => {
           await menuLoadsEnd;
@@ -10565,21 +10568,49 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       await user.click(screen.getByRole("button", { name: "Open user menu" }));
       await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
       await confirmStep(user, "Leave without saving");
-
-      // While Sign out is out, the menu's loads find the session ended, and the player signs in over the page.
       await act(async () => {
         endMenuLoads();
         await new Promise((settle) => setTimeout(settle, 50));
       });
-      await submitSignIn(user, await screen.findByRole("dialog", { name: "Sign in again" }), "commish");
-      await logout.answer(new Response(null, { status: 204 }));
-      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
 
-      await login.answer(verifiedUserResponse(["season_settings.write"]));
-      await waitFor(() => expect(logoutCalls(fetchMock)).toBe(2));
-      expect(screen.getByRole("form", { name: "Log in" })).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
-      expect(screen.queryByText("Signed in as commish.")).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBeNull();
+      expect(screen.getByLabelText("Season name").closest("[inert]")).not.toBeNull();
+      expect(loginCalls(fetchMock)).toBe(0);
+      return { fetchMock, logout, user };
+    }
+
+    it.each([
+      ["answers 204", () => new Response(null, { status: 204 })],
+      ["answers 401", sessionEndedResponse]
+    ])("finishes a running Sign out that %s after a request found the session ended under it", async (_label, answer) => {
+      const { fetchMock, logout } = await endTheSessionUnderARunningSignOut();
+
+      await logout.answer(answer());
+
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(await screen.findByText("Signed out.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(logoutCalls(fetchMock)).toBe(1);
+      expect(loginCalls(fetchMock)).toBe(0);
+    });
+
+    it("offers the sign-in step once a running Sign out fails after the session ended under it, and another account gets the page anew", async () => {
+      const { fetchMock, logout, user } = await endTheSessionUnderARunningSignOut(otherCommissionerResponse);
+
+      await logout.answer(
+        jsonResponse({ error: { code: "service_unavailable", message: "Try again later." } }, { status: 503 })
+      );
+
+      // The failed Sign out's step names the ended page's changes, so the sign-in step takes its place.
+      const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull());
+      await signInAgain(user, signIn, "other_commish");
+
+      await waitFor(() => expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe(""));
+      expect(await screen.findByText("Signed in as other_commish.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+      expect(logoutCalls(fetchMock)).toBe(1);
     });
 
     // The shell's Logout step names the ended page's unsaved changes and would sign out whoever is signed in by then.

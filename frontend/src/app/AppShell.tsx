@@ -55,8 +55,8 @@ export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   // The unsaved changes of a page whose session the server ended: the page stays, out of reach, under the sign-in step
-  // until the player signs in again or the session ends (#939). Set through keepUnsaved, so the ref, which answers
-  // that land later read, is always the same.
+  // until the player signs in again or the session ends (#939). Set through keepUnsaved, so the ref the 401 handler
+  // reads is always the same.
   const [keptUnsaved, setKeptUnsaved] = useState<UnsavedChanges | null>(null);
   const keptUnsavedRef = useRef<UnsavedChanges | null>(null);
   const keepUnsaved = useCallback((unsaved: UnsavedChanges | null) => {
@@ -161,7 +161,8 @@ export function AppShell() {
   }, [keepUnsaved, setSession]);
 
   // The shell's own open step (Logout's) spoke for the session that ended and names its page's changes: the sign-in step
-  // takes its place, so it can't sign out whoever signs in next (#939). A step already running finishes.
+  // takes its place, so it can't sign out whoever signs in next (#939). A step already running finishes first, and only
+  // a failed one, open again with its error, is closed here.
   useEffect(() => {
     if (keptUnsaved && awaitingRequest) {
       cancelAction();
@@ -448,13 +449,7 @@ export function AppShell() {
   }
 
   // The kept page stays only for the account that made its edits; anyone else gets the page anew (#939).
-  function handleSignedInAgain(recovery: UnsavedChanges | null, nextSession: CurrentUserSession) {
-    // The session ended under the step while this sign-in was out (a running Sign out finished): the browser stays
-    // signed out, so the session this answer just made ends too.
-    if (keptUnsavedRef.current !== recovery) {
-      void logoutUser().catch(() => undefined);
-      return;
-    }
+  function handleSignedInAgain(nextSession: CurrentUserSession) {
     if (nextSession.status !== "authenticated" || nextSession.user.id !== authenticatedUserId) {
       setPageKey((key) => key + 1);
     }
@@ -738,7 +733,9 @@ export function AppShell() {
           </div>
         </main>
       </div>
-      {/* Outside the inert shell, over the kept page and any dialog it has open. No Escape: sign in or leave. */}
+      {/* Outside the inert shell, over the kept page and any dialog it has open. No Escape: sign in or leave. A Sign out
+          the player confirmed and that is still out decides first: its answer ends the session (Log in) or, failing,
+          gives way to this step, so no sign-in races it for the session cookie. */}
       <ConfirmationDialog
         actions={
           <button
@@ -751,17 +748,13 @@ export function AppShell() {
           </button>
         }
         headingId={signInAgainHeadingId}
-        isOpen={keptUnsaved !== null}
+        isOpen={keptUnsaved !== null && !isLoggingOut}
         title="Sign in again"
       >
         <p>
           {`Your session ended. Sign in again to keep your unsaved changes to ${keptUnsaved?.label}, then save them.`}
         </p>
-        <SignInForm
-          idPrefix="sign-in-again"
-          onPendingChange={setIsSigningInAgain}
-          onSignedIn={(nextSession) => handleSignedInAgain(keptUnsaved, nextSession)}
-        />
+        <SignInForm idPrefix="sign-in-again" onPendingChange={setIsSigningInAgain} onSignedIn={handleSignedInAgain} />
       </ConfirmationDialog>
     </AuthSessionContext.Provider>
   );
