@@ -1969,6 +1969,7 @@ def test_finish_catch_up_ends_it_and_audits(actor: str) -> None:
         ("season.catch_up_finish", actor_user_id, season.id)
     ]
     assert audit_logs[0].request_id == "request-finish"
+    assert db.commit_count == 1
 
 
 @pytest.mark.parametrize(
@@ -1998,7 +1999,6 @@ def test_finishing_catch_up_expires_the_invites_once_joining_closes(
     )
 
     assert invite.status is status
-    assert db.commit_count == 1
     assert db.commit_count == 1
 
 

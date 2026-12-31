@@ -985,6 +985,138 @@ def test_a_commissioner_cannot_cancel_an_invite_once_joining_closes() -> None:
     assert db.commit_count == 1
 
 
+class SeasonLockWaitSession(FakeSeasonSession):
+    """Lets the clock run on while the season row lock is waited for; read the time from `now`."""
+
+    def __init__(
+        self,
+        execute_results: list[list[object]],
+        *,
+        before_wait: datetime,
+        after_wait: datetime,
+    ) -> None:
+        super().__init__(execute_results=execute_results)
+        self.now = before_wait
+        self.after_wait = after_wait
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        sql = str(statement)
+        if "FROM seasons" in sql and sql.endswith("FOR UPDATE"):
+            self.now = self.after_wait
+        return await super().execute(statement)
+
+
+# The default season starts Monday 2026-06-01 with weeks from Saturday, so joining closes at the end
+# of Friday 2026-06-05 in New York: 04:00 UTC the next day.
+FIRST_WEEK_CUTOFF_AT = datetime(2026, 6, 6, 4, 0, tzinfo=UTC)
+
+
+def _invite_ending_at_the_lock(
+    ends: str, invitee: User, commissioner: User
+) -> tuple[Season, SeasonInvite, datetime]:
+    """A live invite, and the moment the lock is granted: just as its 7 days or joining end."""
+    if ends == "seven_days":
+        season = _scheduled_future_season(commissioner.id)
+        invite = _expired_invite(season, invitee.id, commissioner.id)
+        return season, invite, invite.expires_at
+    season = _season(_set_record().id, commissioner.id, status=SeasonStatus.ACTIVE)
+    invite = _expired_invite(season, invitee.id, commissioner.id)
+    invite.expires_at = FIRST_WEEK_CUTOFF_AT + timedelta(days=3)
+    return season, invite, FIRST_WEEK_CUTOFF_AT
+
+
+@pytest.mark.parametrize("ends", ["seven_days", "first_week_cutoff"])
+def test_cancel_refuses_an_invite_that_ends_while_waiting_for_the_season_lock(
+    ends: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season, invite, lock_granted_at = _invite_ending_at_the_lock(ends, invitee, commissioner)
+    db = SeasonLockWaitSession(
+        [[season], [_commissioner_row(season, commissioner.id)], [invite], [invitee], [commissioner]],
+        before_wait=lock_granted_at - timedelta(seconds=1),
+        after_wait=lock_granted_at,
+    )
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
+
+    with pytest.raises(season_services.SeasonInviteValidationError) as refused:
+        asyncio.run(
+            season_services.cancel_season_invite(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                invite_id=invite.id,
+            )
+        )
+
+    # Judged by the time the lock was granted (#953): no cancel, audit or notice, only the expiry.
+    assert (refused.value.status_code, refused.value.code) == (409, "invite_not_pending")
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert (invite.canceled_at, invite.canceled_by_user_id) == (None, None)
+    assert db.added == []
+    assert db.commit_count == 1
+
+
+def test_send_refuses_once_joining_closes_while_waiting_for_the_season_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _season(_set_record().id, commissioner.id, status=SeasonStatus.ACTIVE)
+    commissioner_row = _commissioner_row(season, commissioner.id)
+    # Enough to send: the lock, the commissioner, no published schedule, the two accounts, no
+    # seat or invite for the invitee, the members, no other invites.
+    db = SeasonLockWaitSession(
+        [[season], [commissioner_row], [], [invitee], [commissioner], [], [], [commissioner_row], []],
+        before_wait=FIRST_WEEK_CUTOFF_AT - timedelta(seconds=1),
+        after_wait=FIRST_WEEK_CUTOFF_AT,
+    )
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
+
+    with pytest.raises(season_services.SeasonParticipationWindowError):
+        asyncio.run(
+            season_services.send_season_invite(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                invitee_user_id=invitee.id,
+                invite_base_url="https://app.example.test/season-invites",
+            )
+        )
+
+    assert db.added == []
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
+@pytest.mark.parametrize("action", ["accept", "decline"])
+def test_an_answer_is_stamped_with_the_time_the_season_lock_was_granted(
+    action: str, path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = _expired_invite(season, invitee.id, commissioner.id)
+    invite.token_hash = season_shared.season_invite_token_hash("raw-token")
+    lock_granted_at = EXPIRED_AT - timedelta(minutes=1)
+    rows = _answer_rows(invite, season, invitee, commissioner)
+    if action == "accept":
+        # Accept looks for a published schedule and counts the members before the two accounts.
+        rows = [*rows[:3], [], [_commissioner_row(season, commissioner.id)], *rows[3:5]]
+    db = SeasonLockWaitSession(
+        rows, before_wait=lock_granted_at - timedelta(hours=1), after_wait=lock_granted_at
+    )
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
+
+    _answer_by(action, path, db, invite=invite, invitee=invitee)
+
+    # The same clock that found the invite still live (#953).
+    answered_at = invite.accepted_at if action == "accept" else invite.declined_at
+    assert answered_at == lock_granted_at
+
+
 def test_season_detail_does_not_count_an_invite_once_joining_closes() -> None:
     invitee = _user(username="member")
     commissioner = _user(username="commish")
@@ -1298,12 +1430,12 @@ def test_accept_refuses_an_invite_that_expires_while_waiting_for_the_season_lock
     season = _scheduled_future_season(commissioner.id)
     invite = _expired_invite(season, invitee.id, commissioner.id)
     invite.token_hash = season_shared.season_invite_token_hash("raw-token")
-    db = InviteStatusAfterLockSession(
-        execute_results=[[invite], [season], [], [], [invitee], [commissioner], []],
-        status_after_lock=SeasonInviteStatus.PENDING,
+    db = SeasonLockWaitSession(
+        [[invite], [season], [SeasonInviteStatus.PENDING], [], [], [invitee], [commissioner], []],
+        before_wait=EXPIRED_AT - timedelta(seconds=1),
+        after_wait=EXPIRED_AT,
     )
-    clock = iter([EXPIRED_AT - timedelta(seconds=1)])
-    monkeypatch.setattr(season_membership, "utc_now", lambda: next(clock, EXPIRED_AT))
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
 
     with pytest.raises(season_services.InvalidSeasonInviteTokenError):
         _accept_by(path, db, invite=invite, invitee=invitee)

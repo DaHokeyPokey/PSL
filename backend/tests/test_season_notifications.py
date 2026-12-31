@@ -189,6 +189,27 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
     ]
 
 
+def test_a_page_of_invites_past_their_seven_days_reads_no_season_or_schedule() -> None:
+    user_id = uuid.uuid4()
+    invite = make_invite(SeasonInviteStatus.PENDING, utc_now() - timedelta(seconds=1))
+    # Only the notifications and their invites are queued: any further read fails the test.
+    db = FakeNotificationSession([[make_invite_notification(user_id, invite)], [invite]])
+
+    page = asyncio.run(
+        season_notifications.list_notifications(
+            db,
+            actor_user_id=user_id,
+            status_filter=None,
+            limit=20,
+            offset=0,
+        )
+    )
+
+    assert [item.invite_actionable for item in NotificationsResponse.from_page(page).items] == [
+        False
+    ]
+
+
 def test_list_notifications_names_each_season_and_sender() -> None:
     # The panel heads each notification with its season's name and shows who sent it: the
     # display name, else the username; none for a notification no one sent (#272).

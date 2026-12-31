@@ -144,15 +144,16 @@ async def _load_actionable_invite_ids(
         return frozenset()
     now = utc_now()
     result = await db.execute(select(SeasonInvite).where(SeasonInvite.id.in_(invite_ids)))
-    pending_invites = [
+    # The cheap checks first: a page of only expired invites reads no season or schedule.
+    live_invites = [
         invite
         for invite in cast(list[SeasonInvite], result.scalars().all())
-        if invite.status is SeasonInviteStatus.PENDING
+        if invite.status is SeasonInviteStatus.PENDING and invite.expires_at > now
     ]
-    if not pending_invites:
+    if not live_invites:
         return frozenset()
     season_result = await db.execute(
-        select(Season).where(Season.id.in_({invite.season_id for invite in pending_invites}))
+        select(Season).where(Season.id.in_({invite.season_id for invite in live_invites}))
     )
     # Accept refuses once the season's joining closes, so the invite stops offering it (#637);
     # a published schedule closes it too.
@@ -163,7 +164,7 @@ async def _load_actionable_invite_ids(
     }
     return frozenset(
         invite.id
-        for invite in pending_invites
+        for invite in live_invites
         if invite.season_id in joining_seasons
         and _invite_live(invite, joining_seasons[invite.season_id], now=now)
     )

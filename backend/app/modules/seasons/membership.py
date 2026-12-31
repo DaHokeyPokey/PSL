@@ -359,11 +359,12 @@ async def send_season_invite(
     now: datetime | None = None,
     commit: bool = True,
 ) -> SeasonInviteMutationResult:
-    timestamp = now or utc_now()
     try:
         season = await _load_season_for_update(db, season_id=season_id)
         if season is None:
             raise SeasonNotFoundError()
+        # Read after the lock: the wait for it can outlast the season's joining (#953).
+        timestamp = now or utc_now()
         await _require_commissioner_or_admin(
             db,
             season_id=season.id,
@@ -489,7 +490,6 @@ async def cancel_season_invite(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> SeasonInviteMutationResult:
-    timestamp = now or utc_now()
     try:
         season = await _load_season_for_update(db, season_id=season_id)
         if season is None:
@@ -503,6 +503,9 @@ async def cancel_season_invite(
         invite = await _load_invite(db, invite_id=invite_id)
         if invite is None or invite.season_id != season.id:
             raise SeasonInviteNotFoundError()
+        # Read after the lock: the wait for it can outlast the invite's 7 days or its season's
+        # joining (#953).
+        timestamp = now or utc_now()
         if invite.status is SeasonInviteStatus.PENDING and not _invite_live(
             invite, season, now=timestamp
         ):
@@ -600,12 +603,11 @@ async def accept_season_invite(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> SeasonInviteMutationResult:
-    timestamp = now or utc_now()
     try:
         invite = await _load_invite_by_raw_token(db, raw_invite_token=raw_invite_token)
         if invite is None or invite.invitee_user_id != actor_user_id:
             raise InvalidSeasonInviteTokenError()
-        season = await _lock_season_for_invite_answer(
+        season, timestamp = await _lock_season_for_invite_answer(
             db, invite=invite, now=now, joining_closed=SeasonParticipationWindowError
         )
         if not await _season_joining_open(db, season=season, now=timestamp):
@@ -694,7 +696,6 @@ async def accept_current_user_season_invite(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> SeasonInviteMutationResult:
-    timestamp = now or utc_now()
     try:
         invite = await _load_invite(db, invite_id=invite_id)
         if (
@@ -703,7 +704,7 @@ async def accept_current_user_season_invite(
             or invite.status is not SeasonInviteStatus.PENDING
         ):
             raise InvalidSeasonInviteTokenError()
-        season = await _lock_season_for_invite_answer(
+        season, timestamp = await _lock_season_for_invite_answer(
             db, invite=invite, now=now, joining_closed=SeasonParticipationWindowError
         )
         if not await _season_joining_open(db, season=season, now=timestamp):
@@ -789,7 +790,8 @@ async def _lock_season_for_invite_answer(
     invite: SeasonInvite,
     now: datetime | None,
     joining_closed: Callable[[], SeasonServiceError] = InvalidSeasonInviteTokenError,
-) -> Season:
+) -> tuple[Season, datetime]:
+    """Locks the invite's season and returns it with the time the answer goes by."""
     # Take publication's lock before any write, so the two can't deadlock.
     season = await _load_season_for_update(db, season_id=invite.season_id)
     if season is None:
@@ -809,7 +811,7 @@ async def _lock_season_for_invite_answer(
         if invite.expires_at > timestamp:
             raise joining_closed()
         raise InvalidSeasonInviteTokenError()
-    return season
+    return season, timestamp
 
 async def _tell_commissioners_season_full(
     db: SeasonDbSession,
@@ -873,12 +875,11 @@ async def decline_season_invite(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> SeasonInviteMutationResult:
-    timestamp = now or utc_now()
     try:
         invite = await _load_invite_by_raw_token(db, raw_invite_token=raw_invite_token)
         if invite is None or invite.invitee_user_id != actor_user_id:
             raise InvalidSeasonInviteTokenError()
-        season = await _lock_season_for_invite_answer(db, invite=invite, now=now)
+        season, timestamp = await _lock_season_for_invite_answer(db, invite=invite, now=now)
         invitee = await _load_user(db, user_id=actor_user_id)
         inviter = await _load_user(db, user_id=invite.invited_by_user_id)
         if invitee is None or inviter is None:
@@ -930,7 +931,6 @@ async def decline_current_user_season_invite(
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> SeasonInviteMutationResult:
-    timestamp = now or utc_now()
     try:
         invite = await _load_invite(db, invite_id=invite_id)
         if (
@@ -939,7 +939,7 @@ async def decline_current_user_season_invite(
             or invite.status is not SeasonInviteStatus.PENDING
         ):
             raise InvalidSeasonInviteTokenError()
-        season = await _lock_season_for_invite_answer(db, invite=invite, now=now)
+        season, timestamp = await _lock_season_for_invite_answer(db, invite=invite, now=now)
         invitee = await _load_user(db, user_id=actor_user_id)
         inviter = await _load_user(db, user_id=invite.invited_by_user_id)
         if invitee is None or inviter is None:
