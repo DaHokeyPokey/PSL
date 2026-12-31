@@ -491,7 +491,7 @@ function answerFromSchema(change?: Change): { first: () => Answered | undefined 
   return { first: () => first };
 }
 
-// No full answer can be built from the schema for these; the smoke tests above still cover them.
+// No full answer can be built from the schema for these; the handwritten answers below cover them.
 const notInTheSchema = new Set([
   // The sandbox's routes are mounted only in a sandbox, so the OpenAPI file leaves them out.
   "sandbox.completeSandboxWeek",
@@ -575,6 +575,223 @@ for (const [shape, { reader, read, schema }] of shapes) {
 
         test(`refuses ${field} ${kind}${failsToday ? ` (fails until ${failsUntil})` : ""}`, async () => {
           answerFromSchema(change);
+
+          await expect(read()).rejects.toThrow();
+        });
+      }
+    }
+  });
+}
+
+// The shapes the schema can't give a full answer for, written by hand with the answers
+// sandbox.test.ts and seasons.test.ts use. "Required" is what the backend always sends:
+// backend/app/modules/sandbox/schemas.py (fields with no default), and for the snapshot the
+// keys seasons/snapshots.py always writes that RegularSeasonSnapshot reads.
+interface HandwrittenShape {
+  shape: string;
+  reader: string;
+  read: () => Promise<unknown>;
+  answer: () => Record<string, unknown>;
+  // Each required field and its type; "a.b" is field b of the object at a.
+  required: Record<string, string>;
+}
+
+const handwrittenShapes: HandwrittenShape[] = [
+  {
+    shape: "SandboxStatusResponse",
+    reader: "sandbox.loadSandboxStatus",
+    read: () => sandbox.loadSandboxStatus(),
+    answer: () => ({ enabled: true, current_user_id: "user-1" }),
+    required: { enabled: "boolean", current_user_id: "string" }
+  },
+  {
+    shape: "SandboxClockResponse",
+    reader: "sandbox.updateSandboxClock",
+    read: () => sandbox.updateSandboxClock({ reset: true }),
+    answer: () => ({
+      now: "2026-06-04T12:00:00Z",
+      real_now: "2026-06-03T12:00:00Z",
+      offset_seconds: 86_400,
+      business_today: "2026-06-04"
+    }),
+    required: { now: "string", real_now: "string", offset_seconds: "integer", business_today: "string" }
+  },
+  {
+    shape: "SandboxCompleteWeekResponse",
+    reader: "sandbox.completeSandboxWeek",
+    read: () => sandbox.completeSandboxWeek("season-1", true),
+    answer: () => ({
+      phase: "regular_season",
+      week_completed: 2,
+      sandbox_date: "2026-06-09",
+      clock_advanced: true,
+      playoffs_finalized: false,
+      players: [
+        {
+          user_id: "user-2",
+          username: "commish",
+          cards_added: 5,
+          remaining_allowance: 0,
+          deck_card_count: 45,
+          matches_reported: 1,
+          errors: []
+        }
+      ],
+      open_matches: [{ match_id: "match-1", reason: "excluded_player", error_code: null }]
+    }),
+    required: {
+      phase: "string",
+      week_completed: "integer",
+      sandbox_date: "string",
+      clock_advanced: "boolean",
+      playoffs_finalized: "boolean",
+      players: "array",
+      open_matches: "array"
+    }
+  },
+  {
+    shape: "RegularSeasonSnapshotEnvelope",
+    reader: "seasons.loadRegularSeasonSnapshotForPlayoff",
+    read: () => seasons.loadRegularSeasonSnapshotForPlayoff("season-1", "playoff-1"),
+    answer: () => ({
+      regular_season_snapshot: {
+        season: {
+          id: "season-1",
+          name: "Friday Sealed",
+          status: "active",
+          selected_set_id: "set-1",
+          season_start_date: "2026-06-06",
+          season_end_date: "2026-08-29",
+          week_start_day: "saturday",
+          business_timezone: "America/New_York",
+          regular_season_finalized_at: "2026-09-05T12:00:00Z",
+          playoffs_finalized_at: null
+        },
+        standings: [
+          {
+            rank: 1,
+            user_id: "user-1",
+            username: "commish",
+            display_name: "Commissioner",
+            match_record: "3-0",
+            game_wins: 6,
+            total_points: 15,
+            power_ranking: "-"
+          }
+        ],
+        leaderboard: [
+          {
+            seed_number: 1,
+            user_id: "user-1",
+            username: "commish",
+            display_name: "Commissioner",
+            match_record: "3-0",
+            total_points: 15,
+            power_ranking: "-"
+          }
+        ],
+        matches: [
+          {
+            id: "match-1",
+            round_number: 1,
+            round_label: "Week 1",
+            status: "completed",
+            is_bye: false,
+            player_one_user_id: "user-1",
+            player_one_username: "commish",
+            player_two_user_id: "user-2",
+            player_two_username: "member",
+            bye_user_id: null,
+            bye_username: null,
+            agreed_match_time_at: null,
+            result_activity_started_at: "2026-06-07T20:00:00Z",
+            result_status: "confirmed",
+            winner_user_id: "user-1",
+            winner_username: "commish",
+            player_one_game_wins: 2,
+            player_two_game_wins: 1,
+            resolution_source: "player_agreement"
+          }
+        ],
+        participants: [
+          {
+            user_id: "user-1",
+            username: "commish",
+            display_name: "Commissioner",
+            role: "commissioner",
+            status: "active",
+            joined_at: "2026-05-25T12:00:00Z"
+          },
+          {
+            user_id: "user-2",
+            username: "member",
+            display_name: null,
+            role: "member",
+            status: "active",
+            joined_at: "2026-05-25T12:00:00Z"
+          }
+        ]
+      },
+      captured_at: "2026-09-05T12:05:00Z"
+    }),
+    required: {
+      regular_season_snapshot: "object",
+      captured_at: "string",
+      "regular_season_snapshot.season": "object",
+      "regular_season_snapshot.standings": "array",
+      "regular_season_snapshot.leaderboard": "array",
+      "regular_season_snapshot.matches": "array",
+      "regular_season_snapshot.participants": "array"
+    }
+  }
+];
+
+// Removing these required fields, or giving them the wrong type, still resolves: a list is read
+// as [] (#937's bug), a flag as false, a week as null.
+const handwrittenResolvesToday: Record<string, string[]> = {
+  SandboxStatusResponse: ["enabled"],
+  SandboxCompleteWeekResponse: [
+    "week_completed",
+    "clock_advanced",
+    "playoffs_finalized",
+    "players",
+    "open_matches"
+  ],
+  RegularSeasonSnapshotEnvelope: [
+    "regular_season_snapshot.standings",
+    "regular_season_snapshot.leaderboard",
+    "regular_season_snapshot.matches",
+    "regular_season_snapshot.participants"
+  ]
+};
+
+for (const { shape, reader, read, answer: build, required } of handwrittenShapes) {
+  describe(`${shape} (read by ${reader}, answer written by hand)`, () => {
+    it("reads the full answer", async () => {
+      answer(build());
+
+      await read();
+      expect(globalThis.fetch).toHaveBeenCalled();
+    });
+
+    for (const [path, type] of Object.entries(required)) {
+      const [outer, inner] = path.split(".");
+      const holder = (body: Record<string, unknown>) =>
+        (inner ? body[outer] : body) as Record<string, unknown>;
+      const field = inner ?? outer;
+      const changes: [kind: string, change: Change][] = [
+        ["removed", (body) => delete holder(body)[field]],
+        ["wrong type", (body) => (holder(body)[field] = wrongType({ type }))]
+      ];
+      for (const [kind, change] of changes) {
+        const failsToday = handwrittenResolvesToday[shape]?.includes(path);
+        const failsUntil = type === "array" ? "#937" : "#977";
+        const test = failsToday ? it.fails : it;
+
+        test(`refuses ${path} ${kind}${failsToday ? ` (fails until ${failsUntil})` : ""}`, async () => {
+          const body = build();
+          change(body);
+          answer(body);
 
           await expect(read()).rejects.toThrow();
         });
