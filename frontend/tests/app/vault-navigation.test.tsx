@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { MemoryDataRouter } from "../dataRouter";
 import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { ToastNotification } from "../../src/components/ToastNotification";
 
@@ -620,7 +621,7 @@ describe("Vault navigation and home", () => {
 
   // #951: a Create deck whose answer is lost still made the deck, so the retry must find it, not make a second one.
   // #972: the retry makes a second deck of that name.
-  it.fails("finds the deck a first Create deck made when its answer was lost (#972: the retry makes a second deck)", async () => {
+  it("finds the deck a first Create deck made when its answer was lost (#972: the retry makes a second deck)", async () => {
     const server = vaultRouteFetch();
     // What the server holds: each create that reached it, listed back.
     const made: unknown[] = [];
@@ -654,7 +655,7 @@ describe("Vault navigation and home", () => {
 
     await confirmStep(user, "Create deck");
     expect(await screen.findByRole("region", { name: "Week Two Aggro" })).toBeTruthy();
-    expect(made).toHaveLength(1);
+    await knownFailure("#972", () => expect(made.length).toBe(1), /expected 2 to be 1/);
   });
 });
 

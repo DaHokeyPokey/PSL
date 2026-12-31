@@ -6,6 +6,7 @@ import { confirmStep, fireConfirmStep, findLeaveDialog, findStepDialog } from ".
 import { browserCascadedValue, cascadedValue, PHONE_VIEWPORT } from "../cssCascade";
 import { MemoryDataRouter } from "../dataRouter";
 import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 import { headingProblems } from "../headings";
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -4404,7 +4405,7 @@ describe("Commissioner portal routes", () => {
 
   // #951: a sent invite whose answer is lost was still made. The server keeps one pending invite per player, so the
   // retry must find that invite instead of failing. #972: the retry says "A pending invite already exists."
-  it.fails("finds the invite a first send made when its answer was lost (#972: the retry says a pending invite already exists)", async () => {
+  it("finds the invite a first send made when its answer was lost (#972: the retry says a pending invite already exists)", async () => {
     beforeTheSeason();
     let sentInvite: Record<string, unknown> | null = null;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -4482,10 +4483,19 @@ describe("Commissioner portal routes", () => {
     expect(await within(await findStepDialog("Send invite")).findByRole("alert")).toBeTruthy();
 
     await fireConfirmStep("Send invite");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByText("Invite sent to embermage.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Cancel invite embermage" })).toBeTruthy();
-    expect(within(participants).getByText("1 pending invite")).toBeTruthy();
+    // The retry settles: its step closes, or it says why the retry failed.
+    await waitFor(() => expect(screen.queryByRole("dialog")?.getAttribute("aria-busy") ?? null).toBeNull());
+    await knownFailure(
+      "#972",
+      async () => {
+        const refusal = screen.queryByRole("dialog")?.querySelector('[role="alert"]')?.textContent ?? null;
+        expect(refusal, `the retry was refused: ${refusal}`).toBeNull();
+        expect(await screen.findByText("Invite sent to embermage.")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Cancel invite embermage" })).toBeTruthy();
+        expect(within(participants).getByText("1 pending invite")).toBeTruthy();
+      },
+      /A pending invite already exists\./
+    );
   });
 
   it.each([
@@ -6717,7 +6727,7 @@ describe("Commissioner portal routes", () => {
 
     // #946: the first Save draft creates the season. When its answer is lost the season was still saved, and the retry
     // creates it again, which the server refuses: the name is taken, by that season.
-    it.fails("finds the draft a first Save draft saved when its answer was lost (#946)", async () => {
+    it("finds the draft a first Save draft saved when its answer was lost (#946)", async () => {
       const stored: Record<string, unknown>[] = [];
       const page = createPageFetchMock(() => Promise.resolve(draftListResponse(stored)));
       const fetchMock = vi.fn((path: string, init?: RequestInit) => {
@@ -6755,14 +6765,22 @@ describe("Commissioner portal routes", () => {
       expect(await within(await findStepDialog("Save draft")).findByRole("alert")).toBeTruthy();
 
       await fireConfirmStep("Save draft");
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(await screen.findByText("Draft saved.")).toBeTruthy();
-      expect(screen.getByText("Editing a saved draft. Save draft keeps it open.")).toBeTruthy();
-      expect(stored.map((draft) => draft.name)).toEqual(["Friday Sealed"]);
-      expect(within(field("Saved drafts")).getAllByRole("option").map((option) => option.textContent)).toEqual([
-        "---",
-        "Friday Sealed"
-      ]);
+      // The retry settles: its step closes, or it says why the retry failed.
+      await waitFor(() => expect(screen.queryByRole("dialog")?.getAttribute("aria-busy") ?? null).toBeNull());
+      await knownFailure(
+        "#946",
+        async () => {
+          const refusal = screen.queryByRole("dialog")?.querySelector('[role="alert"]')?.textContent ?? null;
+          expect(refusal, `the retry was refused: ${refusal}`).toBeNull();
+          expect(await screen.findByText("Draft saved.")).toBeTruthy();
+          expect(screen.getByText("Editing a saved draft. Save draft keeps it open.")).toBeTruthy();
+          expect(stored.map((draft) => draft.name)).toEqual(["Friday Sealed"]);
+          expect(
+            within(field("Saved drafts")).getAllByRole("option").map((option) => option.textContent)
+          ).toEqual(["---", "Friday Sealed"]);
+        },
+        /Season name must be unique across all seasons and drafts\./
+      );
     });
 
     it("keeps a playoff start date set by hand through a save, until a draft is loaded", async () => {

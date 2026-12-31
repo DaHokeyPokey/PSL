@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 
 import {
   SearchCardFixture,
@@ -5087,7 +5088,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
   // #951: a season deck's Create deck whose answer is lost still made the deck, so the retry must find it, not make a
   // second one. #972: the retry makes a second season deck of that name.
-  it.fails("finds the season deck a first Create deck made when its answer was lost (#972: the retry makes a second deck)", async () => {
+  it("finds the season deck a first Create deck made when its answer was lost (#972: the retry makes a second deck)", async () => {
     const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
     // What the server holds: deck X and each create that reached it, listed back.
     const made: unknown[] = [];
@@ -5122,7 +5123,7 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
     await confirmStep(user, "Create deck");
     expect(await screen.findByRole("region", { name: "Deck Z" })).toBeTruthy();
-    expect(made).toHaveLength(1);
+    await knownFailure("#972", () => expect(made.length).toBe(1), /expected 2 to be 1/);
   });
 
   // The modules keep the season they opened with (#471), which may be archived since: its own read says (#914).

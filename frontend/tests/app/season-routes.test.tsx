@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 
 import { loadSignInProfile } from "../../src/api/profile";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -4259,7 +4260,7 @@ describe("season routes", () => {
 
   // #947: the upcoming schedule's refresh (on focus and every few minutes) numbers no request, so an older one that
   // answers last puts the older pairings back.
-  it.fails("keeps a newer upcoming schedule refresh when an older one answers last (#947)", async () => {
+  it("keeps a newer upcoming schedule refresh when an older one answers last (#947)", async () => {
     globalThis.fetch = vi.fn((url: string) =>
       Promise.resolve(
         jsonResponse(url.endsWith("/seasons/season-1") ? upcomingSeasonEnvelope() : draftScheduleEnvelope())
@@ -4284,8 +4285,15 @@ describe("season routes", () => {
     expect(screen.getByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();
     await older.land(jsonResponse(draftScheduleEnvelope()));
 
-    expect(screen.getByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();
-    expect(screen.queryByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeNull();
+    const shows = (name: string) => screen.queryByRole("article", { name }) !== null;
+    await knownFailure(
+      "#947",
+      () => {
+        expect(shows("Match 1: Planeswalker vs Member"), "the older pairing is back").toBe(false);
+        expect(shows("Match 1: Member vs Planeswalker")).toBe(true);
+      },
+      /the older pairing is back/
+    );
   });
 
   it("still shows an error when the upcoming season fails its first load", async () => {

@@ -1771,7 +1771,7 @@ VERSIONED_SAVES: dict[str, list[str]] = {
 }
 _NOTHING_WRITTEN = "nothing written"
 _WRITTEN = "written over the newer save"
-# A save of shared data with no version: today the old copy saves over the newer save.
+_CHANGED = "changed something else"
 
 
 def _version_fields(route: APIRoute) -> list[str]:
@@ -1786,7 +1786,8 @@ class StaleSave:
     """A page loads a copy (`load` returns what it keeps), another tab, device or player saves
     first (`other`), then the page saves from what it loaded (`old`). `refusal` is the old
     copy's 409 code, or a marked row for a save with no version yet. `audited` is the action of
-    the FAILED audit row the refusal records, its only write."""
+    the FAILED audit row the refusal records, its only write. A marked row's `saved_old_copy`
+    says whether the store now holds the old copy's value: only then is a write its issue's."""
 
     load: Callable[[SimpleNamespace], Any]
     other: Callable[[SimpleNamespace, Any], httpx.Response]
@@ -1796,6 +1797,7 @@ class StaleSave:
     status: SeasonStatus = SeasonStatus.ACTIVE
     now: datetime = _IN_WEEK_ONE
     schedule_published: bool = True
+    saved_old_copy: Callable[[SimpleNamespace], bool] | None = None
 
 
 def _keys(actor: str) -> frozenset[str]:
@@ -1925,6 +1927,25 @@ def _nothing_to_load(world: SimpleNamespace) -> None:
     return None
 
 
+def _settled_with_as_edit(world: SimpleNamespace) -> bool:
+    """#916's write: the pick settled the match with A's new 2-0, not the 2-1 it was shown."""
+    path = f"/seasons/{world.season.id}/matches/{world.entered.id}/result"
+    result = _read(world, "boss", path)["result"]
+    settled = (result["status"], result["player_one_game_wins"], result["player_two_game_wins"])
+    return settled == ("confirmed", 2, 0)
+
+
+def _stored_rules(world: SimpleNamespace) -> str:
+    return str(_read(world, "boss", f"/seasons/{world.season.id}")["season"]["rules_text"])
+
+
+def _pool_copies(world: SimpleNamespace) -> int:
+    path = f"/seasons/{world.season.id}/card-pools/{world.ids['a']}"
+    items = _read(world, "boss", path)["pool"]["items"]
+    [copies] = [item["quantity"] for item in items if item["card"]["id"] == str(world.card_id)]
+    return int(copies)
+
+
 STALE_SAVES: dict[str, StaleSave] = {
     "save_profile_vault": StaleSave(
         lambda world: _read(world, "a", "/profile/me/vault")["vault"]["vault_version"],
@@ -2004,6 +2025,7 @@ STALE_SAVES: dict[str, StaleSave] = {
             (409, _NOTHING_WRITTEN),
             today=(200, _WRITTEN),
         ),
+        saved_old_copy=_settled_with_as_edit,
     ),
     # Before the season, so its dates and sets are not locked yet.
     "update_season_settings": StaleSave(
@@ -2026,14 +2048,24 @@ STALE_SAVES: dict[str, StaleSave] = {
         _nothing_to_load,
         lambda world, _: _save(world, "update_season_rules", {"rules_text": "Bring dice."}),
         lambda world, _: _save(world, "update_season_rules", {"rules_text": "Bring a playmat."}),
-        fails("#969: the rules save takes no version", (409, _NOTHING_WRITTEN), today=(200, _WRITTEN)),
+        fails(
+            "#969: the rules save takes no version",
+            (409, _NOTHING_WRITTEN),
+            today=(200, _WRITTEN),
+        ),
+        saved_old_copy=lambda world: _stored_rules(world) == "Bring a playmat.",
     ),
     # The commissioner's page loaded A's 2 copies; another tab sets 3, then the page takes one out.
     "update_card_pool_entry": StaleSave(
         _nothing_to_load,
         lambda world, _: _pool_save(world, copies=3),
         lambda world, _: _pool_save(world, copies=1),
-        fails("#970: the pool entry quantity save takes no version", (409, _NOTHING_WRITTEN), today=(200, _WRITTEN)),
+        fails(
+            "#970: the pool entry quantity save takes no version",
+            (409, _NOTHING_WRITTEN),
+            today=(200, _WRITTEN),
+        ),
+        saved_old_copy=lambda world: _pool_copies(world) == 1,
     ),
 }
 
@@ -2083,7 +2115,12 @@ def test_a_save_from_an_old_copy_is_refused_and_writes_nothing(
 
     stale = row.old(world, loaded)
 
-    seen = (stale.status_code, _NOTHING_WRITTEN if _stored_rows(world) == stored else _WRITTEN)
+    if _stored_rows(world) == stored:
+        written = _NOTHING_WRITTEN
+    else:
+        # Read once the tables are compared, so the read's own writes count for nothing.
+        written = _WRITTEN if row.saved_old_copy and row.saved_old_copy(world) else _CHANGED
+    seen = (stale.status_code, written)
     if isinstance(refusal, Fails):
         assert seen == _expected(refusal, seen), stale.text
         return
