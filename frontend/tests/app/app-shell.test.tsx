@@ -303,11 +303,14 @@ function pendingInviteLookupResponse(): Response {
 function createProfileRouteFetch({
   authDisplayName = "Planeswalker",
   authPermissions = [],
-  authTitles = []
+  authTitles = [],
+  logoutResponse = () => new Response(undefined, { status: 204 })
 }: {
   authDisplayName?: string;
   authPermissions?: string[];
   authTitles?: string[];
+  // Answers each POST /auth/logout; throw in it for a request that never reaches the server.
+  logoutResponse?: () => Response;
 } = {}) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -334,11 +337,19 @@ function createProfileRouteFetch({
     }
 
     if (url === "/api/v1/auth/logout" && method === "POST") {
-      return new Response(undefined, { status: 204 });
+      return logoutResponse();
     }
 
     throw new Error(`Unexpected request: ${method} ${url}`);
   });
+}
+
+function failedLogout(): Response {
+  throw new TypeError("Failed to fetch");
+}
+
+function endedSessionLogout(): Response {
+  return jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 });
 }
 
 function renderProfileShell(path: InitialEntry = "/profile") {
@@ -4236,13 +4247,7 @@ describe("AppShell", () => {
   });
 
   it("keeps the player signed in when the sign-out request fails, and Sign out tries again (#940)", async () => {
-    const baseFetch = createProfileRouteFetch();
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "/api/v1/auth/logout") {
-        throw new TypeError("Failed to fetch");
-      }
-      return baseFetch(input, init);
-    });
+    const fetchMock = createProfileRouteFetch({ logoutResponse: failedLogout });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const logoutCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/logout").length;
     const user = userEvent.setup();
@@ -4274,17 +4279,37 @@ describe("AppShell", () => {
     expect((await screen.findByRole("menuitem", { name: "Logout" })).hasAttribute("disabled")).toBe(false);
   });
 
-  it("signs out when the sign-out request answers 401, as that session is already over (#940)", async () => {
-    const baseFetch = createProfileRouteFetch();
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "/api/v1/auth/logout") {
-        return jsonResponse(
-          { error: { code: "unauthenticated", message: "Authentication required." } },
-          { status: 401 }
-        );
-      }
-      return baseFetch(input, init);
+  it("keeps the player signed in on a server error, then signs out from the same step once it works (#940)", async () => {
+    let logoutFails = true;
+    globalThis.fetch = createProfileRouteFetch({
+      logoutResponse: () =>
+        logoutFails
+          ? jsonResponse({ detail: "Service Unavailable" }, { status: 503 })
+          : new Response(undefined, { status: 204 })
     }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
+
+    const dialog = await findStepDialog("Sign out");
+    expect(await within(dialog).findByText("Sign out failed. Try again.")).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+    expect(screen.queryByText("Signed out.")).toBeNull();
+
+    logoutFails = false;
+    await confirmStep(user, "Sign out");
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Signed out.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("signs out when the sign-out request answers 401, as that session is already over (#940)", async () => {
+    globalThis.fetch = createProfileRouteFetch({ logoutResponse: endedSessionLogout }) as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderProfileShell();
@@ -4300,13 +4325,7 @@ describe("AppShell", () => {
   });
 
   it("still warns before leaving unsaved changes after a failed sign-out (#940)", async () => {
-    const baseFetch = createProfileRouteFetch();
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "/api/v1/auth/logout") {
-        throw new TypeError("Failed to fetch");
-      }
-      return baseFetch(input, init);
-    }) as unknown as typeof fetch;
+    globalThis.fetch = createProfileRouteFetch({ logoutResponse: failedLogout }) as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderProfileShell();
@@ -4328,16 +4347,7 @@ describe("AppShell", () => {
   });
 
   it("signs out with unsaved changes when the sign-out request answers 401, with no second leave warning (#940)", async () => {
-    const baseFetch = createProfileRouteFetch();
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === "/api/v1/auth/logout") {
-        return jsonResponse(
-          { error: { code: "unauthenticated", message: "Authentication required." } },
-          { status: 401 }
-        );
-      }
-      return baseFetch(input, init);
-    }) as unknown as typeof fetch;
+    globalThis.fetch = createProfileRouteFetch({ logoutResponse: endedSessionLogout }) as unknown as typeof fetch;
     const user = userEvent.setup();
 
     renderProfileShell();
