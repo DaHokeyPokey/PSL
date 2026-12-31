@@ -673,6 +673,7 @@ describe("sandbox toolbar in the app shell", () => {
       { id: "user-2", username: "commish", display_name: null, role_slugs: ["member"] }
     ];
     let signedInId: string | null = null;
+    let answerNewPlayerStatus: () => void = () => undefined;
     mockFetch((path) => {
       if (path === "/api/v1/auth/login") {
         signedInId = "user-1";
@@ -694,7 +695,12 @@ describe("sandbox toolbar in the app shell", () => {
           : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
       }
       if (path === "/api/v1/sandbox/status") {
-        return jsonResponse({ ...statusBody(), current_user_id: signedInId, users });
+        const status = jsonResponse({ ...statusBody(), current_user_id: signedInId, users });
+        return signedInId === "user-2"
+          ? new Promise<Response>((resolve) => {
+              answerNewPlayerStatus = () => resolve(status);
+            })
+          : status;
       }
       return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
     });
@@ -713,6 +719,11 @@ describe("sandbox toolbar in the app shell", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
+    // The first player's toolbar goes at the switch, before the new player's status answers.
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Switch user")).toBeNull();
+    });
+    await act(async () => answerNewPlayerStatus());
     await waitFor(() => {
       expect(switchUserOptions()).toEqual(["Planeswalker (planeswalker)", "commish · you"]);
     });

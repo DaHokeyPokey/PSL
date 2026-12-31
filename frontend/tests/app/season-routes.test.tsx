@@ -5553,6 +5553,10 @@ describe("season routes", () => {
             if (answered) {
               return answered;
             }
+            // The shell asks who is signed in on each return to the tab, and a save waits for that answer (#941).
+            if (url === "/api/v1/auth/me") {
+              return verifiedUserResponse();
+            }
             if (url.endsWith("/seasons/season-1")) {
               return jsonResponse(seasonEnvelope("member", "scheduled"));
             }

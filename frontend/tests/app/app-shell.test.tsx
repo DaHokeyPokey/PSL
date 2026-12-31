@@ -4532,33 +4532,41 @@ describe("AppShell", () => {
       });
     }
 
-    // Profile as alphaplayer. tab.signedIn is whom the cookie belongs to now (null: nobody); with tab.holdCheck set,
-    // each session check waits for tab.answerCheck.
+    // Profile as alphaplayer. tab.signedIn is whom the cookie belongs to now (null: nobody). Each answer is the one the
+    // server gives when the request is sent; with tab.holdCheck or tab.holdSave set, it waits for tab.answerCheck (which
+    // may answer with another response, such as a failure) or tab.answerSave, oldest first.
     function renderProfileTab() {
+      const heldChecks: Array<(response?: Response) => void> = [];
+      const heldSaves: Array<() => void> = [];
+      const answerLater = async (answer: () => void) => {
+        await act(async () => {
+          answer();
+          await new Promise((wait) => setTimeout(wait, 50));
+        });
+      };
       const tab = {
-        answerCheck: async () => undefined as void,
+        answerCheck: (response?: Response) => answerLater(() => heldChecks.shift()?.(response)),
+        answerSave: () => answerLater(() => heldSaves.shift()?.()),
         holdCheck: false,
+        holdSave: false,
         signedIn: "alphaplayer" as string | null
       };
-      const sessionAnswer = () => (tab.signedIn ? tabUserResponse(tab.signedIn) : endedSessionLogout());
       const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         const method = init?.method ?? "GET";
         if (url === "/api/v1/auth/me" && method === "GET") {
-          if (!tab.holdCheck) {
-            return sessionAnswer();
-          }
-          return new Promise<Response>((resolve) => {
-            tab.answerCheck = async () => {
-              await act(async () => {
-                resolve(sessionAnswer());
-                await new Promise((wait) => setTimeout(wait, 50));
-              });
-            };
-          });
+          const answer = tab.signedIn ? tabUserResponse(tab.signedIn) : endedSessionLogout();
+          return tab.holdCheck
+            ? new Promise<Response>((resolve) => heldChecks.push((response) => resolve(response ?? answer)))
+            : answer;
         }
         if (url === "/api/v1/profile/me" && method === "GET") {
           return tab.signedIn ? profileResponse({ username: tab.signedIn }) : endedSessionLogout();
+        }
+        if (url === "/api/v1/profile/me" && method === "PATCH") {
+          const { timezone } = JSON.parse(String(init?.body)) as { timezone?: string | null };
+          const answer = profileResponse({ username: tab.signedIn ?? "alphaplayer", timezone: timezone ?? null });
+          return tab.holdSave ? new Promise<Response>((resolve) => heldSaves.push(() => resolve(answer))) : answer;
         }
         if (url === "/api/v1/auth/logout" && method === "POST") {
           return new Response(undefined, { status: 204 });
@@ -4566,10 +4574,32 @@ describe("AppShell", () => {
         throw new Error(`Unexpected request: ${method} ${url}`);
       });
       globalThis.fetch = fetchMock as unknown as typeof fetch;
-      const sessionChecks = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/me").length;
-      const logoutCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/logout").length;
+      const calls = (path: string, method = "GET") =>
+        fetchMock.mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? "GET") === method).length;
       renderProfileShell();
-      return { logoutCalls, sessionChecks, tab };
+      return {
+        logoutCalls: () => calls("/api/v1/auth/logout", "POST"),
+        saveCalls: () => calls("/api/v1/profile/me", "PATCH"),
+        sessionChecks: () => calls("/api/v1/auth/me"),
+        tab
+      };
+    }
+
+    async function openTimeZoneStep(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+      await screen.findByRole("heading", { name: "alphaplayer" });
+      await user.click(screen.getByRole("tab", { name: "Settings" }));
+      await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
+      await user.click(screen.getByRole("button", { name: "Save time zone" }));
+      return findStepDialog("Save time zone");
+    }
+
+    // The tab is hidden or shown again; a test that hides it shows it again before it ends.
+    function setVisibility(state: DocumentVisibilityState) {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      onTestFinished(() => {
+        Reflect.deleteProperty(document, "visibilityState");
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
     }
 
     async function openLogoutStep(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
@@ -4703,25 +4733,242 @@ describe("AppShell", () => {
       expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Alpha1!");
     });
 
-    it("ignores a check's late answer once this tab has signed out", async () => {
+    // A Logout waits for the check (below), so here another request finds the session ended while the check is out.
+    it("ignores a check's late answer once this tab's session has ended", async () => {
       const { sessionChecks, tab } = renderProfileTab();
       const user = userEvent.setup();
       await screen.findByRole("heading", { name: "alphaplayer" });
       const checksBefore = sessionChecks();
 
       tab.holdCheck = true;
+      tab.signedIn = "bravoplayer";
       await comeBackToTheTab();
       expect(sessionChecks()).toBe(checksBefore + 1);
+      // The menu's profile load answers 401.
+      tab.signedIn = null;
       await user.click(screen.getByRole("button", { name: "Open user menu" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
-      await confirmStep(user, "Sign out");
       expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
 
-      tab.signedIn = "bravoplayer";
       await tab.answerCheck();
       expect(screen.getByRole("form", { name: "Log in" })).toBeTruthy();
       expect(screen.queryByText(/in another tab/)).toBeNull();
       expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+    });
+
+    // A step the first player left open can't change the new player's account (AID-963): while a check is out, or
+    // after one failed, every write waits for a check that started after the latest return.
+    describe("writes wait for the check", () => {
+      it("sends a held write once, after the check finds the same player", async () => {
+        const { saveCalls, tab } = renderProfileTab();
+        const user = userEvent.setup();
+        await openTimeZoneStep(user);
+
+        tab.holdCheck = true;
+        await comeBackToTheTab();
+        await confirmStep(user, "Save time zone");
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(saveCalls()).toBe(0);
+
+        await tab.answerCheck();
+        expect(await screen.findByText("Time zone saved.")).toBeTruthy();
+        expect(saveCalls()).toBe(1);
+      });
+
+      it("never sends a held write when another player is signed in: the page starts over without the step", async () => {
+        const { saveCalls, tab } = renderProfileTab();
+        const user = userEvent.setup();
+        await openTimeZoneStep(user);
+
+        tab.holdCheck = true;
+        tab.signedIn = "bravoplayer";
+        await comeBackToTheTab();
+        await confirmStep(user, "Save time zone");
+        await tab.answerCheck();
+
+        expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+        expect(await screen.findByRole("heading", { name: "bravoplayer" })).toBeTruthy();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(saveCalls()).toBe(0);
+      });
+
+      it("fails a held write when the check fails, keeping the edit, and checks again before the retry saves", async () => {
+        const { saveCalls, sessionChecks, tab } = renderProfileTab();
+        const user = userEvent.setup();
+        await openTimeZoneStep(user);
+
+        tab.holdCheck = true;
+        await comeBackToTheTab();
+        await confirmStep(user, "Save time zone");
+        await tab.answerCheck(jsonResponse({ error: { code: "internal_error", message: "Server error." } }, { status: 500 }));
+
+        const step = await findStepDialog("Save time zone");
+        expect(await within(step).findByText("Couldn't check who's signed in. Try again.")).toBeTruthy();
+        expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("America/Los_Angeles");
+        expect(saveCalls()).toBe(0);
+
+        const checksAfterTheFailure = sessionChecks();
+        tab.holdCheck = false;
+        await confirmStep(user, "Save time zone");
+        expect(await screen.findByText("Time zone saved.")).toBeTruthy();
+        expect(sessionChecks()).toBe(checksAfterTheFailure + 1);
+        expect(saveCalls()).toBe(1);
+      });
+
+      it("never sends a Logout confirmed while the check is out when another player is signed in, and closes its step", async () => {
+        const { logoutCalls, tab } = renderProfileTab();
+        const user = userEvent.setup();
+        await screen.findByRole("heading", { name: "alphaplayer" });
+
+        tab.holdCheck = true;
+        tab.signedIn = "bravoplayer";
+        await comeBackToTheTab();
+        await user.click(screen.getByRole("button", { name: "Open user menu" }));
+        await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+        await confirmStep(user, "Sign out");
+        await tab.answerCheck();
+
+        expect(await screen.findByText("Signed in as bravoplayer in another tab.")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("B");
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(logoutCalls()).toBe(0);
+      });
+    });
+
+    // A same-player update (a profile save) is not a change of who is signed in (R2).
+    describe("a save from before the switch", () => {
+      async function saveUnderTheFirstPlayerThenReturnAsTheSecond() {
+        const tabControls = renderProfileTab();
+        const { saveCalls, tab } = tabControls;
+        const user = userEvent.setup();
+        await openTimeZoneStep(user);
+        tab.holdSave = true;
+        await confirmStep(user, "Save time zone");
+        await waitFor(() => expect(saveCalls()).toBe(1));
+
+        tab.holdCheck = true;
+        tab.signedIn = "bravoplayer";
+        await comeBackToTheTab();
+        return tabControls;
+      }
+
+      it("still starts over for the new player when the save lands before the check answers", async () => {
+        const { tab } = await saveUnderTheFirstPlayerThenReturnAsTheSecond();
+
+        await tab.answerSave();
+        await tab.answerCheck();
+
+        expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("B");
+      });
+
+      it("never brings the first player back when the save lands after the switch", async () => {
+        const { tab } = await saveUnderTheFirstPlayerThenReturnAsTheSecond();
+
+        await tab.answerCheck();
+        expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+        await tab.answerSave();
+
+        expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("B");
+        expect(await screen.findByRole("heading", { name: "bravoplayer" })).toBeTruthy();
+        expect(screen.queryByRole("heading", { name: "alphaplayer" })).toBeNull();
+      });
+    });
+
+    // A return after a real leave, while a check is out, asks again once that check answers: its answer was true when
+    // it was sent, not now (R3).
+    describe("a return while a check is out", () => {
+      it("asks again after a blur and a hide, and starts over for the player signed in meanwhile", async () => {
+        const { sessionChecks, tab } = renderProfileTab();
+        await screen.findByRole("heading", { name: "alphaplayer" });
+        const checksBefore = sessionChecks();
+
+        tab.holdCheck = true;
+        await comeBackToTheTab();
+        await act(async () => {
+          window.dispatchEvent(new Event("blur"));
+          setVisibility("hidden");
+        });
+        tab.signedIn = "bravoplayer";
+        await act(async () => {
+          setVisibility("visible");
+          window.dispatchEvent(new Event("focus"));
+        });
+        expect(sessionChecks()).toBe(checksBefore + 1);
+
+        tab.holdCheck = false;
+        await tab.answerCheck();
+        expect(await screen.findByText("Signed in as bravoplayer in another tab.")).toBeTruthy();
+        expect(sessionChecks()).toBe(checksBefore + 2);
+      });
+
+      it("asks again after a return the page's visibility alone reports", async () => {
+        const { sessionChecks, tab } = renderProfileTab();
+        await screen.findByRole("heading", { name: "alphaplayer" });
+        const checksBefore = sessionChecks();
+
+        tab.holdCheck = true;
+        await act(async () => {
+          setVisibility("hidden");
+          setVisibility("visible");
+        });
+        expect(sessionChecks()).toBe(checksBefore + 1);
+        await act(async () => setVisibility("hidden"));
+        tab.signedIn = "bravoplayer";
+        await act(async () => setVisibility("visible"));
+        expect(sessionChecks()).toBe(checksBefore + 1);
+
+        tab.holdCheck = false;
+        await tab.answerCheck();
+        expect(await screen.findByText("Signed in as bravoplayer in another tab.")).toBeTruthy();
+        expect(sessionChecks()).toBe(checksBefore + 2);
+      });
+    });
+
+    it("closes the user menu at the switch, so the first player's late unread count never shows", async () => {
+      const unreadUrl = "/api/v1/seasons/notifications?status=unread&limit=25&offset=0";
+      const unreadAnswers: Array<() => void> = [];
+      let signedIn = "alphaplayer";
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/me") {
+          return tabUserResponse(signedIn);
+        }
+        if (url === "/api/v1/profile/me") {
+          return profileResponse({ username: signedIn });
+        }
+        if (url === unreadUrl) {
+          return new Promise<Response>((resolve) =>
+            unreadAnswers.push(() =>
+              resolve(
+                jsonResponse({
+                  items: [1, 2, 3].map((id) => homeNotification(id, "Match time", "2026-06-25T12:00:00Z")),
+                  pagination: { limit: 25, offset: 0, has_more: false }
+                })
+              )
+            )
+          );
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderShellAt("/season-invites");
+      await user.click(await screen.findByRole("button", { name: "Open user menu" }));
+      await waitFor(() => expect(unreadAnswers).toHaveLength(1));
+
+      signedIn = "bravoplayer";
+      await comeBackToTheTab();
+      expect(screen.getByRole("button", { name: "Open user menu" }).textContent).toBe("B");
+      await act(async () => {
+        unreadAnswers[0]!();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(screen.queryByRole("menu")).toBeNull();
+
+      // The new player's own open: their count is still out, so none shows.
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      expect(screen.getByRole("menuitem", { name: "Notifications" })).toBeTruthy();
+      expect(screen.queryByRole("menuitem", { name: /unread/ })).toBeNull();
     });
   });
 
