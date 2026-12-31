@@ -114,6 +114,7 @@ from .shared import (
     _publish_blockers,
     _require_commissioner_or_admin,
     _require_season_viewer,
+    _round_last_day,
     _rules_state,
     _schedule_rounds_to_redate,
     _season_joining_open,
@@ -763,7 +764,7 @@ async def _load_playoff_bracket_end_date(
     *,
     season_id: uuid.UUID,
 ) -> date | None:
-    # Like derive_playoff_end_date: the day after the generated bracket's last round starts.
+    # Like derive_playoff_end_date: the last day of the generated bracket's last round.
     result = await db.execute(
         select(func.max(SeasonScheduleRound.round_start_date))
         .join(
@@ -773,7 +774,7 @@ async def _load_playoff_bracket_end_date(
         .where(SeasonPlayoffBracket.season_id == season_id)
     )
     last_round_date = cast(date | None, result.scalars().first())
-    return last_round_date + timedelta(days=1) if last_round_date is not None else None
+    return _round_last_day(last_round_date) if last_round_date is not None else None
 
 
 async def _load_published_schedule_last_round(
@@ -958,10 +959,9 @@ async def update_season_settings(
                 max(round_record.round_number for round_record in playoff_rounds_to_redate),
             )
             if last_round_start is not None:
-                bracket_end_date = last_round_start + timedelta(days=1)
-        elif season.playoff_end_date is not None and (
-            playoff_end_date is None or playoff_end_date < season.playoff_end_date
-        ):
+                bracket_end_date = _round_last_day(last_round_start)
+        elif playoff_end_date != season.playoff_end_date:
+            # Any new end, earlier or later, is checked; an unchanged one saves as stored (D-287).
             bracket_end_date = await _load_playoff_bracket_end_date(db, season_id=season.id)
         if bracket_end_date is not None and (
             playoff_end_date is None or playoff_end_date < bracket_end_date

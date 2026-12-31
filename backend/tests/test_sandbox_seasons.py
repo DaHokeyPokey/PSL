@@ -38,7 +38,8 @@ def _midday(day: date) -> datetime:
 
 
 def _boundary_season() -> Season:
-    # Twelve full weeks, then 4-player playoffs with no stored end: the derived end is 2026-09-09.
+    # Twelve full weeks, then 4-player playoffs with no stored end: the final week runs 2026-09-08
+    # to 09-14, the derived end.
     return _season(
         uuid.uuid4(),
         uuid.uuid4(),
@@ -53,7 +54,7 @@ def _boundary_season() -> Season:
 
 REGULAR_SEASON_OVER = ("regular_season_over", date(2026, 8, 24))
 PLAYOFFS_START = ("playoffs_start", date(2026, 9, 1))
-PLAYOFFS_OVER = ("playoffs_over", date(2026, 9, 10))
+PLAYOFFS_OVER = ("playoffs_over", date(2026, 9, 15))
 LAST_REGULAR_DAY = ("last_regular_day", date(2026, 8, 23))
 
 
@@ -115,7 +116,10 @@ LAST_REGULAR_DAY = ("last_regular_day", date(2026, 8, 23))
             id="pre-playoffs",
         ),
         pytest.param(date(2026, 9, 1), "playoffs", None, [PLAYOFFS_OVER], id="playoffs"),
-        pytest.param(date(2026, 9, 10), "archive_ready", None, [], id="archive-ready"),
+        pytest.param(
+            date(2026, 9, 14), "playoffs", None, [PLAYOFFS_OVER], id="final-weeks-last-day"
+        ),
+        pytest.param(date(2026, 9, 15), "archive_ready", None, [], id="archive-ready"),
     ],
 )
 def test_current_week_and_jump_targets_at_each_phase_boundary(

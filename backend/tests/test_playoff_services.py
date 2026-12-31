@@ -3592,9 +3592,9 @@ def _nine_player_generation_session(
 @pytest.mark.parametrize(
     ("stored_end_date", "next_season_start", "expected_end_date"),
     [
-        # 8-player dates end 2099-09-22; nine players need until 09-29, and the next season
-        # starts after the archive week that follows it.
-        (date(2099, 9, 22), date(2099, 10, 7), date(2099, 9, 29)),
+        # 8-player dates end 2099-09-27; nine players need until the final week's last day,
+        # 10-04, and the next season starts after the archive week that follows it.
+        (date(2099, 9, 27), date(2099, 10, 12), date(2099, 10, 4)),
         # A stored end that already covers the bracket is never shortened or rechecked.
         (date(2099, 10, 31), None, date(2099, 10, 31)),
     ],
@@ -3660,17 +3660,53 @@ def test_generate_nine_player_bracket_seeds_everyone_with_a_play_in_and_extends_
     assert db.execute_results == []
 
 
-def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_season() -> None:
+def test_a_play_in_week_moves_the_playoff_end_to_the_last_day_of_the_final_week() -> None:
     actor = _user(0, username="commissioner")
-    # 8-player dates end 2099-09-22, so the archive week ends 09-29, the day before the next
-    # season starts. Nine players need until 09-29, and that pushes the archive week into it.
-    season = _season(actor.id, playoff_end_date=date(2099, 9, 22))
+    # Planned for 8 players: the final week is 2027-01-16 to 01-22. A 9th player adds a play-in
+    # week, so the final week is 01-23 to 01-29 (#908).
+    season = _season(
+        actor.id,
+        season_start_date=date(2026, 11, 7),
+        season_end_date=date(2027, 1, 1),
+        playoff_start_date=date(2027, 1, 2),
+        playoff_end_date=date(2027, 1, 22),
+    )
+    users = tuple(_user(index) for index in range(1, 10))
+    db = _nine_player_generation_session(season, actor=actor, users=users, reserved_seasons=[])
+
+    result = asyncio.run(
+        generate_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            now=datetime(2026, 12, 31, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    assert result.round_dates[4] == (date(2027, 1, 23), date(2027, 1, 29))
+    assert season.playoff_end_date == date(2027, 1, 29)
+
+
+@pytest.mark.parametrize(
+    "next_season_start",
+    [date(2099, 10, 5), date(2099, 10, 11)],
+    ids=["the_day_after_the_planned_archive_week", "the_last_day_of_the_longer_archive_week"],
+)
+def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_season(
+    next_season_start: date,
+) -> None:
+    actor = _user(0, username="commissioner")
+    # 8-player dates end 2099-09-27, so the archive week ends 10-04, before the next season
+    # starts. Nine players need until 10-04, so the archive week runs to 10-11 and reaches it;
+    # a start on 10-12 is free (the first case of the nine-player generation test).
+    season = _season(actor.id, playoff_end_date=date(2099, 9, 27))
     users = tuple(_user(index) for index in range(1, 10))
     db = _nine_player_generation_session(
         season,
         actor=actor,
         users=users,
-        reserved_seasons=[_next_reserved_season(actor.id, season_start_date=date(2099, 9, 30))],
+        reserved_seasons=[_next_reserved_season(actor.id, season_start_date=next_season_start)],
     )
 
     with pytest.raises(PlayoffServiceError) as raised:
@@ -3685,10 +3721,10 @@ def test_generate_refuses_a_longer_playoff_that_would_overlap_the_next_reserved_
         )
 
     assert (raised.value.status_code, raised.value.code) == (409, "season_lifecycle_conflict")
-    assert "run until Tue, Sep 29, 2099, and with the archive week through Tue, Oct 6, 2099" in (
+    assert "run until Sun, Oct 4, 2099, and with the archive week through Sun, Oct 11, 2099" in (
         raised.value.message
     )
-    assert season.playoff_end_date == date(2099, 9, 22)
+    assert season.playoff_end_date == date(2099, 9, 27)
     # Nothing is written: no schedule, rounds, bracket, seeds, matches, notice or audit row.
     assert db.added == []
     assert db.commit_count == 0

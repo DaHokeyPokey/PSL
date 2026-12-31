@@ -624,7 +624,8 @@ def derive_playoff_end_date(*, playoff_start_date: date, player_count: int) -> d
     championship_round_date = playoff_start_date + timedelta(
         days=7 * (_playoff_round_count(player_count) - 1)
     )
-    return championship_round_date + timedelta(days=1)
+    # The final may be played on any day of its round (#908).
+    return _round_last_day(championship_round_date)
 
 def _season_lifecycle_window(season: Season) -> tuple[date, date] | None:
     if season.season_start_date is None:
