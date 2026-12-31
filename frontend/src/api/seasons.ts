@@ -145,6 +145,8 @@ export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   minSeasonPackCount: number;
   minInitialPackCount: number;
   initialPackCountLocked: boolean;
+  // The version these settings were read at; a settings save sends it back, and the server refuses an old one (#909).
+  settingsVersion: string | null;
 }
 
 // The latest saved rules; all null when the commissioner never saved any.
@@ -733,23 +735,33 @@ export async function createSeason(payload: SeasonCreatePayload): Promise<Season
   return normalizeSeasonEnvelope(response);
 }
 
+// settingsVersion is the draft's settingsVersion as the form loaded it, or as its last save answered (#909).
 export async function updateSeasonDraft(
   seasonId: string,
-  payload: SeasonCreatePayload
+  payload: SeasonCreatePayload,
+  settingsVersion: string | null
 ): Promise<SeasonDetail> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/settings", "put">>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
-    body: createSeasonRequestBody(payload) satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">,
+    body: {
+      ...createSeasonRequestBody(payload),
+      settings_version: settingsVersion
+    } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">,
     method: "PUT"
   });
   return normalizeSeasonEnvelope(response);
 }
 
+// settingsVersion is the season's settingsVersion as the form loaded it, or as its last save answered (#909).
 export async function updateSeasonSettings(
   seasonId: string,
-  payload: SeasonSettingsPayload
+  payload: SeasonSettingsPayload,
+  settingsVersion: string | null
 ): Promise<SeasonDetail> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/settings", "put">>(`/seasons/${encodeURIComponent(seasonId)}/settings`, {
-    body: settingsRequestBody(payload) satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">,
+    body: {
+      ...settingsRequestBody(payload),
+      settings_version: settingsVersion
+    } satisfies ApiOperationRequestBody<"/api/v1/seasons/{season_id}/settings", "put">,
     method: "PUT"
   });
   return normalizeSeasonEnvelope(response);
@@ -1542,6 +1554,7 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     minSeasonPackCount: readNullableNumber(season, "min_season_pack_count") ?? 0,
     minInitialPackCount: readNullableNumber(season, "min_initial_pack_count") ?? 0,
     initialPackCountLocked: readBoolean(season, "initial_pack_count_locked"),
+    settingsVersion: readNullableString(season, "settings_version"),
     ...normalizeSeasonRules(season)
   };
 }

@@ -5148,6 +5148,12 @@ export interface components {
             selected_set: components["schemas"]["SeasonSelectedSetResponse"] | null;
             /** Selected Set Id */
             selected_set_id: string | null;
+            /**
+             * Settings Version
+             * Format: date-time
+             * @description The season's updated_at as the settings form loaded it; a settings save from any other version, or with none, is refused with 409 season_settings_stale (#909).
+             */
+            settings_version: string;
             status: components["schemas"]["SeasonStatus"];
             /** User Has Pending Invite */
             user_has_pending_invite: boolean;
@@ -5546,6 +5552,11 @@ export interface components {
             secondary_selected_set_id?: string | null;
             /** Selected Set Id */
             selected_set_id?: string | null;
+            /**
+             * Settings Version
+             * @description The season's updated_at as the settings form loaded it; a settings save from any other version, or with none, is refused with 409 season_settings_stale (#909).
+             */
+            settings_version?: string | null;
             /** @default saturday */
             week_start_day: components["schemas"]["WeekDay"];
         };

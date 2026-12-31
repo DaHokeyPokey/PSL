@@ -23,7 +23,7 @@ import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction
 import { useIsPhone } from "../../components/useIsPhone";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { PlayerPicture } from "../seasons/PlayerPicture";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { isSeasonSettingsStale, safeSeasonError } from "../seasons/seasonErrors";
 import { formatLifecyclePhase, formatPhase } from "../seasons/seasonSettings";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { SelectedSetQuantityControls, WeeklyAddAdjustmentControls } from "../vault/CardPoolPanel";
@@ -294,13 +294,28 @@ export function ManageSeasonSection({
         setPackError(null);
         setIsSavingSettings(true);
         try {
-          const updatedSeason = await updateSeasonSettings(seasonId, settingsPayload(currentForm));
+          const updatedSeason = await updateSeasonSettings(
+            seasonId,
+            settingsPayload(currentForm),
+            currentSeason.settingsVersion
+          );
           setSeason(updatedSeason);
           onSeasonsChange();
           setSettingsForm(settingsFormFromSeason(updatedSeason));
           setSelectedSetResults(null);
         } catch (caught) {
           const message = safeSeasonError(caught, "We could not save season settings.");
+          if (isSeasonSettingsStale(caught)) {
+            // Saved elsewhere since this page loaded: show the season as it is now, so no old value goes back.
+            const reloaded = await loadSeason(seasonId).catch(() => null);
+            if (reloaded) {
+              setSeason(reloaded);
+              setSettingsForm(settingsFormFromSeason(reloaded));
+              setSelectedSetResults(null);
+              setError(message);
+              return null;
+            }
+          }
           const packField = caught instanceof ApiClientError ? PACK_ERROR_FIELDS[caught.code ?? ""] : undefined;
           if (packField) {
             // The field shows the reason too, so it is still there after Cancel.

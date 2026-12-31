@@ -180,6 +180,8 @@ def test_season_create_returns_participant_detail_and_safe_fields(
             "min_season_pack_count": 0,
             "min_initial_pack_count": 0,
             "initial_pack_count_locked": False,
+            # The version the new draft's first settings save sends back (#909).
+            "settings_version": "2026-05-25T12:00:00.123456Z",
         }
     }
     assert "token" not in response.text
@@ -494,6 +496,7 @@ def test_update_season_settings_passes_all_additional_sets_to_service(
                 str(second_additional_set.id),
             ],
             "participant_limit": 10,
+            "settings_version": "2026-05-25T12:00:00.123456Z",
         },
     )
 
@@ -504,6 +507,9 @@ def test_update_season_settings_passes_all_additional_sets_to_service(
         first_additional_set.id,
         second_additional_set.id,
     ]
+    # The version the form loaded goes to the service; the answer carries the saved one (#909).
+    assert calls[0]["settings_version"] == datetime(2026, 5, 25, 12, 0, 0, 123456, tzinfo=UTC)
+    assert response.json()["season"]["settings_version"] == "2026-05-25T12:00:00.123456Z"
 
 
 def test_update_season_settings_requires_settings_write_permission(
@@ -807,6 +813,7 @@ def test_draft_settings_accept_a_start_date_before_business_today() -> None:
             season_id=season.id,
             actor_user_id=actor.id,
             actor_is_admin=False,
+            settings_version=season.updated_at,
             selected_set_id=None,
             secondary_selected_set_id=None,
             name=None,
@@ -968,6 +975,7 @@ def _save_settings(db: FakeSeasonSession, season: Season, **changes: Any) -> Non
         "season_pack_count": season.season_pack_count,
         "secondary_season_pack_count": season.secondary_season_pack_count,
         "max_copies_per_card": season.max_copies_per_card,
+        "settings_version": season.updated_at,
     }
     asyncio.run(
         season_services.update_season_settings(
@@ -1077,6 +1085,7 @@ def _save_season_dates(db: FakeSeasonSession, season: Season, *, start: date, en
             season_id=season.id,
             actor_user_id=season.created_by_user_id,
             actor_is_admin=False,
+            settings_version=season.updated_at,
             selected_set_id=None,
             secondary_selected_set_id=None,
             name=None,

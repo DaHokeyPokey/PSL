@@ -126,6 +126,12 @@ class SeasonMemberSummary(SeasonUserSummary):
     avatar_url: str | None
 
 
+SETTINGS_VERSION_DESCRIPTION = (
+    "The season's updated_at as the settings form loaded it; a settings save from any other "
+    "version, or with none, is refused with 409 season_settings_stale (#909)."
+)
+
+
 class SeasonSettingsRequest(BaseModel):
     selected_set_id: uuid.UUID | None = None
     secondary_selected_set_id: uuid.UUID | None = None
@@ -215,6 +221,9 @@ class SeasonCreateRequest(SeasonSettingsRequest):
 
 class SeasonUpdateRequest(SeasonSettingsRequest):
     name: str | None = Field(default=None, min_length=1, max_length=160)
+    # Optional only in the schema: a save without it is refused like an old one (409), as the
+    # Vault's vault_version is (#627).
+    settings_version: datetime | None = Field(default=None, description=SETTINGS_VERSION_DESCRIPTION)
 
     @field_validator("name")
     @classmethod
@@ -281,6 +290,7 @@ class SeasonDetailResponse(BaseModel):
     min_season_pack_count: int
     min_initial_pack_count: int
     initial_pack_count_locked: bool
+    settings_version: datetime = Field(description=SETTINGS_VERSION_DESCRIPTION)
 
     @classmethod
     def from_result(cls, result: SeasonDetailResult) -> Self:
@@ -349,6 +359,7 @@ class SeasonDetailResponse(BaseModel):
             min_season_pack_count=result.min_season_pack_count,
             min_initial_pack_count=result.min_initial_pack_count,
             initial_pack_count_locked=result.initial_pack_count_locked,
+            settings_version=season.updated_at,
         )
 
 

@@ -8527,6 +8527,12 @@
             ],
             "title": "Selected Set Id"
           },
+          "settings_version": {
+            "description": "The season's updated_at as the settings form loaded it; a settings save from any other version, or with none, is refused with 409 season_settings_stale (#909).",
+            "format": "date-time",
+            "title": "Settings Version",
+            "type": "string"
+          },
           "status": {
             "$ref": "#/components/schemas/SeasonStatus"
           },
@@ -8591,7 +8597,8 @@
           "rules_updated_by_name",
           "min_season_pack_count",
           "min_initial_pack_count",
-          "initial_pack_count_locked"
+          "initial_pack_count_locked",
+          "settings_version"
         ],
         "title": "SeasonDetailResponse",
         "type": "object"
@@ -9673,6 +9680,19 @@
               }
             ],
             "title": "Selected Set Id"
+          },
+          "settings_version": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The season's updated_at as the settings form loaded it; a settings save from any other version, or with none, is refused with 409 season_settings_stale (#909).",
+            "title": "Settings Version"
           },
           "week_start_day": {
             "$ref": "#/components/schemas/WeekDay",
