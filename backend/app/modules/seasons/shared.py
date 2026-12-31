@@ -349,6 +349,14 @@ class SeasonConflictError(SeasonServiceError):
             message="Season dates overlap an existing draft or season.",
         )
 
+class SeasonSettingsStaleError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="season_settings_stale",
+            message="These settings changed since you opened them. Check them and save again.",
+        )
+
 class SeasonNotInCatchUpError(SeasonServiceError):
     def __init__(self) -> None:
         super().__init__(

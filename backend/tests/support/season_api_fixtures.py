@@ -398,6 +398,8 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
         "season_pack_count": 15,
         "secondary_season_pack_count": 0,
         "max_copies_per_card": None,
+        # The settings version a page loads (#909).
+        "updated_at": datetime(2026, 5, 25, 12, 0, 0, 123456, tzinfo=UTC),
     }
     values.update(overrides)
     return Season(**values)

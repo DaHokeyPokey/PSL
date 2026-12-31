@@ -87,6 +87,7 @@ from .shared import (
     SeasonRulesState,
     SeasonRulesVersionResult,
     SeasonServiceError,
+    SeasonSettingsStaleError,
     SeasonValidationError,
     SelectedSetNotFoundError,
     _build_detail_result,
@@ -831,6 +832,7 @@ async def update_season_settings(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
+    settings_version: datetime | None,
     selected_set_id: uuid.UUID | None,
     secondary_selected_set_id: uuid.UUID | None,
     additional_selected_set_ids: list[uuid.UUID] | None = None,
@@ -881,6 +883,10 @@ async def update_season_settings(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
         )
+        # The form saves every setting, so a copy older than the locked row, or one that sends
+        # no version, would put back what changed since it loaded (#909).
+        if settings_version is None or settings_version != season.updated_at:
+            raise SeasonSettingsStaleError()
         if season.in_catch_up and (
             season_start_date is None or season_start_date >= _business_today()
         ):
@@ -1149,6 +1155,11 @@ async def update_season_settings(
             secondary_season_pack_count if secondary_selected_set is not None else 0
         )
         season.max_copies_per_card = max_copies_per_card
+        if changed_fields:
+            # The next version, set here so the answer carries it; also for a change that is only
+            # to the additional sets, which leaves the season row alone. Real time, like the
+            # column's own default, not the sandbox clock.
+            season.updated_at = real_utc_now()
         # These rounds get the dates their generator would give them now.
         for round_record in regular_rounds_to_redate:
             round_record.round_start_date = schedules._round_start_date(
@@ -1380,6 +1391,8 @@ async def publish_season(
         )
         season.published_at = timestamp
         season.published_by_user_id = actor_user_id
+        # Set here, not left to the column's onupdate, so the answer's settings version is loaded.
+        season.updated_at = real_utc_now()
         await db.flush()
 
         await write_audit_event(
@@ -1459,6 +1472,8 @@ async def archive_season(
         season.status = SeasonStatus.ARCHIVED
         season.archived_at = timestamp
         season.archived_by_user_id = actor_user_id
+        # Set here, not left to the column's onupdate, so the answer's settings version is loaded.
+        season.updated_at = real_utc_now()
         await _expire_pending_invites(db, season_id=season.id)
         await db.flush()
         if not season_already_ended:
@@ -1520,6 +1535,8 @@ async def finish_catch_up(
         )
 
         season.catch_up_finished_at = utc_now()
+        # Set here, not left to the column's onupdate, so the answer's settings version is loaded.
+        season.updated_at = real_utc_now()
         # Catch-up held joining open; past the first week's cutoff it now closes (#953).
         if not _season_participation_window_open(season):
             await _expire_pending_invites(db, season_id=season.id)

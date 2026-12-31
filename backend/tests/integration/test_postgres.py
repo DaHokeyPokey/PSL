@@ -3099,6 +3099,9 @@ def test_a_stale_settings_save_cannot_cut_the_playoffs_short_in_postgres(
                     season_id=season_id,
                     actor_user_id=commissioner_id,
                     actor_is_admin=False,
+                    # The current version, so the bracket's own check is what refuses: the tab's
+                    # version is old, which #909 refuses first.
+                    settings_version=await _settings_version(session, season_id),
                     **{**stale_payload, **changes},
                 )
 
@@ -3417,6 +3420,7 @@ def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_
                     season_id=world.season_id,
                     actor_user_id=world.commissioner_id,
                     actor_is_admin=False,
+                    settings_version=await _settings_version(session, world.season_id),
                     name=None,
                     season_start_date=first_day,
                     **settings,
@@ -3463,6 +3467,130 @@ def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_
             (agreed_on, agreed_at, world.one_id) if in_the_round else (None, None, None),
             [None, "agreed_date_outside_round" if refused else None],
         )
+
+    integration_loop.run_until_complete(race())
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_two_settings_saves_from_the_same_version_save_once_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two tabs that loaded the same copy save at once (#909): the second waits on the season
+    lock, then finds the version the first one wrote, so only one save, audit row and round of
+    pack notices go through."""
+    sessionmaker = db_session.get_sessionmaker()
+    first_is_paused, resume = asyncio.Event(), asyncio.Event()
+    clear_agreements = season_lifecycle._clear_agreements_outside_rounds
+
+    # The first save pauses with the season locked and its settings set, before it commits.
+    async def pause_then_clear(*args: Any, **kwargs: Any) -> Any:
+        first_is_paused.set()
+        await resume.wait()
+        return await clear_agreements(*args, **kwargs)
+
+    monkeypatch.setattr(season_lifecycle, "_clear_agreements_outside_rounds", pause_then_clear)
+
+    async def race() -> None:
+        world = await _seed_sandbox_week(sessionmaker)
+        # A window of its own: the seed's dates count from today, where other seasons in this
+        # module are live, and the save refuses an overlap before it pauses.
+        first_day = date(2120, 6, 1)
+        async with sessionmaker.begin() as session:
+            season = await session.get(Season, world.season_id)
+            round_record = await session.get(SeasonScheduleRound, world.round_id)
+            assert season is not None
+            assert round_record is not None
+            season.season_start_date = round_record.round_start_date = first_day
+            season.season_end_date = first_day + timedelta(days=48)
+            season.playoff_start_date = first_day + timedelta(days=56)
+            season.playoff_end_date = first_day + timedelta(days=70)
+            settings: dict[str, Any] = {
+                field: getattr(season, field)
+                for field in (
+                    "selected_set_id",
+                    "secondary_selected_set_id",
+                    "season_start_date",
+                    "week_start_day",
+                    "business_timezone",
+                    "season_end_date",
+                    "playoff_start_date",
+                    "playoff_end_date",
+                    "playoff_slots",
+                    "participant_limit",
+                    "include_commissioner_as_member",
+                    "deck_minimum_size",
+                    "initial_pack_count",
+                    "secondary_season_pack_count",
+                    "max_copies_per_card",
+                )
+            }
+            season_packs = season.season_pack_count
+        # Read once the moved dates are committed, so both saves send the season's current version.
+        async with sessionmaker() as session:
+            loaded = await _settings_version(session, world.season_id)
+
+        async def save() -> None:
+            async with sessionmaker() as session:
+                await season_services.update_season_settings(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.commissioner_id,
+                    actor_is_admin=False,
+                    settings_version=loaded,
+                    name=None,
+                    season_pack_count=season_packs + 1,
+                    **settings,
+                )
+
+        first_task = asyncio.create_task(save())
+        paused = asyncio.create_task(first_is_paused.wait())
+        await asyncio.wait({first_task, paused}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        if not paused.done():
+            paused.cancel()
+            if first_task.done():
+                # Raises the first save's own error, which refused it before the pause.
+                first_task.result()
+            pytest.fail("The first save never paused with the season locked.")
+        second_task = asyncio.create_task(save())
+        for _ in range(200):
+            if second_task.done() or await _blocked_connection_count(sessionmaker) > 0:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            pytest.fail("The second save neither finished nor waited on the first one's lock.")
+        resume.set()
+        outcomes = await asyncio.gather(first_task, second_task, return_exceptions=True)
+
+        assert [getattr(outcome, "code", outcome) for outcome in outcomes] == [
+            None,
+            "season_settings_stale",
+        ]
+        async with sessionmaker() as session:
+            stored = await session.get(Season, world.season_id)
+            assert stored is not None
+            assert stored.season_pack_count == season_packs + 1
+            assert stored.updated_at != loaded
+            audit_rows = await session.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.action == "season.update_settings",
+                    AuditLog.resource_id == world.season_id,
+                )
+            )
+            notices = (
+                await session.scalars(
+                    select(Notification.user_id).where(
+                        Notification.season_id == world.season_id,
+                        Notification.title == "Pack totals changed",
+                    )
+                )
+            ).all()
+        assert audit_rows == 1
+        # One notice for each active participant: the two players and the commissioner, who
+        # runs the season without a seat but is still an active participant.
+        assert sorted(notices) == sorted([world.commissioner_id, world.one_id, world.two_id])
 
     integration_loop.run_until_complete(race())
 
@@ -3520,6 +3648,12 @@ async def _create_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
     )
 
 
+async def _settings_version(session: AsyncSession, season_id: UUID) -> datetime:
+    """The settings version a page loads (#909). A column read, so the save still loads the
+    season itself under its lock."""
+    return (await session.execute(select(Season.updated_at).where(Season.id == season_id))).scalar_one()
+
+
 async def _store_window(sessionmaker: Any, season_id: UUID, first_day: date, **values: Any) -> None:
     async with sessionmaker.begin() as session:
         await session.execute(
@@ -3538,6 +3672,7 @@ async def _settings_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
             season_id=draft.season_id,
             actor_user_id=draft.commissioner_id,
             actor_is_admin=False,
+            settings_version=await _settings_version(session, draft.season_id),
             name=None,
             **_window_settings(first_day),
         )

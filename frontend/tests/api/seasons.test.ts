@@ -112,6 +112,7 @@ function seasonEnvelope(overrides: Record<string, unknown> = {}): unknown {
       publish_blockers: [],
       can_archive: false,
       auto_archive_due_at: null,
+      settings_version: "2026-05-25T12:00:00.123456Z",
       ...overrides
     }
   };
@@ -710,7 +711,7 @@ describe("season API", () => {
       secondarySeasonPackCount: 0,
       includeCommissionerAsMember: true,
       maxCopiesPerCard: null
-    });
+    }, "2026-05-25T12:00:00.123456Z");
     const drafts = await listCommissionerDraftSeasons();
 
     expect(created.initialPackCount).toBe(6);
@@ -723,6 +724,8 @@ describe("season API", () => {
     expect(created.additionalSelectedSets.map((set) => set.groupCode)).toEqual([null, "mkm"]);
     expect(created.selectedSet).toMatchObject({ groupCode: "fdn", groupName: "Foundations" });
     expect(created.secondarySeasonPackCount).toBe(4);
+    // The version a later settings save sends back (#909).
+    expect(created.settingsVersion).toBe("2026-05-25T12:00:00.123456Z");
     expect(updated.secondarySelectedSetId).toBeNull();
     expect(updated.secondarySeasonPackCount).toBe(0);
     expect(drafts.items[0].name).toBe("Friday Sealed");
@@ -776,7 +779,8 @@ describe("season API", () => {
           season_pack_count: 15,
           secondary_season_pack_count: 0,
           include_commissioner_as_member: true,
-          max_copies_per_card: null
+          max_copies_per_card: null,
+          settings_version: "2026-05-25T12:00:00.123456Z"
         }),
         method: "PUT"
       })
@@ -930,7 +934,7 @@ describe("season API", () => {
       seasonPackCount: 15,
       includeCommissionerAsMember: true,
       maxCopiesPerCard: null
-    });
+    }, "2026-05-25T12:00:00.123456Z");
     await sendSeasonInvite("season-1", "user-2");
     await removeSeasonParticipant("season-1", "user-2");
 
@@ -972,7 +976,8 @@ describe("season API", () => {
           season_pack_count: 15,
           secondary_season_pack_count: 0,
           include_commissioner_as_member: true,
-          max_copies_per_card: null
+          max_copies_per_card: null,
+          settings_version: "2026-05-25T12:00:00.123456Z"
         }),
         method: "PUT"
       })
