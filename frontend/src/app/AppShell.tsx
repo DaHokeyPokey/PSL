@@ -1,4 +1,4 @@
-import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
@@ -12,7 +12,7 @@ import {
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";
 import { UnreadBadge, unreadBadgeCount } from "../components/UnreadBadge";
-import type { AuthSessionState, CurrentUser } from "../types/auth";
+import type { AuthSessionState, CurrentUser, CurrentUserSession } from "../types/auth";
 import { AuthSessionContext, currentOrUpcomingSeason, type MenuProfile } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
@@ -21,10 +21,16 @@ import { ViewerWindowFrame, viewerWindowTitle } from "./viewerWindows";
 import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
+import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
+import { SignInForm } from "../components/SignInForm";
 import { useConfirmAction } from "../components/useConfirmAction";
-import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
+import {
+  currentUnsavedChanges,
+  leaveWarningMessage,
+  type UnsavedChanges
+} from "../components/useUnsavedChangesWarning";
 import { MatchLoading, MatchShell } from "../features/schedule/MatchShell";
 
 type NavbarPageConfig = {
@@ -43,9 +49,17 @@ export const SEASON_LINK_STORAGE_KEY = "psl.nav.lastProfileHadSeason";
 // The sign-in pages, which have the sign-in mockup's own background (#750).
 const SIGN_IN_PATHS = ["/login", "/signup", "/reset-password", "/verification-required", "/verify-email"];
 
+const SESSION_ENDED_MESSAGE = "Your session ended. Sign in again.";
+
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  // The unsaved changes of a page whose session the server ended: the page stays, out of reach, under the sign-in step
+  // until the player signs in again or leaves it (#939).
+  const [keptUnsaved, setKeptUnsaved] = useState<UnsavedChanges | null>(null);
+  // Bumped to start the page over, so another account never gets the kept page's edits (#939).
+  const [pageKey, setPageKey] = useState(0);
+  const signInAgainHeadingId = useId();
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
   // Signing in is its own confirmation: going from signed out to signed in says who it is (#361).
   const previousSessionStatusRef = useRef(session.status);
@@ -109,19 +123,27 @@ export function AppShell() {
       setMenuProfile(null);
       setMenuProfileFailed(false);
     }
+    // Any session change ends the sign-in step over a kept page.
+    setKeptUnsaved(null);
     setSessionState(nextSession);
   }, []);
 
   // A 401 while signed in means the server ended the session (#589): sign out here too, and the guard
   // sends the player to sign in. Signed out (the sign-in pages, the first session check) a 401 stays the page's own.
   // Each request keeps the period it started in: a late 401 from an ended period leaves a new sign-in alone.
+  // A page with unsaved changes stays instead, under the sign-in step, so they aren't dropped unasked (#939).
   useEffect(() => {
     setUnauthenticatedHandler(() => {
       const period = sessionPeriodRef.current;
       const startedSignedIn = isSignedInRef.current;
       return () => {
         if (startedSignedIn && sessionPeriodRef.current === period) {
-          setSession({ message: "Your session ended. Sign in again.", status: "unauthenticated" });
+          const unsaved = currentUnsavedChanges();
+          if (unsaved) {
+            setKeptUnsaved(unsaved);
+          } else {
+            setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" });
+          }
         }
       };
     });
@@ -407,6 +429,19 @@ export function AppShell() {
     );
   }
 
+  // The kept page stays only for the account that made its edits; anyone else gets the page anew (#939).
+  function handleSignedInAgain(nextSession: CurrentUserSession) {
+    if (nextSession.status !== "authenticated" || nextSession.user.id !== authenticatedUserId) {
+      setPageKey((key) => key + 1);
+    }
+    // A new period, so a late 401 from a request of the ended session leaves this sign-in alone.
+    sessionPeriodRef.current += 1;
+    setSession(nextSession);
+    if (nextSession.status === "authenticated") {
+      showSuccess(`Signed in as ${nextSession.user.username}.`);
+    }
+  }
+
   async function handleUserMenuToggle() {
     const isOpening = !isUserMenuOpen;
     setIsUserMenuOpen(isOpening);
@@ -468,7 +503,7 @@ export function AppShell() {
 
   return (
     <AuthSessionContext.Provider value={authContext}>
-      <div className={appClassName}>
+      <div className={appClassName} inert={keptUnsaved !== null}>
         {showNavbar ? (
           <nav
             className={`navbar league-navbar psl-navbar${navbarPage ? " psl-navbar-page" : ""}`}
@@ -670,7 +705,7 @@ export function AppShell() {
                 }
               >
                 <NavigationSuccessToast />
-                <Outlet />
+                <Outlet key={pageKey} />
                 {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
                 {confirmElements}
               </Suspense>
@@ -678,6 +713,26 @@ export function AppShell() {
           </div>
         </main>
       </div>
+      {/* Outside the inert shell, over the kept page and any dialog it has open. No Escape: sign in or leave. */}
+      <ConfirmationDialog
+        actions={
+          <button
+            className="button is-danger"
+            onClick={() => setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" })}
+            type="button"
+          >
+            Leave without saving
+          </button>
+        }
+        headingId={signInAgainHeadingId}
+        isOpen={keptUnsaved !== null}
+        title="Sign in again"
+      >
+        <p>
+          {`Your session ended. Sign in again to keep your unsaved changes to ${keptUnsaved?.label}, then save them.`}
+        </p>
+        <SignInForm idPrefix="sign-in-again" onSignedIn={handleSignedInAgain} />
+      </ConfirmationDialog>
     </AuthSessionContext.Provider>
   );
 }

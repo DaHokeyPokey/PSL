@@ -10338,4 +10338,130 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(within(center).getByText("This season is over. Open the season to see its matches.")).toBeTruthy();
     });
   });
+
+  // A session the server ends while a form is unsaved signs in again over the page, which stays (#939).
+  describe("a session that ends with the Create a Season form unsaved (#939)", () => {
+    const RULES = `# Winter rules\n\n${"Each match is best of three games, and the loser of a game picks who plays first. ".repeat(30)}`;
+
+    // Signed in as commish on Create a Season; the draft save answers 401 until the next sign-in, which answers this.
+    function sessionEndsAtSaveDraft(signedInAgain: () => Response) {
+      let sessionEnded = true;
+      return vi
+        .fn()
+        .mockResolvedValueOnce(verifiedUserResponse(["season_settings.write"]))
+        .mockResolvedValueOnce(createSeasonDefaultsResponse())
+        .mockResolvedValueOnce(draftListResponse())
+        .mockImplementation(async (path: string, init?: RequestInit) => {
+          if (path === "/api/v1/auth/login" && init?.method === "POST") {
+            sessionEnded = false;
+            return signedInAgain();
+          }
+          if (path === "/api/v1/seasons/defaults/create") {
+            return createSeasonDefaultsResponse();
+          }
+          if (path.startsWith("/api/v1/seasons/drafts?")) {
+            return draftListResponse();
+          }
+          if (path === "/api/v1/seasons" && init?.method === "POST") {
+            return sessionEnded
+              ? jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 })
+              : seasonEnvelope({ name: "Winter Sealed", selected_set: null, selected_set_id: null });
+          }
+          throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
+        });
+    }
+
+    // Types the form and saves it into the ended session: the sign-in step opens over the page, which is out of reach.
+    async function saveDraftIntoTheEndedSession(): Promise<HTMLElement> {
+      fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Winter Sealed" } });
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: RULES } });
+      fireEvent.click(await findEnabledButton("Save draft"));
+      await fireConfirmStep("Save draft");
+
+      const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+      expect(
+        within(signIn).getByText(
+          "Your session ended. Sign in again to keep your unsaved changes to this form, then save them."
+        )
+      ).toBeTruthy();
+      expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+      expect(screen.getByLabelText("Season name").closest("[inert]")).not.toBeNull();
+      expect(signIn.closest("[inert]")).toBeNull();
+      return signIn;
+    }
+
+    async function signInAgain(user: ReturnType<typeof userEvent.setup>, signIn: HTMLElement, identifier: string) {
+      await user.type(within(signIn).getByLabelText("Username or email"), identifier);
+      await user.type(within(signIn).getByLabelText("Password"), "Passw0rd!");
+      await user.click(within(signIn).getByRole("button", { name: "Log in" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBeNull());
+    }
+
+    it("keeps the typed form for the same player, who saves it again after signing in", async () => {
+      const fetchMock = sessionEndsAtSaveDraft(() => verifiedUserResponse(["season_settings.write"]));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      const signIn = await saveDraftIntoTheEndedSession();
+      await signInAgain(user, signIn, "commish");
+
+      expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe("Winter Sealed");
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(RULES);
+      expect(screen.getByLabelText("Season name").closest("[inert]")).toBeNull();
+      expect(await screen.findByText("Signed in as commish.")).toBeTruthy();
+      expect(fetchMock).toHaveBeenCalledWith("/api/v1/auth/login", expect.objectContaining({ method: "POST" }));
+
+      // The save step is still open: the player presses Save draft again themselves.
+      await fireConfirmStep("Save draft");
+      expect(await screen.findByText("Draft saved.")).toBeTruthy();
+      const draftSaves = fetchMock.mock.calls.filter(
+        ([path, init]) => path === "/api/v1/seasons" && (init as RequestInit | undefined)?.method === "POST"
+      );
+      expect(draftSaves).toHaveLength(2);
+      expect(String((draftSaves[1][1] as RequestInit).body)).toContain('"name":"Winter Sealed"');
+    });
+
+    it("drops the kept form when another account signs in over it", async () => {
+      globalThis.fetch = sessionEndsAtSaveDraft(() =>
+        jsonResponse({
+          user: {
+            id: "user-2",
+            email: "other@example.test",
+            username: "other_commish",
+            display_name: null,
+            email_verified: true,
+            disabled: false,
+            roles: ["member"],
+            permissions: ["season_settings.write"]
+          }
+        })
+      ) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      const signIn = await saveDraftIntoTheEndedSession();
+      await signInAgain(user, signIn, "other_commish");
+
+      // One player's edits never stay under another's account: the page starts over for them.
+      await waitFor(() => expect((screen.getByLabelText("Season name") as HTMLInputElement).value).toBe(""));
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByLabelText("Season name").closest("[inert]")).toBeNull();
+    });
+
+    it("leaves the kept form for Log in, with the session-ended message, from the sign-in step", async () => {
+      globalThis.fetch = sessionEndsAtSaveDraft(() => verifiedUserResponse(["season_settings.write"])) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      const signIn = await saveDraftIntoTheEndedSession();
+      await user.click(within(signIn).getByRole("button", { name: "Leave without saving" }));
+
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByLabelText("Season name")).toBeNull();
+    });
+  });
 });
