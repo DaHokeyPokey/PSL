@@ -1,7 +1,7 @@
-import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
-import { loadCurrentUser, logoutUser } from "../api/auth";
+import { loadCurrentUser, logoutUser, setSessionRequestHandler } from "../api/auth";
 import { ApiClientError, setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
@@ -12,7 +12,7 @@ import {
   type MagicSymbolToneClass
 } from "../components/MagicSymbol";
 import { UnreadBadge, unreadBadgeCount } from "../components/UnreadBadge";
-import type { AuthSessionState, CurrentUser } from "../types/auth";
+import type { AuthSessionState, CurrentUser, CurrentUserSession } from "../types/auth";
 import { AuthSessionContext, currentOrUpcomingSeason, type MenuProfile } from "./AuthSessionContext";
 import { setViewerTimeZone } from "./formatTime";
 import { playerName } from "./playerName";
@@ -21,10 +21,16 @@ import { ViewerWindowFrame, viewerWindowTitle } from "./viewerWindows";
 import { buildKey } from "./reloadOnPreloadError";
 import { SandboxToolbar, SandboxToolbarPlaceholder } from "./SandboxToolbar";
 import { syncSandboxClock } from "./sandboxClock";
+import { ConfirmationDialog } from "../components/ConfirmationDialog";
 import { FallbackImage } from "../components/FallbackImage";
 import { NavigationSuccessToast } from "../components/NavigationSuccessToast";
+import { SignInForm } from "../components/SignInForm";
 import { useConfirmAction } from "../components/useConfirmAction";
-import { currentUnsavedChanges, leaveWarningMessage } from "../components/useUnsavedChangesWarning";
+import {
+  currentUnsavedChanges,
+  leaveWarningMessage,
+  type UnsavedChanges
+} from "../components/useUnsavedChangesWarning";
 import { MatchLoading, MatchShell } from "../features/schedule/MatchShell";
 
 type NavbarPageConfig = {
@@ -43,10 +49,36 @@ export const SEASON_LINK_STORAGE_KEY = "psl.nav.lastProfileHadSeason";
 // The sign-in pages, which have the sign-in mockup's own background (#750).
 const SIGN_IN_PATHS = ["/login", "/signup", "/reset-password", "/verification-required", "/verify-email"];
 
+const SESSION_ENDED_MESSAGE = "Your session ended. Sign in again.";
+
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  // The unsaved changes of a page whose session the server ended: the page stays, out of reach, under the sign-in step
+  // until the player signs in again or the session ends (#939). Set through keepUnsaved, so the ref the 401 handler
+  // reads is always the same.
+  const [keptUnsaved, setKeptUnsaved] = useState<UnsavedChanges | null>(null);
+  const keptUnsavedRef = useRef<UnsavedChanges | null>(null);
+  const keepUnsaved = useCallback((unsaved: UnsavedChanges | null) => {
+    keptUnsavedRef.current = unsaved;
+    setKeptUnsaved(unsaved);
+  }, []);
+  // Set while the step's sign-in request is out: its answer sets a session cookie, so Leave waits for it.
+  const [isSigningInAgain, setIsSigningInAgain] = useState(false);
+  // How many requests that can end or replace the session are out (a sign-out, a password change or reset, a session
+  // check): the step waits for their answers, so no sign-in races one for the cookie (#939).
+  const [sessionRequestsOut, setSessionRequestsOut] = useState(0);
+  useEffect(() => {
+    setSessionRequestHandler(() => {
+      setSessionRequestsOut((count) => count + 1);
+      return () => setSessionRequestsOut((count) => count - 1);
+    });
+    return () => setSessionRequestHandler(null);
+  }, []);
+  // Bumped to start the page over, so another account never gets the kept page's edits (#939).
+  const [pageKey, setPageKey] = useState(0);
+  const signInAgainHeadingId = useId();
+  const { awaitingRequest, cancelAction, confirmAction, confirmElements, showSuccess } = useConfirmAction();
   // Signing in is its own confirmation: going from signed out to signed in says who it is (#361).
   const previousSessionStatusRef = useRef(session.status);
   useEffect(() => {
@@ -108,25 +140,44 @@ export function AppShell() {
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
       setMenuProfileFailed(false);
+      // Signing out or another account ends the sign-in step over a kept page; an update to the same user (a profile
+      // save) is not a sign-in, so the step stays (#939).
+      keepUnsaved(null);
     }
     setSessionState(nextSession);
-  }, []);
+  }, [keepUnsaved]);
 
   // A 401 while signed in means the server ended the session (#589): sign out here too, and the guard
   // sends the player to sign in. Signed out (the sign-in pages, the first session check) a 401 stays the page's own.
   // Each request keeps the period it started in: a late 401 from an ended period leaves a new sign-in alone.
+  // A page with unsaved changes stays instead, under the sign-in step, so they aren't dropped unasked (#939); once that
+  // step is open, it is the answer to every later 401.
   useEffect(() => {
     setUnauthenticatedHandler(() => {
       const period = sessionPeriodRef.current;
       const startedSignedIn = isSignedInRef.current;
       return () => {
-        if (startedSignedIn && sessionPeriodRef.current === period) {
-          setSession({ message: "Your session ended. Sign in again.", status: "unauthenticated" });
+        if (startedSignedIn && sessionPeriodRef.current === period && !keptUnsavedRef.current) {
+          const unsaved = currentUnsavedChanges();
+          if (unsaved) {
+            keepUnsaved(unsaved);
+          } else {
+            setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" });
+          }
         }
       };
     });
     return () => setUnauthenticatedHandler(null);
-  }, [setSession]);
+  }, [keepUnsaved, setSession]);
+
+  // The shell's own open step (Logout's) spoke for the session that ended and names its page's changes: the sign-in step
+  // takes its place, so it can't sign out whoever signs in next (#939). A step already running finishes first, and only
+  // a failed one, open again with its error, is closed here.
+  useEffect(() => {
+    if (keptUnsaved && awaitingRequest) {
+      cancelAction();
+    }
+  }, [awaitingRequest, cancelAction, keptUnsaved]);
 
   const refreshSession = useCallback(async () => {
     const checkId = ++sessionCheckRef.current;
@@ -407,6 +458,21 @@ export function AppShell() {
     );
   }
 
+  // The kept page stays only for the account that made its edits; anyone else gets the page anew (#939). Checked against
+  // who is signed in when the answer lands, so even a late answer never keeps another account's page.
+  function handleSignedInAgain(nextSession: CurrentUserSession) {
+    if (nextSession.status !== "authenticated" || nextSession.user.id !== menuUserIdRef.current) {
+      setPageKey((key) => key + 1);
+    }
+    // A new period, so a late 401 from a request of the ended session leaves this sign-in alone.
+    sessionPeriodRef.current += 1;
+    keepUnsaved(null);
+    setSession(nextSession);
+    if (nextSession.status === "authenticated") {
+      showSuccess(`Signed in as ${nextSession.user.username}.`);
+    }
+  }
+
   async function handleUserMenuToggle() {
     const isOpening = !isUserMenuOpen;
     setIsUserMenuOpen(isOpening);
@@ -468,7 +534,7 @@ export function AppShell() {
 
   return (
     <AuthSessionContext.Provider value={authContext}>
-      <div className={appClassName}>
+      <div className={appClassName} inert={keptUnsaved !== null}>
         {showNavbar ? (
           <nav
             className={`navbar league-navbar psl-navbar${navbarPage ? " psl-navbar-page" : ""}`}
@@ -670,7 +736,7 @@ export function AppShell() {
                 }
               >
                 <NavigationSuccessToast />
-                <Outlet />
+                <Outlet key={pageKey} />
                 {/* After the page, so Sign out's confirm step opens over any dialog the page has open (#361). */}
                 {confirmElements}
               </Suspense>
@@ -678,6 +744,29 @@ export function AppShell() {
           </div>
         </main>
       </div>
+      {/* Outside the inert shell, over the kept page and any dialog it has open. No Escape: sign in or leave. A request
+          that can end or replace the session and is still out (a confirmed Sign out, a password change) decides first:
+          its answer ends the session (Log in) or, failing, gives way to this step, so no sign-in races it. */}
+      <ConfirmationDialog
+        actions={
+          <button
+            className="button is-danger"
+            disabled={isSigningInAgain}
+            onClick={() => setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" })}
+            type="button"
+          >
+            Leave without saving
+          </button>
+        }
+        headingId={signInAgainHeadingId}
+        isOpen={keptUnsaved !== null && sessionRequestsOut === 0}
+        title="Sign in again"
+      >
+        <p>
+          {`Your session ended. Sign in again to keep your unsaved changes to ${keptUnsaved?.label}, then save them.`}
+        </p>
+        <SignInForm idPrefix="sign-in-again" onPendingChange={setIsSigningInAgain} onSignedIn={handleSignedInAgain} />
+      </ConfirmationDialog>
     </AuthSessionContext.Provider>
   );
 }

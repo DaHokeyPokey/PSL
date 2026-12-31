@@ -4364,6 +4364,152 @@ describe("AppShell", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  // A save the server took before the session ended updates the profile, not the sign-in (#939).
+  it("keeps the sign-in step over Profile when a save from before the session ended answers after it (#939)", async () => {
+    let answerSave: (response: Response) => void = () => undefined;
+    let sessionEnded = false;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return sessionEnded ? endedSessionLogout() : profileResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "PATCH") {
+        return new Promise<Response>((resolve) => {
+          answerSave = resolve;
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    // The typed password stays unsaved while the time zone's save is out.
+    await user.type(screen.getByLabelText("Current password"), "Current1!");
+    await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
+    await user.click(screen.getByRole("button", { name: "Save time zone" }));
+    await confirmStep(user, "Save time zone");
+
+    // The menu's profile load is the first request to find the session ended.
+    sessionEnded = true;
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+
+    await act(async () => {
+      answerSave(profileResponse({ timezone: "America/Los_Angeles" }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBe(signIn);
+    expect(screen.getByLabelText("Current password").closest("[inert]")).not.toBeNull();
+  });
+
+  // A password change ends every session of its player on the server: while one is out, the sign-in step waits for it,
+  // so no sign-in races it for the session cookie (#939).
+  describe("a session that ends under a password change (#939)", () => {
+    // Profile Settings with a typed password change; the user menu's profile load is held, then the change is confirmed
+    // and held too, and the menu's load answers that the session ended.
+    async function endTheSessionUnderAPasswordChange(login: () => Response = () => verifiedUserResponse()) {
+      let answerMenuProfile: (response: Response) => void = () => undefined;
+      let answerChange: (response: Response) => void = () => undefined;
+      let profileLoads = 0;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url === "/api/v1/auth/me" && method === "GET") {
+          return verifiedUserResponse();
+        }
+        if (url === "/api/v1/profile/me" && method === "GET") {
+          profileLoads += 1;
+          return profileLoads === 2
+            ? new Promise<Response>((resolve) => {
+                answerMenuProfile = resolve;
+              })
+            : profileResponse();
+        }
+        if (url === "/api/v1/auth/password-change" && method === "POST") {
+          return new Promise<Response>((resolve) => {
+            answerChange = resolve;
+          });
+        }
+        if (url === "/api/v1/auth/login" && method === "POST") {
+          return login();
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const loginCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/login").length;
+      const user = userEvent.setup();
+      const answer = async (respond: (response: Response) => void, response: Response) => {
+        await act(async () => {
+          respond(response);
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+      };
+
+      renderProfileShell();
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await user.click(screen.getByRole("tab", { name: "Settings" }));
+      await user.type(screen.getByLabelText("Current password"), "Current1!");
+      await user.type(screen.getByLabelText("New password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      await user.keyboard("{Escape}");
+      await user.click(screen.getByRole("button", { name: "Change password" }));
+      await confirmStep(user, "Change password");
+      await answer(answerMenuProfile, endedSessionLogout());
+
+      // The page is out of reach, and no sign-in is offered until the change answers.
+      expect(screen.getByLabelText("New password").closest("[inert]")).not.toBeNull();
+      expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBeNull();
+      expect(loginCalls()).toBe(0);
+      return { answerChange: (response: Response) => answer(answerChange, response), loginCalls, user };
+    }
+
+    it("ends on Log in with the change's own message when it succeeds, and the next account signs in alone", async () => {
+      const { answerChange, loginCalls, user } = await endTheSessionUnderAPasswordChange(playerBLoginResponse);
+
+      await answerChange(jsonResponse({ message: "Password changed." }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(await screen.findByText("Password changed. Sign in with your new password.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      // Another player signs in on this browser and starts a draft: theirs is the only sign-in, so no answer for the
+      // first player can land over their page.
+      await user.type(screen.getByLabelText("Username or email"), "beekeeper");
+      await user.type(screen.getByLabelText("Password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Log in" }));
+      expect(await screen.findByText("Signed in as beekeeper.")).toBeTruthy();
+      await user.click(await screen.findByRole("tab", { name: "Settings" }));
+      await user.type(screen.getByLabelText("Current password"), "Bee1!");
+      expect(loginCalls()).toBe(1);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByLabelText("Current password").closest("[inert]")).toBeNull();
+      expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Bee1!");
+    });
+
+    it("opens the sign-in step for the session that ended once the change fails", async () => {
+      const { answerChange, loginCalls, user } = await endTheSessionUnderAPasswordChange();
+
+      await answerChange(
+        jsonResponse({ error: { code: "invalid_credentials", message: "Invalid email/username or password." } }, { status: 401 })
+      );
+      const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+      expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("Passw0rd!");
+
+      await user.type(within(signIn).getByLabelText("Username or email"), "planeswalker");
+      await user.type(within(signIn).getByLabelText("Password"), "Current1!");
+      await user.click(within(signIn).getByRole("button", { name: "Log in" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBeNull());
+      expect(loginCalls()).toBe(1);
+      expect((screen.getByLabelText("New password") as HTMLInputElement).value).toBe("Passw0rd!");
+      expect(screen.getByLabelText("New password").closest("[inert]")).toBeNull();
+    });
+  });
+
   it("keeps backend details out of user-facing session errors", async () => {
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ detail: "traceback: internal database host" }), {

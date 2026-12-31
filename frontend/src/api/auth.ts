@@ -1,4 +1,4 @@
-import { ApiClientError, apiFetch } from "./client";
+import { ApiClientError, apiFetch, type ApiFetchOptions } from "./client";
 import type {
   ChangePasswordPayload,
   CurrentUser,
@@ -10,9 +10,28 @@ import type {
 
 const SESSION_ERROR_MESSAGE = "We could not load your session. Please try again.";
 
+// Called as each request that can end or replace this browser's session starts: a sign-out, a password change or reset
+// (both end every session of their account), a session check. The call it returns runs once that request has answered.
+// The shell's Sign in again step waits for them, so no sign-in races one for the session cookie (#939). The step's own
+// sign-in is not one of them.
+let onSessionRequest: (() => () => void) | null = null;
+
+export function setSessionRequestHandler(handler: (() => () => void) | null): void {
+  onSessionRequest = handler;
+}
+
+async function sessionRequest<TResponse>(path: string, options?: ApiFetchOptions): Promise<TResponse> {
+  const answered = onSessionRequest?.();
+  try {
+    return await apiFetch<TResponse>(path, options);
+  } finally {
+    answered?.();
+  }
+}
+
 export async function loadCurrentUser(): Promise<CurrentUserSession> {
   try {
-    const response = await apiFetch<unknown>("/auth/me");
+    const response = await sessionRequest<unknown>("/auth/me");
     return sessionFromResponse(response);
   } catch (error) {
     if (error instanceof ApiClientError) {
@@ -63,7 +82,7 @@ export async function requestPasswordReset(email: string): Promise<string> {
 }
 
 export async function resetPasswordWithToken(payload: ResetPasswordPayload): Promise<string> {
-  const response = await apiFetch<unknown>("/auth/password-reset/confirm", {
+  const response = await sessionRequest<unknown>("/auth/password-reset/confirm", {
     body: {
       password: payload.password,
       token: payload.token
@@ -74,7 +93,7 @@ export async function resetPasswordWithToken(payload: ResetPasswordPayload): Pro
 }
 
 export async function changePassword(payload: ChangePasswordPayload): Promise<string> {
-  const response = await apiFetch<unknown>("/auth/password-change", {
+  const response = await sessionRequest<unknown>("/auth/password-change", {
     body: {
       current_password: payload.currentPassword,
       new_password: payload.newPassword
@@ -85,7 +104,7 @@ export async function changePassword(payload: ChangePasswordPayload): Promise<st
 }
 
 export async function logoutUser(): Promise<void> {
-  await apiFetch<undefined>("/auth/logout", { method: "POST" });
+  await sessionRequest<undefined>("/auth/logout", { method: "POST" });
 }
 
 function sessionFromResponse(response: unknown): CurrentUserSession {

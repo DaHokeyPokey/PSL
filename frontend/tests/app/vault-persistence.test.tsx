@@ -4746,6 +4746,82 @@ describe("Vault and season persistence", () => {
   });
 });
 
+// A request that finds the session ended keeps the unsaved work on the page, under the sign-in step (#939).
+describe("a session that ends with Vault edits unsaved (#939)", () => {
+  function sessionEndedResponse(): Response {
+    return jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 });
+  }
+
+  it("keeps the workspace and its unsaved card when Save Vault finds the session ended", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/profile/me/vault") && init?.method === "PUT") {
+        return sessionEndedResponse();
+      }
+      if (url.pathname.endsWith("/profile/me/vault")) {
+        return jsonResponse(profileVaultEnvelope());
+      }
+      if (url.pathname.endsWith("/cards/sets/search")) {
+        return setSearchResponse(url);
+      }
+      if (url.pathname.endsWith("/cards/search")) {
+        return cardSearchResponse(url);
+      }
+      return verifiedUserResponse();
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await user.click(within(vaultPanel).getByRole("button", { name: "Search" }));
+    expect(await within(vaultPanel).findByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    await user.click(screen.getByRole("button", { name: "Save Vault" }));
+    await confirmStep(user, "Save Vault");
+
+    expect(await screen.findByRole("dialog", { name: "Sign in again" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Workspace panes" })).not.toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Save Vault" }).filter((button) => !button.closest('[role="dialog"]'))
+    ).toHaveLength(1);
+    expect(vaultPanel.isConnected).toBe(true);
+    expect(within(vaultPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+  });
+
+  it("keeps an unsaved deck edit when its ownership check finds the session ended", async () => {
+    const baseFetch = vaultRouteFetch();
+    // Only the check of the edited deck (one with cards) goes out after the session ended.
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      requestUrl(input).pathname.endsWith("/ownership-check") && ownershipCheckDraft(init).size > 0
+        ? sessionEndedResponse()
+        : baseFetch(input, init)
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
+    await user.type(screen.getByLabelText("Deck name"), "Deck 1");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Create deck");
+    const deckPanel = await screen.findByRole("region", { name: "Deck 1" });
+
+    await addSearchCardToDeck(user, searchPanel, deckPanel, BASE_LIGHTNING_BOLT_CARD);
+
+    // The background check, 300 ms after the edit, is the request that finds the session ended.
+    expect(await screen.findByRole("dialog", { name: "Sign in again" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+    expect(deckPanel.isConnected).toBe(true);
+    expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
+    expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+  });
+});
+
 describe("Season Pool and Season Decks on /vault (#471)", () => {
   it("shows Season Pool and Season Decks cards named for the current season, and none without one", async () => {
     globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
