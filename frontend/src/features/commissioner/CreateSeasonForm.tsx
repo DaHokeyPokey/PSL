@@ -11,13 +11,14 @@ import {
   deleteSeasonDraft,
   loadAllCommissionerDraftSeasons,
   loadCreateSeasonDefaults,
+  loadSeason,
   publishSeason,
   saveSeasonRules,
   updateSeasonDraft
 } from "../../api/seasons";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { isSeasonSettingsStale, safeSeasonError } from "../seasons/seasonErrors";
 import { numberField, SEASON_SETTING_DEFAULTS, seasonDateErrors } from "../seasons/seasonSettings";
 import { SeasonRulesEditor } from "./SeasonRulesEditor";
 import {
@@ -142,6 +143,9 @@ export function CreateSeasonForm({
   const navigate = useNavigate();
   const [form, setForm] = useState<CreateSeasonFormState>(DEFAULT_FORM);
   const activeDraftIdRef = useRef<string | null>(null);
+  // The open draft's settings version, as loaded or as its last save answered; a draft save sends it back (#909). A ref, so
+  // a retry of a step that already saved sends the version that save answered.
+  const draftVersionRef = useRef<string | null>(null);
   // Fields the commissioner has set since the form started or the draft was loaded: defaults that arrive late (#869) and
   // the playoff start that follows the season's end leave them alone.
   const editedFieldsRef = useRef(new Set<keyof CreateSeasonFormState>());
@@ -271,6 +275,7 @@ export function CreateSeasonForm({
 
   function resetFormState() {
     activeDraftIdRef.current = null;
+    draftVersionRef.current = null;
     editedFieldsRef.current.clear();
     setActiveDraftId(null);
     setSelectedDraftId("");
@@ -282,9 +287,12 @@ export function CreateSeasonForm({
   async function persistDraft(draftId = activeDraftId): Promise<SeasonDetail> {
     const payload = toPayload(form);
     if (draftId === null) {
-      return await createSeason(payload);
+      const createdSeason = await createSeason(payload);
+      draftVersionRef.current = createdSeason.settingsVersion;
+      return createdSeason;
     }
-    const savedSeason = await updateSeasonDraft(draftId, payload);
+    const savedSeason = await updateSeasonDraft(draftId, payload, draftVersionRef.current);
+    draftVersionRef.current = savedSeason.settingsVersion;
     // A saved draft's rules have their own endpoint, which keeps every version.
     if (form.rulesText === (savedSeason.rulesText ?? "")) {
       return savedSeason;
@@ -300,11 +308,29 @@ export function CreateSeasonForm({
   // Opens a loaded draft, or the one just saved (#727), in the form.
   function openDraft(draft: SeasonDetail) {
     activeDraftIdRef.current = draft.id;
+    draftVersionRef.current = draft.settingsVersion;
     setActiveDraftId(draft.id);
     setSelectedDraftId("");
     setForm(formFromSeason(draft));
     setFormKey((key) => key + 1);
     setError(null);
+  }
+
+  // Saved elsewhere since the form loaded the draft (#909): the form shows the draft as it is now, so no old value goes
+  // back. False for any other refusal, or when the draft can't be loaded again.
+  async function reopenStaleDraft(caught: unknown, draftId: string | null): Promise<boolean> {
+    if (!isSeasonSettingsStale(caught) || draftId === null) {
+      return false;
+    }
+    const reloaded = await loadSeason(draftId).catch(() => null);
+    if (!reloaded) {
+      return false;
+    }
+    setDrafts((current) => upsertDraft(current, reloaded));
+    editedFieldsRef.current.clear();
+    openDraft(reloaded);
+    setError(caught.userMessage);
+    return true;
   }
 
   function handleLoadSelectedDraft() {
@@ -381,6 +407,9 @@ export function CreateSeasonForm({
           openDraft(savedSeason);
           return undefined;
         } catch (caught) {
+          if (await reopenStaleDraft(caught, activeDraftId)) {
+            return null;
+          }
           throw caught instanceof RulesNotSavedError
             ? caught
             : new Error(safeSeasonError(caught, "We could not save this draft."));
@@ -427,6 +456,9 @@ export function CreateSeasonForm({
           setPublishedPath(publishedSeason.status === "active" ? "/commissioner" : "/commissioner/upcoming-seasons");
           return null;
         } catch (caught) {
+          if (await reopenStaleDraft(caught, draftId)) {
+            return null;
+          }
           throw caught instanceof RulesNotSavedError
             ? caught
             : new Error(safeSeasonError(caught, "We could not publish this season."));

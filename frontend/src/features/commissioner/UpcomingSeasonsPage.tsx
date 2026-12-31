@@ -28,7 +28,7 @@ import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFor
 import { buildScheduleWeeks, formatScheduleMatch } from "../schedule/ScheduleWeekTable";
 import { SeasonInfoList, type SeasonInfoRow } from "../seasons/SeasonInfoList";
 import { formatLifecyclePhase } from "../seasons/seasonSettings";
-import { safeSeasonError } from "../seasons/seasonErrors";
+import { isSeasonSettingsStale, safeSeasonError } from "../seasons/seasonErrors";
 import { CancelSeasonZone } from "./CancelSeasonZone";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
 import { canCancelSeason, canCreateSeason, canWriteSeasonSchedule } from "./seasonPermissions";
@@ -158,6 +158,16 @@ export function UpcomingSeasonsPage({
     [changeSeason]
   );
 
+  // The server's copy of a row after a settings save or reload.
+  function replaceSeason(updatedSeason: SeasonDetail) {
+    // A count reload still out from before must not undo the row's counts, nor report an error.
+    countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
+    setSeasons(
+      (current) =>
+        current && upcomingSeasons(current.map((season) => (season.id === updatedSeason.id ? updatedSeason : season)))
+    );
+  }
+
   const openSeason = seasons?.find((season) => season.id === openSeasonId) ?? null;
   const isDirty = editForm !== null && openSeason !== null && hasEdits(editForm, openSeason);
   // Edited but unsaved upcoming season settings warn before leaving (#361).
@@ -219,19 +229,22 @@ export function UpcomingSeasonsPage({
         setSaveSettingsError(notSaved || null);
         return;
       }
-      const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(form));
-      // A count reload still out from before the save must not undo the saved row's counts, nor report an error.
-      countReloadRef.current[updatedSeason.id] = (countReloadRef.current[updatedSeason.id] ?? 0) + 1;
-      setSeasons(
-        (current) =>
-          current && upcomingSeasons(current.map((season) => (season.id === updatedSeason.id ? updatedSeason : season)))
-      );
+      const updatedSeason = await updateSeasonSettings(openSeason.id, settingsPayload(form), openSeason.settingsVersion);
+      replaceSeason(updatedSeason);
       onSeasonsChange();
       setIsSaveDialogOpen(false);
       setEditForm(null);
       setNotice(notSaved ? `Upcoming season settings saved. ${notSaved}` : "Upcoming season settings saved.");
     } catch (caught) {
-      setSaveSettingsError(safeSeasonError(caught, "Upcoming season settings could not be saved."));
+      const message = safeSeasonError(caught, "Upcoming season settings could not be saved.");
+      // Saved elsewhere since the list loaded: the row shows the season as it is now, with no edit left to put old values
+      // back (#909).
+      const reloaded = isSeasonSettingsStale(caught) ? await loadSeason(openSeason.id).catch(() => null) : null;
+      if (reloaded) {
+        replaceSeason(reloaded);
+        setEditForm(null);
+      }
+      setSaveSettingsError(message);
     } finally {
       setIsSavingSettings(false);
     }

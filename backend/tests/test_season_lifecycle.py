@@ -20,6 +20,7 @@ from app.modules.seasons import playoffs as season_playoffs
 from app.modules.seasons import services as season_services
 from app.modules.seasons import shared as season_shared
 from app.modules.seasons.models import (
+    Notification,
     Season,
     SeasonInvite,
     SeasonInviteStatus,
@@ -136,6 +137,8 @@ def _season(actor_user_id: uuid.UUID, set_id: uuid.UUID | None, **overrides: obj
         "season_pack_count": 15,
         "secondary_season_pack_count": 0,
         "max_copies_per_card": None,
+        # The settings version a page loads (#909).
+        "updated_at": datetime(2099, 1, 1, 12, 0, 0, 123456, tzinfo=UTC),
     }
     values.update(overrides)
     return Season(**values)
@@ -252,6 +255,7 @@ def test_update_season_settings_rejects_duplicate_name_across_all_seasons() -> N
                 season_id=season.id,
                 actor_user_id=actor_user_id,
                 actor_is_admin=False,
+                settings_version=season.updated_at,
                 selected_set_id=None,
                 secondary_selected_set_id=None,
                 name=" friday sealed ",
@@ -612,6 +616,7 @@ async def publish_locked_update(
         season_id=season.id,
         actor_user_id=actor_user_id,
         actor_is_admin=False,
+        settings_version=season.updated_at,
         selected_set_id=replacement_set_id,
         secondary_selected_set_id=season.secondary_selected_set_id,
         name=None,
@@ -680,6 +685,7 @@ async def _rename_with_commissioner_counting(
         season_id=season.id,
         actor_user_id=season.created_by_user_id,
         actor_is_admin=False,
+        settings_version=season.updated_at,
         selected_set_id=season.selected_set_id,
         secondary_selected_set_id=season.secondary_selected_set_id,
         name="Friday Sealed",
@@ -1140,6 +1146,7 @@ def test_settings_save_refuses_a_playoff_end_date_before_the_generated_bracket_e
                 season_id=season.id,
                 actor_user_id=actor_user_id,
                 actor_is_admin=False,
+                settings_version=season.updated_at,
                 selected_set_id=None,
                 secondary_selected_set_id=None,
                 name=None,
@@ -1274,7 +1281,9 @@ def _dates_session(
     )
 
 
-async def _save_settings(db: FakeSeasonSession, season: Season, **changes: Any) -> object:
+async def _save_settings(
+    db: FakeSeasonSession, season: Season, **changes: Any
+) -> season_services.SeasonDetailResult:
     settings: dict[str, Any] = {
         "selected_set_id": season.selected_set_id,
         "secondary_selected_set_id": season.secondary_selected_set_id,
@@ -1292,6 +1301,7 @@ async def _save_settings(db: FakeSeasonSession, season: Season, **changes: Any) 
         "season_pack_count": season.season_pack_count,
         "secondary_season_pack_count": season.secondary_season_pack_count,
         "max_copies_per_card": season.max_copies_per_card,
+        "settings_version": season.updated_at,
     }
     return await season_lifecycle.update_season_settings(
         db,
@@ -1355,6 +1365,70 @@ def test_start_date_still_changes_before_any_schedule_exists() -> None:
 
     assert season.season_start_date == date(2099, 6, 8)
     assert db.commit_count == 1
+
+
+# A page opened before another device's save would put back what that save changed (#909).
+@pytest.mark.parametrize(
+    "version",
+    [datetime(2099, 1, 1, 12, 0, 0, 123455, tzinfo=UTC), None],
+    ids=["an older version", "no version"],
+)
+def test_a_settings_save_from_an_old_copy_changes_nothing_and_sends_no_notice(
+    version: datetime | None,
+) -> None:
+    # Scheduled, so a pack change would tell its active player.
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    loaded = season.updated_at
+    db = _dates_session(season)
+
+    with pytest.raises(season_services.SeasonServiceError) as raised:
+        asyncio.run(_save_settings(db, season, season_pack_count=16, settings_version=version))
+
+    assert (raised.value.status_code, raised.value.code, raised.value.message) == (
+        409,
+        "season_settings_stale",
+        "These settings changed since you opened them. Check them and save again.",
+    )
+    assert (season.season_pack_count, season.updated_at) == (15, loaded)
+    assert db.added == []
+    assert (db.flush_count, db.commit_count) == (0, 0)
+
+
+def test_a_settings_save_from_the_current_copy_saves_and_answers_its_new_version() -> None:
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    loaded = season.updated_at
+    db = _dates_session(season)
+
+    detail = asyncio.run(_save_settings(db, season, season_pack_count=16, settings_version=loaded))
+
+    assert detail.season.season_pack_count == 16
+    # One round of pack notices, to the season's one active player.
+    assert [(item.title, item.body) for item in db.added if isinstance(item, Notification)] == [
+        ("Pack totals changed", "Season packs changed from 15 to 16.")
+    ]
+    saved = detail.season.updated_at
+    assert saved != loaded
+    # The page keeps the version its save answered, so its next save goes through.
+    db.execute_results = _save_queue(season)
+    asyncio.run(_save_settings(db, season, deck_minimum_size=41, settings_version=saved))
+    assert season.deck_minimum_size == 41
+    # The version from before is old now.
+    db.execute_results = _save_queue(season)
+    with pytest.raises(season_services.SeasonServiceError) as raised:
+        asyncio.run(_save_settings(db, season, deck_minimum_size=60, settings_version=loaded))
+    assert raised.value.code == "season_settings_stale"
+    assert season.deck_minimum_size == 41
+
+
+def test_a_settings_save_that_changes_nothing_keeps_its_version() -> None:
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    loaded = season.updated_at
+    db = _dates_session(season)
+
+    detail = asyncio.run(_save_settings(db, season, settings_version=loaded))
+
+    # Another page that loaded the same copy can still save.
+    assert detail.season.updated_at == loaded
 
 
 def test_a_draft_schedule_moves_with_the_season_start_date() -> None:

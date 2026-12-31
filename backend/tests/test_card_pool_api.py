@@ -238,6 +238,8 @@ def _season(set_id: uuid.UUID, creator_id: uuid.UUID, **overrides: object) -> Se
         "initial_pack_count": 6,
         "season_pack_count": 15,
         "max_copies_per_card": None,
+        # The settings version a page loads (#909); the SQLite test tables have no defaults.
+        "updated_at": datetime(2026, 5, 25, 12, 0, tzinfo=UTC),
     }
     values.update(overrides)
     return Season(**values)
@@ -2216,6 +2218,7 @@ def _save_season_settings(world: SimpleNamespace, **changes: Any) -> Any:
         "season_pack_count": season.season_pack_count,
         "secondary_season_pack_count": season.secondary_season_pack_count,
         "max_copies_per_card": season.max_copies_per_card,
+        "settings_version": season.updated_at,
     }
     return asyncio.run(
         season_lifecycle.update_season_settings(

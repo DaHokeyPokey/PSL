@@ -1623,6 +1623,7 @@ async def update_season_settings(
             season_id=season_id,
             actor_user_id=context.user.id,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
+            settings_version=payload.settings_version,
             selected_set_id=payload.selected_set_id,
             secondary_selected_set_id=payload.secondary_selected_set_id,
             additional_selected_set_ids=payload.additional_selected_set_ids,

@@ -3099,6 +3099,9 @@ def test_a_stale_settings_save_cannot_cut_the_playoffs_short_in_postgres(
                     season_id=season_id,
                     actor_user_id=commissioner_id,
                     actor_is_admin=False,
+                    # The current version, so the bracket's own check is what refuses: the tab's
+                    # version is old, which #909 refuses first.
+                    settings_version=await _settings_version(session, season_id),
                     **{**stale_payload, **changes},
                 )
 
@@ -3417,6 +3420,7 @@ def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_
                     season_id=world.season_id,
                     actor_user_id=world.commissioner_id,
                     actor_is_admin=False,
+                    settings_version=await _settings_version(session, world.season_id),
                     name=None,
                     season_start_date=first_day,
                     **settings,
@@ -3520,6 +3524,12 @@ async def _create_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
     )
 
 
+async def _settings_version(session: AsyncSession, season_id: UUID) -> datetime:
+    """The settings version a page loads (#909). A column read, so the save still loads the
+    season itself under its lock."""
+    return (await session.execute(select(Season.updated_at).where(Season.id == season_id))).scalar_one()
+
+
 async def _store_window(sessionmaker: Any, season_id: UUID, first_day: date, **values: Any) -> None:
     async with sessionmaker.begin() as session:
         await session.execute(
@@ -3538,6 +3548,7 @@ async def _settings_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
             season_id=draft.season_id,
             actor_user_id=draft.commissioner_id,
             actor_is_admin=False,
+            settings_version=await _settings_version(session, draft.season_id),
             name=None,
             **_window_settings(first_day),
         )

@@ -1145,6 +1145,8 @@ def _settings(world: SimpleNamespace, **changes: object) -> dict[str, object]:
         "season_pack_count": season.season_pack_count,
         "secondary_season_pack_count": 0,
         "max_copies_per_card": None,
+        # The version the page loaded the season at (#909).
+        "settings_version": season.updated_at.isoformat(),
         **changes,
     }
 
@@ -1688,3 +1690,57 @@ def test_a_settings_save_keeps_every_field_a_published_season_needs(
     response = _send(world, "update_season_settings", body=_settings(world, **change))
 
     _assert_answer(world, response, expected)
+
+
+# --- Rule: a settings save from an old copy puts nothing back (#909) -------------------------
+
+
+def test_a_settings_save_from_an_old_copy_is_refused_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _freeze_clock(monkeypatch, _BEFORE_THE_SEASON)
+    world = _world(SeasonStatus.SCHEDULED, schedule_published=False)
+    # A page opened now, before another device saves.
+    old_copy = _settings(world, max_copies_per_card=4)
+
+    first = _send(world, "update_season_settings", body=_settings(world, deck_minimum_size=60))
+    assert first.status_code == 200, first.text
+    stale = _send(world, "update_season_settings", body=old_copy)
+
+    assert stale.status_code == 409, stale.text
+    error = stale.json()["error"]
+    assert (error["code"], error["message"]) == (
+        "season_settings_stale",
+        "These settings changed since you opened them. Check them and save again.",
+    )
+    assert (world.season.deck_minimum_size, world.season.max_copies_per_card) == (60, None)
+    assert world.db.commit_count == 1, "the old copy saved something"
+
+
+def test_a_settings_save_sends_back_the_version_the_api_gave(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The version round-trips exactly as the API writes it: microseconds and time zone.
+    _freeze_clock(monkeypatch, _BEFORE_THE_SEASON)
+    world = _world(SeasonStatus.SCHEDULED, schedule_published=False)
+
+    def read(path: str) -> Any:
+        response = _send_as(world, "boss", _COMMISSIONER_KEYS, "GET", f"{_API}/seasons{path}")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    loaded = read(f"/{world.season.id}")["season"]["settings_version"]
+    # Upcoming Seasons edits from its list, which carries the same version.
+    assert [item["settings_version"] for item in read("/commissioner/upcoming")["items"]] == [loaded]
+
+    def save(version: str, **changes: object) -> Any:
+        body = {**_settings(world, **changes), "settings_version": version}
+        response = _send(world, "update_season_settings", body=body)
+        assert response.status_code == 200, response.text
+        return response.json()["season"]["settings_version"]
+
+    saved = save(loaded, deck_minimum_size=41)
+    assert saved != loaded
+    # The page keeps the version its save answered, so its next save goes through.
+    save(saved, deck_minimum_size=42)
+    assert world.season.deck_minimum_size == 42

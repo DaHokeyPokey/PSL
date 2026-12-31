@@ -20,3 +20,8 @@ export function safeSeasonWindowError(error: unknown, notFound: string, fallback
 
   return safeSeasonError(error, fallback);
 }
+
+// The server refused a settings save made from an older copy of the season (#909); the page reloads the season.
+export function isSeasonSettingsStale(error: unknown): error is ApiClientError {
+  return error instanceof ApiClientError && error.code === "season_settings_stale";
+}
