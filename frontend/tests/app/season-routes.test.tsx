@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 
 import { loadSignInProfile } from "../../src/api/profile";
 import { SANDBOX_OFFSET_STORAGE_KEY } from "../../src/app/sandboxClock";
@@ -4256,6 +4258,44 @@ describe("season routes", () => {
     expect(screen.queryByText("We could not refresh the upcoming schedule.")).toBeNull();
   });
 
+  // #947: the upcoming schedule's refresh (on focus and every few minutes) numbers no request, so an older one that
+  // answers last puts the older pairings back.
+  it("keeps a newer upcoming schedule refresh when an older one answers last (#947)", async () => {
+    globalThis.fetch = vi.fn((url: string) =>
+      Promise.resolve(
+        jsonResponse(url.endsWith("/seasons/season-1") ? upcomingSeasonEnvelope() : draftScheduleEnvelope())
+      )
+    ) as unknown as typeof fetch;
+    answerSessionChecks();
+    answerYourWeek();
+
+    renderAt("/seasons/season-1");
+    expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
+    const refreshes = holdAnswers((url) => url.endsWith("/seasons/season-1/schedule?view=draft"));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(refreshes).toHaveLength(2));
+    const [older, newer] = refreshes;
+
+    await newer.land(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
+    expect(screen.getByRole("article", { name: "Match 1: Member vs Planeswalker" })).toBeTruthy();
+    await older.land(jsonResponse(draftScheduleEnvelope()));
+
+    const shows = (name: string) => screen.queryByRole("article", { name }) !== null;
+    await knownFailure(
+      "#947",
+      () => {
+        expect(shows("Match 1: Planeswalker vs Member"), "the older pairing is back").toBe(false);
+        expect(shows("Match 1: Member vs Planeswalker")).toBe(true);
+      },
+      /the older pairing is back/
+    );
+  });
+
   it("still shows an error when the upcoming season fails its first load", async () => {
     const fetchMock = vi
       .fn()
@@ -5660,6 +5700,40 @@ describe("season routes", () => {
       expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
       // With a result entered, the time is fixed (#737).
       expect(screen.queryByRole("button", { name: "Change time" })).toBeNull();
+    });
+
+    it("keeps the newer tab return's match and result when the older reload answers last (#951)", async () => {
+      const server = liveServer();
+      renderLiveMatch(server);
+      expect(await screen.findByRole("button", { name: "Submit result" })).toBeTruthy();
+      const reloads = holdAnswers((url) => url.includes("/schedule") || url.endsWith("/matches/match-1/result"));
+      const sent = (part: string) => reloads.filter((reload) => reload.url.includes(part));
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await waitFor(() => expect([sent("/schedule").length, sent("/result").length]).toEqual([1, 1]));
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      await waitFor(() => expect([sent("/schedule").length, sent("/result").length]).toEqual([2, 2]));
+      const [olderMatch, newerMatch] = sent("/schedule");
+      const [olderResult, newerResult] = sent("/result");
+
+      // Meanwhile Member entered the result and moved the agreed time an hour later: only the newer reload saw it.
+      await newerMatch.land(
+        jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T21:00:00Z", "scheduled"))
+      );
+      await newerResult.land(jsonResponse(matchResultEnvelope("pending", [memberEntry()])));
+      expect(await findEntry("Member", "Planeswalker won 2–0")).toBeTruthy();
+      expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
+      await olderMatch.land(
+        jsonResponse(buildScheduleEnvelope("published", "Planeswalker", "Member", "2026-06-07T20:00:00Z", "scheduled"))
+      );
+      await olderResult.land(noResultResponse());
+
+      expect(entryShown("Member", "Planeswalker won 2–0")).toBeTruthy();
+      expect(agreedTimeShown()).toBe("Sun, Jun 7, 5:00 PM EDT");
+      expect(screen.queryByRole("button", { name: "Submit result" })).toBeNull();
     });
 
     it("reloads when another PSL window changes this match, and only this match", async () => {
@@ -9881,6 +9955,35 @@ describe("season page redesign (#704)", () => {
       expect.anything(),
       expect.anything()
     );
+  });
+
+  it("keeps a newer focus refresh's Weekly Add card when an older one answers last (#951)", async () => {
+    const answers: { season: unknown; submission: unknown } = {
+      season: seasonWith({}),
+      submission: weeklyAddStatusWith({ submitted_cards: 0, open_weeks: [], locked_weeks: [] })
+    };
+    seasonPageFetch(answers);
+
+    renderAt("/seasons/season-1");
+    const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 0 of 14 used");
+    const refreshes = holdAnswers((url) => url.includes("/weekly-submission"));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(refreshes).toHaveLength(2));
+    const [older, newer] = refreshes;
+
+    // Meanwhile the player saved 3 cards in another browser: only the newer refresh saw them.
+    await newer.land(jsonResponse(weeklyAddStatusWith({ submitted_cards: 3, open_weeks: [], locked_weeks: [] })));
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 3 of 14 used");
+    await older.land(jsonResponse(weeklyAddStatusWith({ submitted_cards: 0, open_weeks: [], locked_weeks: [] })));
+
+    await waitForWeeklyAddUsed(weeklyAdd, "This week 3 of 14 used");
+    expect(refreshes).toHaveLength(2);
   });
 
   it("keeps an open Weekly Add's week and unsaved picks when the page regains focus (#704)", async () => {

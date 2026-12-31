@@ -4,11 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { useNavigate } from "react-router-dom";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
 import { MemoryDataRouter } from "../dataRouter";
+import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 import { AppRoutes } from "../../src/routes/AppRoutes";
 import { ToastNotification } from "../../src/components/ToastNotification";
 
 import {
   normalizedAppStyles,
+  profileDeckListEnvelope,
   vaultRouteFetch,
   renderVaultRoute,
   renderSeasonVaultRoute,
@@ -615,6 +618,54 @@ describe("Vault navigation and home", () => {
     expect(createdDeckPanel.textContent).toContain("0 cards");
     expect(screen.getByText("Empty deck")).toBeTruthy();
   }, 20000);
+
+  // #951: a Create deck whose answer is lost still made the deck, so the retry must find it, not make a second one.
+  // #972: the retry makes a second deck of that name.
+  it("finds the deck a first Create deck made when its answer was lost (#972: the retry makes a second deck)", async () => {
+    const server = vaultRouteFetch();
+    // What the server holds: each create that reached it, listed back.
+    const made: unknown[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const isDeckList = requestUrl(input).pathname.endsWith("/profile/me/decks");
+      if (isDeckList && init?.method === "POST") {
+        const answer = await server(input, init);
+        made.push(((await answer.clone().json()) as { deck: unknown }).deck);
+        return answer;
+      }
+      return isDeckList && (init?.method ?? "GET") === "GET"
+        ? jsonResponse(profileDeckListEnvelope(made))
+        : server(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    // Only the first create is held: the retry reaches the server and its answer lands.
+    const lost = holdAnswers((url, init) => url.endsWith("/profile/me/decks") && init?.method === "POST" && lost.length === 0);
+
+    await openPaneModule(user, "right", "Decks");
+    await user.click(screen.getByRole("button", { name: /^New (season )?deck$/i }));
+    await user.type(screen.getByLabelText("Deck name"), "Week Two Aggro");
+    await user.selectOptions(screen.getByLabelText("Deck size"), "60");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Create deck");
+    await waitFor(() => expect(lost).toHaveLength(1));
+    await lost[0].lose();
+    expect(made).toHaveLength(1);
+    expect(await within(await findStepDialog("Create deck")).findByRole("alert")).toBeTruthy();
+
+    await confirmStep(user, "Create deck");
+    expect(await screen.findByRole("region", { name: "Week Two Aggro" })).toBeTruthy();
+    await knownFailure(
+      "#972",
+      () => {
+        if (made.length === 2) {
+          throw new Error("#972: the retry made a second deck");
+        }
+        expect(made.length, "deck creations").toBe(1);
+      },
+      /#972: the retry made a second deck/
+    );
+  });
 });
 
 describe("Leaving the Vault with unsaved changes (#361)", () => {

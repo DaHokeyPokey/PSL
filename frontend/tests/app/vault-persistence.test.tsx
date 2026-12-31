@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { useNavigate } from "react-router-dom";
 import { MemoryDataRouter } from "../dataRouter";
 import { confirmStep, findLeaveDialog, findStepDialog } from "../confirmStep";
+import { holdAnswers } from "../heldAnswers";
+import { knownFailure } from "../knownFailure";
 
 import {
   SearchCardFixture,
@@ -5082,6 +5084,55 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
       "DELETE /api/v1/seasons/season-1/decks/season-deck-copy",
       "POST /api/v1/seasons/season-1/decks"
     ]);
+  });
+
+  // #951: a season deck's Create deck whose answer is lost still made the deck, so the retry must find it, not make a
+  // second one. #972: the retry makes a second season deck of that name.
+  it("finds the season deck a first Create deck made when its answer was lost (#972: the retry makes a second deck)", async () => {
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    // What the server holds: deck X and each create that reached it, listed back.
+    const made: unknown[] = [];
+    const seasonFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = requestUrl(input).pathname;
+      if (path.endsWith("/seasons/season-1/decks") && init?.method === "POST") {
+        const answer = await seasonFetch(input, init);
+        made.push(((await answer.clone().json()) as { deck: unknown }).deck);
+        return answer;
+      }
+      return path.endsWith("/seasons/season-1/decks/user-1") && (init?.method ?? "GET") === "GET"
+        ? jsonResponse({ decks: [seasonDeckSummary(1), ...made] })
+        : seasonFetch(input, init);
+    }) as typeof fetch;
+    const library = await openVaultSeasonModule(user, "right", "Season Decks");
+    await within(library).findByRole("button", { name: /^Deck X.*cards/ });
+    // Only the first create is held: the retry reaches the server and its answer lands.
+    const lost = holdAnswers(
+      (url, init) => url.endsWith("/seasons/season-1/decks") && init?.method === "POST" && lost.length === 0
+    );
+
+    await user.click(within(library).getByRole("button", { name: /^New (season )?deck$/i }));
+    const createDialog = screen.getByRole("dialog", { name: "Create Deck" });
+    await user.type(within(createDialog).getByLabelText("Deck name"), "Deck Z");
+    await user.click(within(createDialog).getByRole("button", { name: "Save" }));
+    await confirmStep(user, "Create deck");
+    await waitFor(() => expect(lost).toHaveLength(1));
+    await lost[0].lose();
+    expect(made).toHaveLength(1);
+    expect(await within(await findStepDialog("Create deck")).findByRole("alert")).toBeTruthy();
+
+    await confirmStep(user, "Create deck");
+    expect(await screen.findByRole("region", { name: "Deck Z" })).toBeTruthy();
+    await knownFailure(
+      "#972",
+      () => {
+        if (made.length === 2) {
+          throw new Error("#972: the retry made a second deck");
+        }
+        expect(made.length, "deck creations").toBe(1);
+      },
+      /#972: the retry made a second deck/
+    );
   });
 
   // The modules keep the season they opened with (#471), which may be archived since: its own read says (#914).

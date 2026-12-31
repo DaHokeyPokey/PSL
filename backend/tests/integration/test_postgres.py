@@ -122,7 +122,7 @@ from app.modules.vault.models import (
     SeasonCardPoolEntry,
     SeasonCardPoolWeeklyIntakeEntry,
 )
-from tests.support.season_api_fixtures import _season_deck
+from tests.support.season_api_fixtures import _season_deck, _verified_context
 
 pytestmark = pytest.mark.integration
 
@@ -3630,7 +3630,9 @@ def _window_settings(first_day: date) -> dict[str, Any]:
 # one), the window stored for that season before and after the save, and the save itself.
 
 
-async def _create_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
+async def _create_save(
+    sessionmaker: Any, first_day: date, *, name: str | None = None
+) -> SimpleNamespace:
     commissioner_id = uuid4()
     async with sessionmaker.begin() as session:
         await _insert_players(session, commissioner_id)
@@ -3639,7 +3641,7 @@ async def _create_save(sessionmaker: Any, first_day: date) -> SimpleNamespace:
         await season_services.create_season(
             session,
             actor_user_id=commissioner_id,
-            name=f"Integration Created {commissioner_id.hex[:12]}",
+            name=name or f"Integration Created {commissioner_id.hex[:12]}",
             **_window_settings(first_day),
         )
 
@@ -3977,6 +3979,224 @@ def test_a_season_save_sees_the_dates_the_save_before_it_reserved_in_postgres(
             kept - {None},
             True,
         )
+
+    integration_loop.run_until_complete(race())
+
+
+class _KnownDeviation(Exception):
+    """A race reached the wrong end state its issue documents: the only failure its xfail takes.
+    Any other error, or a race that never overlapped, fails the test for real."""
+
+
+def _one_name_end_state(results: list[Any], named: int, waited: bool) -> None:
+    """#913's check of the two creates' results and the seasons stored with their one name."""
+    for result in results:
+        if (
+            isinstance(result, BaseException)
+            and getattr(result, "code", None) != "season_name_not_unique"
+        ):
+            raise result
+    if not waited:
+        pytest.fail("The second create never waited on the first: the race didn't overlap.")
+    if results == [None, None] and named == 2:
+        raise _KnownDeviation("#913: both creates stored the one name")
+    assert ([getattr(result, "code", result) for result in results], named) == (
+        [None, "season_name_not_unique"],
+        1,
+    )
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.xfail(
+    strict=True,
+    raises=_KnownDeviation,
+    reason="#913: two seasons created at once can both take one name",
+)
+def test_two_seasons_created_at_once_with_one_name_store_one_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two commissioners create a season with one name at once (#913). The second waits on the
+    window lock the paused first holds; their windows are apart, so only the name can refuse it."""
+    sessionmaker = db_session.get_sessionmaker()
+    first_day = date(2121, 6, 1)  # a year of its own: the seasons in this module share a database
+    name = f"Integration One Name {uuid4().hex[:12]}"
+    pause = _pause_the_first_save(monkeypatch)
+
+    async def race() -> None:
+        first = await _create_save(sessionmaker, first_day, name=name)
+        second = await _create_save(
+            sessionmaker, first_day + timedelta(days=_RESERVED_DAYS), name=name
+        )
+
+        async def create(save: SimpleNamespace) -> None:
+            async with sessionmaker() as session:
+                await save.save(session)
+
+        tasks = [asyncio.create_task(create(first))]
+        paused = asyncio.create_task(pause.reached.wait())
+        try:
+            await asyncio.wait(
+                {tasks[0], paused}, timeout=_RACE_TIMEOUT, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not paused.done():
+                if tasks[0].done():
+                    # Raises the first create's own error, which refused it before the pause.
+                    tasks[0].result()
+                pytest.fail("The first create never paused with the window lock held.")
+            tasks.append(asyncio.create_task(create(second)))
+            waited = await asyncio.wait_for(
+                _waits_on(sessionmaker, pause.pid, tasks[1]), timeout=_RACE_TIMEOUT
+            )
+            pause.resume.set()
+            results = await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True), timeout=_RACE_TIMEOUT
+            )
+        except BaseException:
+            # Ends both creates before the error leaves, so no task, session or lock outlives the
+            # race on the module's shared loop.
+            pause.resume.set()
+            for task in (*tasks, paused):
+                task.cancel()
+            await asyncio.gather(*tasks, paused, return_exceptions=True)
+            raise
+
+        async with sessionmaker() as session:
+            named = await session.scalar(
+                select(func.count()).select_from(Season).where(Season.name == name)
+            )
+        _one_name_end_state(results, named or 0, waited)
+
+    integration_loop.run_until_complete(race())
+
+
+class _SlowInviteEmail:
+    """An email service that answers an invite only once released."""
+
+    def __init__(self) -> None:
+        self.sending, self.release = asyncio.Event(), asyncio.Event()
+
+    async def send_account_action_email(self, preview: Any) -> None:
+        raise AssertionError("This test sends no account email.")
+
+    async def send_season_invite_email(self, preview: Any) -> None:
+        self.sending.set()
+        await self.release.wait()
+
+
+async def _blocking_pids(sessionmaker: Any, pid: int) -> list[int]:
+    """The connections the one with this backend pid waits on."""
+    async with sessionmaker() as observer:
+        blockers = await observer.scalar(text("SELECT pg_blocking_pids(:pid)"), {"pid": pid})
+        return list(blockers or [])
+
+
+@pytest.mark.usefixtures("postgres_engine")
+@pytest.mark.xfail(
+    strict=True,
+    raises=_KnownDeviation,
+    reason="#912: an invite send holds the season row lock while it waits for the email service",
+)
+def test_a_slow_invite_email_holds_up_no_other_season_write_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commissioner sends an invite and the email service is slow (#912): a rules save to the
+    same season, sent while the email waits, saves at once instead of waiting on the invite."""
+    sessionmaker = db_session.get_sessionmaker()
+    email = _SlowInviteEmail()
+    monkeypatch.setitem(app.dependency_overrides, auth_dependencies.get_email_sender, lambda: email)
+
+    async def race() -> None:
+        draft = await _seed_draft_season(sessionmaker)
+        invitee_id = uuid4()
+        async with sessionmaker.begin() as session:
+            await _insert_players(session, invitee_id)
+        # A year of its own, though neither write checks the dates.
+        await _store_window(sessionmaker, draft.season_id, date(2122, 6, 1))
+        async with sessionmaker() as session:
+            commissioner = await session.get(User, draft.commissioner_id)
+        context = _verified_context(user=commissioner, permissions=("season_invites.write",))
+        monkeypatch.setitem(
+            app.dependency_overrides, auth_dependencies.require_verified_user, lambda: context
+        )
+        # Each write's backend pid, so only the rules save waiting on the invite's own connection
+        # counts as #912.
+        invite_pids: list[int] = []
+        rules_pids: list[int] = []
+
+        async def invite_session() -> AsyncIterator[AsyncSession]:
+            async with sessionmaker() as session:
+                invite_pids.append(await session.scalar(text("SELECT pg_backend_pid()")))
+                yield session
+
+        monkeypatch.setitem(app.dependency_overrides, db_session.get_db_session, invite_session)
+
+        async def send_invite() -> httpx.Response:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                return await client.post(
+                    f"/api/v1/seasons/{draft.season_id}/invites",
+                    json={"invitee_user_id": str(invitee_id)},
+                )
+
+        async def save_rules() -> Any:
+            async with sessionmaker() as session:
+                rules_pids.append(await session.scalar(text("SELECT pg_backend_pid()")))
+                return await season_services.save_season_rules(
+                    session,
+                    season_id=draft.season_id,
+                    actor_user_id=draft.commissioner_id,
+                    actor_is_admin=False,
+                    rules_text="Bring sleeves.",
+                )
+
+        invite = asyncio.create_task(send_invite())
+        sending = asyncio.create_task(email.sending.wait())
+        tasks: list[asyncio.Task[Any]] = [invite, sending]
+        try:
+            await asyncio.wait(
+                {invite, sending}, timeout=_RACE_TIMEOUT, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not sending.done():
+                if invite.done():
+                    pytest.fail(f"The invite answered before its email: {invite.result().text}")
+                pytest.fail("The invite never reached its email.")
+            rules = asyncio.create_task(save_rules())
+            tasks.append(rules)
+            blockers: list[int] = []
+            waited_on_the_invite = False
+            for _ in range(200):
+                if rules.done():
+                    break
+                if rules_pids:
+                    blockers = await _blocking_pids(sessionmaker, rules_pids[0])
+                    if set(blockers) & set(invite_pids):
+                        waited_on_the_invite = True
+                        break
+                await asyncio.sleep(0.05)
+            else:
+                pytest.fail(
+                    f"The rules save neither finished nor waited on the invite {invite_pids}; "
+                    f"it waited on {blockers}."
+                )
+            email.release.set()
+            response = await asyncio.wait_for(invite, timeout=_RACE_TIMEOUT)
+            saved = await asyncio.wait_for(rules, timeout=_RACE_TIMEOUT)
+        except BaseException:
+            # Ends the invite and the save before the error leaves, so no task, session or lock
+            # outlives the race on the module's shared loop.
+            email.release.set()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        assert response.status_code == 201, response.text
+        assert saved is not None and saved.rules_text == "Bring sleeves."
+        if waited_on_the_invite:
+            raise _KnownDeviation("#912: the rules save waited on the invite while its email was out")
 
     integration_loop.run_until_complete(race())
 

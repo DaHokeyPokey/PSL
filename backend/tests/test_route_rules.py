@@ -23,6 +23,9 @@ worked out with the app's own helpers.
   what the season's commissioner with the Commissioner keys still reads of them (#902);
   EXPORT_KEYS checks each key a season deck export needs.
 - PUBLISHED_FIELDS: a settings save can't empty a field publishing needs (AID-930).
+- STALE_SAVES: a page saves from what it loaded after another save landed: 409, nothing written
+  (#909, #951). VERSIONED_SAVES names each route whose body or query carries a version, as the
+  walk finds them; the saves of shared data with no version yet are marked rows.
 
 A row that fails on today's code is a strict expected failure naming its issue and the wrong
 answer it gives today (`fails(..., today=...)`). Its xfail takes only that answer
@@ -34,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -46,6 +50,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -104,6 +109,7 @@ from tests.test_card_pool_api import (
     _card_record,
     _participant,
     _pool_entry,
+    _StoringSQLiteSession,
 )
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -873,6 +879,7 @@ _ENTRY_VERSION = _T0.isoformat()  # the entered result's updated_at
 # The season runs Jun 1 - Aug 31 and its playoffs Sep 7 - 14 (`_season`).
 _BEFORE_THE_SEASON = datetime(2026, 5, 20, 16, 0, tzinfo=UTC)
 _MID_SEASON = datetime(2026, 6, 20, 16, 0, tzinfo=UTC)  # A's Pre-Week 1 is locked
+_IN_WEEK_ONE = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)  # A's entry is still open to answers
 _AFTER_THE_SEASON = datetime(2026, 10, 1, 16, 0, tzinfo=UTC)  # a season archives after this
 # The RBAC tables: a manager notice reads each commissioner seat holder's keys (#902).
 _MODELS = (
@@ -1095,6 +1102,8 @@ def _world(
         card_id=str(card.id),
         match=match,
         entered=entered,
+        # Held, so later reads find them loaded: SQLite reads their times back naive (#951).
+        entered_rows=rows,
         bracket=bracket,
         invite=invite,
         notification=notification,
@@ -1744,3 +1753,377 @@ def test_a_settings_save_sends_back_the_version_the_api_gave(
     # The page keeps the version its save answered, so its next save goes through.
     save(saved, deck_minimum_size=42)
     assert world.season.deck_minimum_size == 42
+
+
+# --- Rule: a save from an old copy writes nothing (#951) -------------------------------------
+
+# Each write route whose body or query carries the version of the copy it saves, and that field.
+VERSIONED_SAVES: dict[str, list[str]] = {
+    "save_profile_vault": ["vault_version"],
+    "save_profile_deck_cards": ["version"],
+    "save_season_deck_cards": ["version"],
+    "upsert_weekly_submission": ["version"],
+    "edit_match_result": ["entry_version"],
+    "withdraw_match_result": ["entry_version"],
+    "confirm_match_result": ["entry_version"],
+    "dispute_match_result": ["entry_version"],
+    "update_season_settings": ["settings_version"],
+}
+_NOTHING_WRITTEN = "nothing written"
+_WRITTEN = "written over the newer save"
+_CHANGED = "changed something else"
+
+
+def _version_fields(route: APIRoute) -> list[str]:
+    names = [param.name for param in route.dependant.query_params]
+    for param in route.dependant.body_params:
+        names += list(getattr(param.field_info.annotation, "model_fields", {}))
+    return sorted(name for name in names if "version" in name)
+
+
+@dataclass(frozen=True)
+class StaleSave:
+    """A page loads a copy (`load` returns what it keeps), another tab, device or player saves
+    first (`other`), then the page saves from what it loaded (`old`). `refusal` is the old
+    copy's 409 code, or a marked row for a save with no version yet. `audited` is the action of
+    the FAILED audit row the refusal records, its only write. A marked row's `saved_old_copy`
+    says whether the store now holds the old copy's value: only then is a write its issue's."""
+
+    load: Callable[[SimpleNamespace], Any]
+    other: Callable[[SimpleNamespace, Any], httpx.Response]
+    old: Callable[[SimpleNamespace, Any], httpx.Response]
+    refusal: str | Fails
+    audited: str | None = None
+    status: SeasonStatus = SeasonStatus.ACTIVE
+    now: datetime = _IN_WEEK_ONE
+    schedule_published: bool = True
+    saved_old_copy: Callable[[SimpleNamespace], bool] | None = None
+
+
+def _keys(actor: str) -> frozenset[str]:
+    return _COMMISSIONER_KEYS if actor == "boss" else _MEMBER_KEYS
+
+
+def _read(world: SimpleNamespace, actor: str, path: str, **query: str) -> Any:
+    response = _send_as(world, actor, _keys(actor), "GET", f"{_API}{path}", query=query or None)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _write(
+    world: SimpleNamespace,
+    actor: str,
+    method: str,
+    path: str,
+    body: object = None,
+    query: Mapping[str, str] | None = None,
+) -> httpx.Response:
+    return _send_as(world, actor, _keys(actor), method, f"{_API}{path}", body=body, query=query)
+
+
+def _save(
+    world: SimpleNamespace,
+    name: str,
+    body: object = None,
+    query: Mapping[str, str] | None = None,
+) -> httpx.Response:
+    """Sends the season write REQUESTS[name] names, by its actor, with this body or query."""
+    request = REQUESTS[name]
+    url = _season_url(world, name)
+    return _send_as(
+        world,
+        request.actor,
+        _keys(request.actor),
+        _method(_ROUTES[name]),
+        url,
+        body=body,
+        query=query,
+    )
+
+
+def _vault_save(world: SimpleNamespace, version: str, copies: int) -> httpx.Response:
+    item = {"card_printing_id": world.card_id, "personal_quantity": copies}
+    return _write(
+        world, "a", "PUT", "/profile/me/vault", {"items": [item], "vault_version": version}
+    )
+
+
+def _profile_deck(world: SimpleNamespace) -> tuple[str, str]:
+    """A's new profile deck, as its page loads it: its id and version."""
+    created = _write(
+        world,
+        "a",
+        "POST",
+        "/profile/me/decks",
+        {"name": "Profile Deck", "minimum_legal_card_count": 40},
+    )
+    assert created.status_code == 201, created.text
+    deck_id = created.json()["deck"]["id"]
+    return deck_id, _read(world, "a", f"/profile/me/decks/{deck_id}")["deck"]["version"]
+
+
+def _profile_deck_save(
+    world: SimpleNamespace, loaded: tuple[str, str], copies: int
+) -> httpx.Response:
+    deck_id, version = loaded
+    body = {"cards": [{"card_printing_id": world.card_id}] * copies, "version": version}
+    return _write(world, "a", "PUT", f"/profile/me/decks/{deck_id}/cards", body)
+
+
+def _season_deck_version(world: SimpleNamespace) -> str:
+    path = f"/seasons/{world.season.id}/decks/{world.users['a'].id}/{world.deck.id}"
+    return str(_read(world, "a", path)["deck"]["version"])
+
+
+def _season_deck_save(world: SimpleNamespace, version: str, copies: int) -> httpx.Response:
+    body = {"cards": [{"card_printing_id": world.card_id}] * copies, "version": version}
+    return _save(world, "save_season_deck_cards", body)
+
+
+def _weekly_add_version(world: SimpleNamespace) -> str:
+    path = f"/seasons/{world.season.id}/card-pool/weekly-submission"
+    return str(_read(world, "a", path, week_number="2")["submission"]["version"])
+
+
+def _weekly_add_save(world: SimpleNamespace, version: str, copies: int) -> httpx.Response:
+    item = {"card_printing_id": world.card_id, "quantity": copies}
+    return _save(
+        world, "upsert_weekly_submission", {"items": [item], "week_number": 2, "version": version}
+    )
+
+
+def _loaded_entry(actor: str) -> Callable[[SimpleNamespace], dict[str, Any]]:
+    """A's entry as the match page shows it to `actor`: its id and its version, `updated_at`."""
+
+    def load(world: SimpleNamespace) -> dict[str, Any]:
+        path = f"/seasons/{world.season.id}/matches/{world.entered.id}/result"
+        [entry] = _read(world, actor, path)["result"]["submissions"]
+        assert (entry["player_one_game_wins"], entry["player_two_game_wins"]) == (2, 1)
+        return dict(entry)
+
+    return load
+
+
+def _a_edits(world: SimpleNamespace, entry: dict[str, Any]) -> httpx.Response:
+    """A's other tab changes the entry from 2-1 to 2-0."""
+    return _save(
+        world, "edit_match_result", {**_a_wins(world), "entry_version": entry["updated_at"]}
+    )
+
+
+def _settings_page(world: SimpleNamespace) -> dict[str, object]:
+    """The settings form as the page holds it: the version it loaded, one field changed."""
+    version = _read(world, "boss", f"/seasons/{world.season.id}")["season"]["settings_version"]
+    return {**_settings(world, max_copies_per_card=4), "settings_version": version}
+
+
+def _pool_save(world: SimpleNamespace, copies: int) -> httpx.Response:
+    return _save(
+        world, "update_card_pool_entry", {**_a_card(world), "finish": "nonfoil", "quantity": copies}
+    )
+
+
+def _nothing_to_load(world: SimpleNamespace) -> None:
+    return None
+
+
+def _settled_with_as_edit(world: SimpleNamespace) -> bool:
+    """#916's write: the pick settled the match with A's new 2-0, not the 2-1 it was shown."""
+    path = f"/seasons/{world.season.id}/matches/{world.entered.id}/result"
+    result = _read(world, "boss", path)["result"]
+    settled = (result["status"], result["player_one_game_wins"], result["player_two_game_wins"])
+    return settled == ("confirmed", 2, 0)
+
+
+def _stored_rules(world: SimpleNamespace) -> str:
+    return str(_read(world, "boss", f"/seasons/{world.season.id}")["season"]["rules_text"])
+
+
+def _pool_copies(world: SimpleNamespace) -> int:
+    path = f"/seasons/{world.season.id}/card-pools/{world.ids['a']}"
+    items = _read(world, "boss", path)["pool"]["items"]
+    [copies] = [item["quantity"] for item in items if item["card"]["id"] == str(world.card_id)]
+    return int(copies)
+
+
+STALE_SAVES: dict[str, StaleSave] = {
+    "save_profile_vault": StaleSave(
+        lambda world: _read(world, "a", "/profile/me/vault")["vault"]["vault_version"],
+        lambda world, version: _vault_save(world, version, copies=1),
+        lambda world, version: _vault_save(world, version, copies=4),
+        "profile_vault_stale",
+        audited="user.profile_vault_save",
+    ),
+    "save_profile_deck_cards": StaleSave(
+        _profile_deck,
+        lambda world, loaded: _profile_deck_save(world, loaded, copies=1),
+        lambda world, loaded: _profile_deck_save(world, loaded, copies=2),
+        "profile_deck_stale",
+        audited="deck.save",
+    ),
+    "save_season_deck_cards": StaleSave(
+        _season_deck_version,
+        lambda world, version: _season_deck_save(world, version, copies=1),
+        lambda world, version: _season_deck_save(world, version, copies=2),
+        "season_deck_stale",
+        audited="deck.save",
+    ),
+    # A's reopened week 2.
+    "upsert_weekly_submission": StaleSave(
+        _weekly_add_version,
+        lambda world, version: _weekly_add_save(world, version, copies=1),
+        lambda world, version: _weekly_add_save(world, version, copies=2),
+        "weekly_submission_stale",
+    ),
+    # The entry's other answers: A's older tab edits or withdraws it, B confirms or disputes it.
+    "edit_match_result": StaleSave(
+        _loaded_entry("a"),
+        _a_edits,
+        lambda world, entry: _save(
+            world,
+            "edit_match_result",
+            {
+                "winner_user_id": world.ids["b"],
+                "player_one_game_wins": 1,
+                "player_two_game_wins": 2,
+                "entry_version": entry["updated_at"],
+            },
+        ),
+        "result_entry_changed",
+    ),
+    "withdraw_match_result": StaleSave(
+        _loaded_entry("a"),
+        _a_edits,
+        lambda world, entry: _save(
+            world, "withdraw_match_result", query={"entry_version": entry["updated_at"]}
+        ),
+        "result_entry_changed",
+    ),
+    "confirm_match_result": StaleSave(
+        _loaded_entry("b"),
+        _a_edits,
+        lambda world, entry: _save(
+            world, "confirm_match_result", {"entry_version": entry["updated_at"]}
+        ),
+        "result_entry_changed",
+    ),
+    "dispute_match_result": StaleSave(
+        _loaded_entry("b"),
+        _a_edits,
+        lambda world, entry: _save(
+            world, "dispute_match_result", {"entry_version": entry["updated_at"]}
+        ),
+        "result_entry_changed",
+    ),
+    # The commissioner picks the entry as they loaded it, 2-1.
+    "resolve_match_result": StaleSave(
+        _loaded_entry("boss"),
+        _a_edits,
+        lambda world, entry: _save(world, "resolve_match_result", {"submission_id": entry["id"]}),
+        fails(
+            "#916: the pick carries no entry version, so it settles the entry A just changed",
+            (409, _NOTHING_WRITTEN),
+            today=(200, _WRITTEN),
+        ),
+        saved_old_copy=_settled_with_as_edit,
+    ),
+    # Before the season, so its dates and sets are not locked yet.
+    "update_season_settings": StaleSave(
+        _settings_page,
+        lambda world, page: _save(
+            world,
+            "update_season_settings",
+            {
+                **_settings(world, deck_minimum_size=60),
+                "settings_version": page["settings_version"],
+            },
+        ),
+        lambda world, page: _save(world, "update_season_settings", page),
+        "season_settings_stale",
+        status=SeasonStatus.SCHEDULED,
+        now=_BEFORE_THE_SEASON,
+        schedule_published=False,
+    ),
+    "update_season_rules": StaleSave(
+        _nothing_to_load,
+        lambda world, _: _save(world, "update_season_rules", {"rules_text": "Bring dice."}),
+        lambda world, _: _save(world, "update_season_rules", {"rules_text": "Bring a playmat."}),
+        fails(
+            "#969: the rules save takes no version",
+            (409, _NOTHING_WRITTEN),
+            today=(200, _WRITTEN),
+        ),
+        saved_old_copy=lambda world: _stored_rules(world) == "Bring a playmat.",
+    ),
+    # The commissioner's page loaded A's 2 copies; another tab sets 3, then the page takes one out.
+    "update_card_pool_entry": StaleSave(
+        _nothing_to_load,
+        lambda world, _: _pool_save(world, copies=3),
+        lambda world, _: _pool_save(world, copies=1),
+        fails(
+            "#970: the pool entry quantity save takes no version",
+            (409, _NOTHING_WRITTEN),
+            today=(200, _WRITTEN),
+        ),
+        saved_old_copy=lambda world: _pool_copies(world) == 1,
+    ),
+}
+
+
+def _stored_rows(world: SimpleNamespace) -> dict[str, list[str]]:
+    """Every stored row but the audit log's, by table: the saved copy and its notices."""
+    tables = (model.__table__.name for model in _MODELS if model is not AuditLog)
+    return {
+        table: sorted(
+            repr(tuple(row)) for row in world.db.session.execute(text(f'SELECT * FROM "{table}"'))
+        )
+        for table in tables
+    }
+
+
+def _audit_rows(world: SimpleNamespace) -> list[tuple[str, str, object]]:
+    rows = world.db.session.execute(text("SELECT action, outcome, metadata_json FROM audit_logs"))
+    return sorted(
+        (action, outcome, json.loads(meta).get("reason")) for action, outcome, meta in rows
+    )
+
+
+def test_every_save_that_sends_a_version_has_a_stale_save_row() -> None:
+    walked = {name: fields for name, route in _ROUTES.items() if (fields := _version_fields(route))}
+
+    assert walked == VERSIONED_SAVES
+    marked = {name for name, row in STALE_SAVES.items() if isinstance(row.refusal, Fails)}
+    assert set(STALE_SAVES) - marked == set(VERSIONED_SAVES)
+    assert marked == {"resolve_match_result", "update_season_rules", "update_card_pool_entry"}
+
+
+@pytest.mark.parametrize(
+    ("name", "row", "refusal"),
+    [_param(name, row, row.refusal) for name, row in STALE_SAVES.items()],
+)
+def test_a_save_from_an_old_copy_is_refused_and_writes_nothing(
+    name: str, row: StaleSave, refusal: str | Fails, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _freeze_clock(monkeypatch, row.now)
+    world = _world(row.status, schedule_published=row.schedule_published)
+    # Stores what the services add, so a later save reads it and the tables show every write.
+    world.db = _StoringSQLiteSession(world.db.session)
+    loaded = row.load(world)
+    other = row.other(world, loaded)
+    assert other.is_success, other.text
+    stored, audits = _stored_rows(world), _audit_rows(world)
+
+    stale = row.old(world, loaded)
+
+    if _stored_rows(world) == stored:
+        written = _NOTHING_WRITTEN
+    else:
+        # Read once the tables are compared, so the read's own writes count for nothing.
+        written = _WRITTEN if row.saved_old_copy and row.saved_old_copy(world) else _CHANGED
+    seen = (stale.status_code, written)
+    if isinstance(refusal, Fails):
+        assert seen == _expected(refusal, seen), stale.text
+        return
+    assert (_answer(stale), seen[1]) == (Answer(409, refusal), _NOTHING_WRITTEN), stale.text
+    refused = [(row.audited, "failed", refusal)] if row.audited else []
+    assert _audit_rows(world) == sorted([*audits, *refused])
