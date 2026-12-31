@@ -43,6 +43,7 @@ from tests.support.season_api_fixtures import (
     PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
     SEASON_WINDOW_LOCK_SQL,
 )
+from tests.support.season_api_fixtures import FakeExecuteResult as LenientExecuteResult
 from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
 
 
@@ -893,6 +894,8 @@ def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> 
             [season],
             [participant],
             [set_record],
+            # No pending invites to expire.
+            [],
             [participant],
             [],
             [],
@@ -921,6 +924,65 @@ def test_archive_marks_completed_season_and_records_snapshot_hook_metadata() -> 
     assert audit_logs[0].metadata_json["snapshot_hooks"] == ["regular_season", "playoffs"]
     assert db.commit_count == 1
     assert db.rollback_count == 0
+
+
+class InviteReadsSession(LenientSeasonSession):
+    """Answers each read of the season's invites with `invites`; every other query stays in
+    queue order."""
+
+    def __init__(self, execute_results: list[list[object]], *, invites: list[SeasonInvite]) -> None:
+        super().__init__(execute_results=execute_results)
+        self.invites = invites
+
+    async def execute(self, statement: object) -> LenientExecuteResult:
+        if "FROM season_invites" in str(statement):
+            return LenientExecuteResult(list(self.invites))
+        return await super().execute(statement)
+
+
+def _pending_invite(season: Season) -> SeasonInvite:
+    now = datetime.now(UTC)
+    return SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=uuid.uuid4(),
+        invited_by_user_id=season.created_by_user_id,
+        token_hash=f"sha256:{uuid.uuid4()}",
+        status=SeasonInviteStatus.PENDING,
+        # Inside its 7 days: only the season closing joining ends it.
+        expires_at=now + timedelta(days=3),
+        sent_at=now,
+    )
+
+
+def test_archiving_a_season_expires_its_pending_invites() -> None:
+    actor_user_id = uuid.uuid4()
+    set_record = _set_record()
+    season = _season(
+        actor_user_id,
+        set_record.id,
+        status=SeasonStatus.COMPLETED,
+        season_start_date=date(2025, 1, 4),
+        season_end_date=date(2025, 3, 29),
+        playoff_start_date=date(2025, 4, 5),
+        playoff_end_date=date(2025, 4, 13),
+    )
+    participant = _participant(season.id, actor_user_id)
+    invite = _pending_invite(season)
+    db = InviteReadsSession([[season], [participant], [set_record]], invites=[invite])
+
+    asyncio.run(
+        season_lifecycle.archive_season(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=False,
+        )
+    )
+
+    # Kept as history in the archive's own commit (#953).
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert db.commit_count == 1
 
 
 @pytest.mark.parametrize(
@@ -1907,6 +1969,36 @@ def test_finish_catch_up_ends_it_and_audits(actor: str) -> None:
         ("season.catch_up_finish", actor_user_id, season.id)
     ]
     assert audit_logs[0].request_id == "request-finish"
+    assert db.commit_count == 1
+
+
+@pytest.mark.parametrize(
+    ("weeks_ago", "status"),
+    [
+        # Past its first week: finishing catch-up closes joining, so the invite ends (#953).
+        (3, SeasonInviteStatus.EXPIRED),
+        # Still in its first week: joining stays open, and so does the invite.
+        (0, SeasonInviteStatus.PENDING),
+    ],
+)
+def test_finishing_catch_up_expires_the_invites_once_joining_closes(
+    weeks_ago: int, status: SeasonInviteStatus
+) -> None:
+    season = _catch_up_season(weeks_ago=weeks_ago)
+    actor_user_id = season.created_by_user_id
+    invite = _pending_invite(season)
+    db = InviteReadsSession([[season], [_participant(season.id, actor_user_id)]], invites=[invite])
+
+    asyncio.run(
+        season_services.finish_catch_up(
+            db,
+            season_id=season.id,
+            actor_user_id=actor_user_id,
+            actor_is_admin=False,
+        )
+    )
+
+    assert invite.status is status
     assert db.commit_count == 1
 
 

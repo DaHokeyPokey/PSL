@@ -370,6 +370,24 @@ function outcomeCard(view: InviteView, signOut: () => void): ReactNode {
     return null;
   }
   const { season } = invite;
+  // An invite ends when its season stops taking players, so that is the reason even once it is stored expired
+  // (#953); "expired on" is left for an invite whose own 7 days ran out.
+  if (!season.joiningOpen && (invite.status === "pending" || invite.status === "expired")) {
+    return (
+      <AuthResultCard pageTitled
+        icon={Lock}
+        message={
+          <>
+            Season participation is closed: <b>{season.name}</b> has started or its schedule is out.
+          </>
+        }
+        title="Joining is closed"
+        tone="warn"
+      >
+        {goHome}
+      </AuthResultCard>
+    );
+  }
   switch (invite.status) {
     case "accepted":
       return (
@@ -405,22 +423,6 @@ function outcomeCard(view: InviteView, signOut: () => void): ReactNode {
           {goHome}
         </AuthResultCard>
       );
-  }
-  if (!season.joiningOpen) {
-    return (
-      <AuthResultCard pageTitled
-        icon={Lock}
-        message={
-          <>
-            Season participation is closed: <b>{season.name}</b> has started or its schedule is out.
-          </>
-        }
-        title="Joining is closed"
-        tone="warn"
-      >
-        {goHome}
-      </AuthResultCard>
-    );
   }
   return (
     <AuthResultCard pageTitled

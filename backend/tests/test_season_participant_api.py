@@ -838,42 +838,308 @@ def _send_invite(
     )
 
 
+def _answer_by(
+    action: str,
+    path: str,
+    db: FakeSeasonSession,
+    *,
+    invite: SeasonInvite,
+    invitee: User,
+    now: datetime | None = None,
+) -> SeasonInviteMutationResult:
+    """Accepts or declines from Profile (by id) or from the email link (by token)."""
+    if path == "by_id":
+        by_id = (
+            season_services.accept_current_user_season_invite
+            if action == "accept"
+            else season_services.decline_current_user_season_invite
+        )
+        return asyncio.run(by_id(db, actor_user_id=invitee.id, invite_id=invite.id, now=now))
+    by_token = (
+        season_services.accept_season_invite
+        if action == "accept"
+        else season_services.decline_season_invite
+    )
+    return asyncio.run(
+        by_token(db, actor_user_id=invitee.id, raw_invite_token="raw-token", now=now)
+    )
+
+
+def _answer_rows(
+    invite: SeasonInvite, season: Season, invitee: User, commissioner: User
+) -> list[list[object]]:
+    # Enough for the answer to go through: the invite, the season lock and its status re-read,
+    # the two accounts, then the commissioners told about a decline.
+    return [
+        [invite],
+        [season],
+        [SeasonInviteStatus.PENDING],
+        [invitee],
+        [commissioner],
+        [_commissioner_row(season, commissioner.id)],
+    ]
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
 @pytest.mark.parametrize("action", ["accept", "decline"])
-def test_expired_invite_is_refused_by_id(action: str) -> None:
+def test_an_invite_past_its_seven_days_is_refused_and_kept_as_expired(
+    action: str, path: str
+) -> None:
     invitee = _user(username="member")
     commissioner = _user(username="commish")
     season = _scheduled_future_season(commissioner.id)
     invite = _expired_invite(season, invitee.id, commissioner.id)
-    if action == "accept":
-        service = season_services.accept_current_user_season_invite
-        db = FakeSeasonSession(
-            execute_results=[[invite], [season], [], [], [invitee], [commissioner], []]
-        )
-    else:
-        service = season_services.decline_current_user_season_invite
-        db = FakeSeasonSession(
-            execute_results=[
-                [invite],
-                [season],
-                [SeasonInviteStatus.PENDING],
-                [invitee],
-                [commissioner],
-                [_commissioner_row(season, commissioner.id)],
-            ]
-        )
+    invite.token_hash = season_shared.season_invite_token_hash("raw-token")
+    db = FakeSeasonSession(execute_results=_answer_rows(invite, season, invitee, commissioner))
 
     with pytest.raises(season_services.InvalidSeasonInviteTokenError):
+        _answer_by(action, path, db, invite=invite, invitee=invitee, now=EXPIRED_AT)
+
+    # Kept as history (#953): the refusal stores the expiry alone and tells no one.
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert db.added == []
+    assert db.commit_count == 1
+
+
+def _season_past_its_first_week(commissioner_id: uuid.UUID) -> Season:
+    # Three weeks in with no schedule published: joining closed at the first week's cutoff.
+    start = season_shared._business_today() - timedelta(weeks=3)
+    return _season(
+        _set_record().id,
+        commissioner_id,
+        status=SeasonStatus.ACTIVE,
+        season_start_date=start,
+        season_end_date=start + timedelta(weeks=8),
+        playoff_start_date=start + timedelta(weeks=9),
+        playoff_end_date=start + timedelta(weeks=10),
+    )
+
+
+def _invite_inside_its_seven_days(
+    season: Season, invitee_id: uuid.UUID, commissioner_id: uuid.UUID
+) -> SeasonInvite:
+    invite = _expired_invite(season, invitee_id, commissioner_id)
+    invite.token_hash = season_shared.season_invite_token_hash("raw-token")
+    invite.expires_at = datetime.now(UTC) + timedelta(days=3)
+    return invite
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
+@pytest.mark.parametrize(
+    ("action", "refusal"),
+    [
+        # Accept keeps saying why (#637); decline answers as for any expired invite.
+        ("accept", season_services.SeasonParticipationWindowError),
+        ("decline", season_services.InvalidSeasonInviteTokenError),
+    ],
+)
+def test_an_invite_is_refused_and_kept_as_expired_once_joining_closes(
+    action: str, refusal: type[Exception], path: str
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _season_past_its_first_week(commissioner.id)
+    invite = _invite_inside_its_seven_days(season, invitee.id, commissioner.id)
+    db = FakeSeasonSession(execute_results=_answer_rows(invite, season, invitee, commissioner))
+
+    with pytest.raises(refusal):
+        _answer_by(action, path, db, invite=invite, invitee=invitee)
+
+    # No member, notice or audit row: the refusal stores the expiry alone.
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert db.added == []
+    assert db.commit_count == 1
+
+
+def test_a_commissioner_cannot_cancel_an_invite_once_joining_closes() -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _season_past_its_first_week(commissioner.id)
+    invite = _invite_inside_its_seven_days(season, invitee.id, commissioner.id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [_commissioner_row(season, commissioner.id)],
+            [invite],
+            [invitee],
+            [commissioner],
+        ]
+    )
+
+    with pytest.raises(season_services.SeasonInviteValidationError) as refused:
         asyncio.run(
-            service(
+            season_services.cancel_season_invite(
                 db,
-                actor_user_id=invitee.id,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
                 invite_id=invite.id,
-                now=EXPIRED_AT,
             )
         )
 
-    assert invite.status is SeasonInviteStatus.PENDING
+    # As for an invite that already expired: it is no longer pending (#953).
+    assert (refused.value.status_code, refused.value.code) == (409, "invite_not_pending")
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert (invite.canceled_at, invite.canceled_by_user_id) == (None, None)
+    assert db.added == []
+    assert db.commit_count == 1
+
+
+class SeasonLockWaitSession(FakeSeasonSession):
+    """Lets the clock run on while the season row lock is waited for; read the time from `now`."""
+
+    def __init__(
+        self,
+        execute_results: list[list[object]],
+        *,
+        before_wait: datetime,
+        after_wait: datetime,
+    ) -> None:
+        super().__init__(execute_results=execute_results)
+        self.now = before_wait
+        self.after_wait = after_wait
+
+    async def execute(self, statement: object) -> FakeExecuteResult:
+        sql = str(statement)
+        if "FROM seasons" in sql and sql.endswith("FOR UPDATE"):
+            self.now = self.after_wait
+        return await super().execute(statement)
+
+
+# The default season starts Monday 2026-06-01 with weeks from Saturday, so joining closes at the end
+# of Friday 2026-06-05 in New York: 04:00 UTC the next day.
+FIRST_WEEK_CUTOFF_AT = datetime(2026, 6, 6, 4, 0, tzinfo=UTC)
+
+
+def _invite_ending_at_the_lock(
+    ends: str, invitee: User, commissioner: User
+) -> tuple[Season, SeasonInvite, datetime]:
+    """A live invite, and the moment the lock is granted: just as its 7 days or joining end."""
+    if ends == "seven_days":
+        season = _scheduled_future_season(commissioner.id)
+        invite = _expired_invite(season, invitee.id, commissioner.id)
+        return season, invite, invite.expires_at
+    season = _season(_set_record().id, commissioner.id, status=SeasonStatus.ACTIVE)
+    invite = _expired_invite(season, invitee.id, commissioner.id)
+    invite.expires_at = FIRST_WEEK_CUTOFF_AT + timedelta(days=3)
+    return season, invite, FIRST_WEEK_CUTOFF_AT
+
+
+@pytest.mark.parametrize("ends", ["seven_days", "first_week_cutoff"])
+def test_cancel_refuses_an_invite_that_ends_while_waiting_for_the_season_lock(
+    ends: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season, invite, lock_granted_at = _invite_ending_at_the_lock(ends, invitee, commissioner)
+    db = SeasonLockWaitSession(
+        [[season], [_commissioner_row(season, commissioner.id)], [invite], [invitee], [commissioner]],
+        before_wait=lock_granted_at - timedelta(seconds=1),
+        after_wait=lock_granted_at,
+    )
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
+
+    with pytest.raises(season_services.SeasonInviteValidationError) as refused:
+        asyncio.run(
+            season_services.cancel_season_invite(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                invite_id=invite.id,
+            )
+        )
+
+    # Judged by the time the lock was granted (#953): no cancel, audit or notice, only the expiry.
+    assert (refused.value.status_code, refused.value.code) == (409, "invite_not_pending")
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert (invite.canceled_at, invite.canceled_by_user_id) == (None, None)
+    assert db.added == []
+    assert db.commit_count == 1
+
+
+def test_send_refuses_once_joining_closes_while_waiting_for_the_season_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _season(_set_record().id, commissioner.id, status=SeasonStatus.ACTIVE)
+    commissioner_row = _commissioner_row(season, commissioner.id)
+    # Enough to send: the lock, the commissioner, no published schedule, the two accounts, no
+    # seat or invite for the invitee, the members, no other invites.
+    db = SeasonLockWaitSession(
+        [[season], [commissioner_row], [], [invitee], [commissioner], [], [], [commissioner_row], []],
+        before_wait=FIRST_WEEK_CUTOFF_AT - timedelta(seconds=1),
+        after_wait=FIRST_WEEK_CUTOFF_AT,
+    )
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
+
+    with pytest.raises(season_services.SeasonParticipationWindowError):
+        asyncio.run(
+            season_services.send_season_invite(
+                db,
+                season_id=season.id,
+                actor_user_id=commissioner.id,
+                actor_is_admin=False,
+                invitee_user_id=invitee.id,
+                invite_base_url="https://app.example.test/season-invites",
+            )
+        )
+
+    assert db.added == []
     assert db.commit_count == 0
+
+
+@pytest.mark.parametrize("path", ["by_id", "by_token"])
+@pytest.mark.parametrize("action", ["accept", "decline"])
+def test_an_answer_is_stamped_with_the_time_the_season_lock_was_granted(
+    action: str, path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _scheduled_future_season(commissioner.id)
+    invite = _expired_invite(season, invitee.id, commissioner.id)
+    invite.token_hash = season_shared.season_invite_token_hash("raw-token")
+    lock_granted_at = EXPIRED_AT - timedelta(minutes=1)
+    rows = _answer_rows(invite, season, invitee, commissioner)
+    if action == "accept":
+        # Accept looks for a published schedule and counts the members before the two accounts.
+        rows = [*rows[:3], [], [_commissioner_row(season, commissioner.id)], *rows[3:5]]
+    db = SeasonLockWaitSession(
+        rows, before_wait=lock_granted_at - timedelta(hours=1), after_wait=lock_granted_at
+    )
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
+
+    _answer_by(action, path, db, invite=invite, invitee=invitee)
+
+    # The same clock that found the invite still live (#953).
+    answered_at = invite.accepted_at if action == "accept" else invite.declined_at
+    assert answered_at == lock_granted_at
+
+
+def test_season_detail_does_not_count_an_invite_once_joining_closes() -> None:
+    invitee = _user(username="member")
+    commissioner = _user(username="commish")
+    season = _season_past_its_first_week(commissioner.id)
+    db = FakeSeasonSession(
+        execute_results=[
+            [],
+            [_invite_inside_its_seven_days(season, invitee.id, commissioner.id)],
+            [],
+        ]
+    )
+
+    detail = asyncio.run(
+        season_shared._build_detail_result(
+            db,
+            season=season,
+            selected_set=None,
+            actor_user_id=invitee.id,
+        )
+    )
+
+    assert detail.pending_invite_count == 0
+    assert detail.user_has_pending_invite is False
 
 
 def test_expired_invite_is_retired_when_the_player_is_invited_again() -> None:
@@ -1164,19 +1430,20 @@ def test_accept_refuses_an_invite_that_expires_while_waiting_for_the_season_lock
     season = _scheduled_future_season(commissioner.id)
     invite = _expired_invite(season, invitee.id, commissioner.id)
     invite.token_hash = season_shared.season_invite_token_hash("raw-token")
-    db = InviteStatusAfterLockSession(
-        execute_results=[[invite], [season], [], [], [invitee], [commissioner], []],
-        status_after_lock=SeasonInviteStatus.PENDING,
+    db = SeasonLockWaitSession(
+        [[invite], [season], [SeasonInviteStatus.PENDING], [], [], [invitee], [commissioner], []],
+        before_wait=EXPIRED_AT - timedelta(seconds=1),
+        after_wait=EXPIRED_AT,
     )
-    clock = iter([EXPIRED_AT - timedelta(seconds=1)])
-    monkeypatch.setattr(season_membership, "utc_now", lambda: next(clock, EXPIRED_AT))
+    monkeypatch.setattr(season_membership, "utc_now", lambda: db.now)
 
     with pytest.raises(season_services.InvalidSeasonInviteTokenError):
         _accept_by(path, db, invite=invite, invitee=invitee)
 
-    assert invite.status is SeasonInviteStatus.PENDING
-    assert not [item for item in db.added if isinstance(item, SeasonParticipant)]
-    assert db.commit_count == 0
+    # The refusal keeps it as expired history, and writes nothing else (#953).
+    assert invite.status is SeasonInviteStatus.EXPIRED
+    assert db.added == []
+    assert db.commit_count == 1
 
 
 def test_commissioner_cannot_invite_once_a_schedule_is_published() -> None:

@@ -6829,6 +6829,16 @@ describe("season routes", () => {
         "Season participation is closed: Season 5 has started or its schedule is out.",
         "Go to Home"
       ],
+      // Stored expired when its season stopped taking players (an archive, a finalize or a refused answer) while
+      // its 7 days still ran: the season closing is why, not a date (#953). Past its 7 days in a season still
+      // taking players, it says "expired on" (the expired case above).
+      [
+        "an invite that expired when its season's joining closed",
+        { season: { joining_open: false }, status: "expired" },
+        "Joining is closed",
+        "Season participation is closed: Season 5 has started or its schedule is out.",
+        "Go to Home"
+      ],
       [
         "a full season",
         { season: { active_player_count: 10, is_full: true } },
