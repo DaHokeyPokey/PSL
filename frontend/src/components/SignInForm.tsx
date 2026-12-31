@@ -18,6 +18,8 @@ interface SignInFormProps extends Omit<ComponentProps<"form">, "onSubmit"> {
   footer?: ReactNode;
   // Starts the ids of the fields and the refusal line, unique on the page.
   idPrefix: string;
+  // Whether a sign-in request is out, for controls beside the form that must wait for its answer.
+  onPendingChange?: (isPending: boolean) => void;
   // The server's answer to a sign-in it took.
   onSignedIn: (session: CurrentUserSession) => void;
   // A link beside the Password label, such as Log in's "Forgot your password?".
@@ -25,13 +27,26 @@ interface SignInFormProps extends Omit<ComponentProps<"form">, "onSubmit"> {
 }
 
 // The one sign-in form: the Log in page's card, and the sign-in step over a page whose session ended (#939).
-export function SignInForm({ children, footer, idPrefix, onSignedIn, passwordAction, ...form }: SignInFormProps) {
+export function SignInForm({
+  children,
+  footer,
+  idPrefix,
+  onPendingChange,
+  onSignedIn,
+  passwordAction,
+  ...form
+}: SignInFormProps) {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitting, setIsSubmittingState] = useState(false);
   const errorId = `${idPrefix}-error`;
+
+  function setIsSubmitting(isPending: boolean) {
+    setIsSubmittingState(isPending);
+    onPendingChange?.(isPending);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

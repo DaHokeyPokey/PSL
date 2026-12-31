@@ -4364,6 +4364,50 @@ describe("AppShell", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  // A save the server took before the session ended updates the profile, not the sign-in (#939).
+  it("keeps the sign-in step over Profile when a save from before the session ended answers after it (#939)", async () => {
+    let answerSave: (response: Response) => void = () => undefined;
+    let sessionEnded = false;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/auth/me" && method === "GET") {
+        return verifiedUserResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "GET") {
+        return sessionEnded ? endedSessionLogout() : profileResponse();
+      }
+      if (url === "/api/v1/profile/me" && method === "PATCH") {
+        return new Promise<Response>((resolve) => {
+          answerSave = resolve;
+        });
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    // The typed password stays unsaved while the time zone's save is out.
+    await user.type(screen.getByLabelText("Current password"), "Current1!");
+    await user.selectOptions(screen.getByLabelText("Time zone"), "America/Los_Angeles");
+    await user.click(screen.getByRole("button", { name: "Save time zone" }));
+    await confirmStep(user, "Save time zone");
+
+    // The menu's profile load is the first request to find the session ended.
+    sessionEnded = true;
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+
+    await act(async () => {
+      answerSave(profileResponse({ timezone: "America/Los_Angeles" }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBe(signIn);
+    expect(screen.getByLabelText("Current password").closest("[inert]")).not.toBeNull();
+  });
+
   it("keeps backend details out of user-facing session errors", async () => {
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ detail: "traceback: internal database host" }), {

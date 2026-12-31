@@ -10343,8 +10343,53 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
   describe("a session that ends with the Create a Season form unsaved (#939)", () => {
     const RULES = `# Winter rules\n\n${"Each match is best of three games, and the loser of a game picks who plays first. ".repeat(30)}`;
 
-    // Signed in as commish on Create a Season; the draft save answers 401 until the next sign-in, which answers this.
-    function sessionEndsAtSaveDraft(signedInAgain: () => Response) {
+    function sessionEndedResponse(): Response {
+      return jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 });
+    }
+
+    function otherCommissionerResponse(): Response {
+      return jsonResponse({
+        user: {
+          id: "user-2",
+          email: "other@example.test",
+          username: "other_commish",
+          display_name: null,
+          email_verified: true,
+          disabled: false,
+          roles: ["member"],
+          permissions: ["season_settings.write"]
+        }
+      });
+    }
+
+    // A request held until the test answers it; answer() waits for what the answer sets off.
+    function held(): { answer: (response: Response) => Promise<void>; response: () => Promise<Response> } {
+      let resolve: (response: Response) => void = () => undefined;
+      const response = new Promise<Response>((settle) => {
+        resolve = settle;
+      });
+      return {
+        answer: async (next) => {
+          await act(async () => {
+            resolve(next);
+            await new Promise((settle) => setTimeout(settle, 50));
+          });
+        },
+        response: () => response
+      };
+    }
+
+    // Signed in as commish on Create a Season; the draft save answers 401 until the next sign-in. The user menu's loads
+    // (its profile and unread count) and Logout answer as given.
+    function sessionEndsAtSaveDraft({
+      login = () => verifiedUserResponse(["season_settings.write"]),
+      logout = () => new Response(null, { status: 204 }),
+      menuLoad
+    }: {
+      login?: () => Response | Promise<Response>;
+      logout?: () => Response | Promise<Response>;
+      menuLoad?: () => Promise<Response>;
+    } = {}) {
       let sessionEnded = true;
       return vi
         .fn()
@@ -10354,7 +10399,13 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
         .mockImplementation(async (path: string, init?: RequestInit) => {
           if (path === "/api/v1/auth/login" && init?.method === "POST") {
             sessionEnded = false;
-            return signedInAgain();
+            return login();
+          }
+          if (path === "/api/v1/auth/logout" && init?.method === "POST") {
+            return logout();
+          }
+          if (menuLoad && (path === "/api/v1/profile/me" || path.startsWith("/api/v1/seasons/notifications"))) {
+            return menuLoad();
           }
           if (path === "/api/v1/seasons/defaults/create") {
             return createSeasonDefaultsResponse();
@@ -10364,7 +10415,7 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
           }
           if (path === "/api/v1/seasons" && init?.method === "POST") {
             return sessionEnded
-              ? jsonResponse({ error: { code: "unauthenticated", message: "Authentication required." } }, { status: 401 })
+              ? sessionEndedResponse()
               : seasonEnvelope({ name: "Winter Sealed", selected_set: null, selected_set_id: null });
           }
           throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${path}`);
@@ -10390,15 +10441,23 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       return signIn;
     }
 
-    async function signInAgain(user: ReturnType<typeof userEvent.setup>, signIn: HTMLElement, identifier: string) {
+    async function submitSignIn(user: ReturnType<typeof userEvent.setup>, signIn: HTMLElement, identifier: string) {
       await user.type(within(signIn).getByLabelText("Username or email"), identifier);
       await user.type(within(signIn).getByLabelText("Password"), "Passw0rd!");
       await user.click(within(signIn).getByRole("button", { name: "Log in" }));
+    }
+
+    async function signInAgain(user: ReturnType<typeof userEvent.setup>, signIn: HTMLElement, identifier: string) {
+      await submitSignIn(user, signIn, identifier);
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBeNull());
     }
 
+    function logoutCalls(fetchMock: ReturnType<typeof vi.fn>): number {
+      return fetchMock.mock.calls.filter(([path]) => path === "/api/v1/auth/logout").length;
+    }
+
     it("keeps the typed form for the same player, who saves it again after signing in", async () => {
-      const fetchMock = sessionEndsAtSaveDraft(() => verifiedUserResponse(["season_settings.write"]));
+      const fetchMock = sessionEndsAtSaveDraft();
       globalThis.fetch = fetchMock as unknown as typeof fetch;
       const user = userEvent.setup();
 
@@ -10423,20 +10482,7 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
     });
 
     it("drops the kept form when another account signs in over it", async () => {
-      globalThis.fetch = sessionEndsAtSaveDraft(() =>
-        jsonResponse({
-          user: {
-            id: "user-2",
-            email: "other@example.test",
-            username: "other_commish",
-            display_name: null,
-            email_verified: true,
-            disabled: false,
-            roles: ["member"],
-            permissions: ["season_settings.write"]
-          }
-        })
-      ) as unknown as typeof fetch;
+      globalThis.fetch = sessionEndsAtSaveDraft({ login: otherCommissionerResponse }) as unknown as typeof fetch;
       const user = userEvent.setup();
 
       renderAt("/commissioner/create-season");
@@ -10451,7 +10497,7 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
     });
 
     it("leaves the kept form for Log in, with the session-ended message, from the sign-in step", async () => {
-      globalThis.fetch = sessionEndsAtSaveDraft(() => verifiedUserResponse(["season_settings.write"])) as unknown as typeof fetch;
+      globalThis.fetch = sessionEndsAtSaveDraft() as unknown as typeof fetch;
       const user = userEvent.setup();
 
       renderAt("/commissioner/create-season");
@@ -10463,5 +10509,120 @@ describe("Commissioner portal sidebar and the ways to every season (#724)", () =
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(screen.queryByLabelText("Season name")).toBeNull();
     });
+
+    // The sign-in's answer would set a session cookie whatever the page does, so Leave waits for it.
+    it("keeps Leave without saving off while a sign-in is out, and on again once it is refused", async () => {
+      const login = held();
+      const fetchMock = sessionEndsAtSaveDraft({ login: login.response });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      const signIn = await saveDraftIntoTheEndedSession();
+      await submitSignIn(user, signIn, "commish");
+      const leave = within(signIn).getByRole("button", { name: "Leave without saving" }) as HTMLButtonElement;
+
+      expect(leave.disabled).toBe(true);
+      await user.click(leave);
+      expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+      expect(screen.getByRole("dialog", { name: "Sign in again" })).toBe(signIn);
+
+      await login.answer(
+        jsonResponse(
+          { error: { code: "invalid_credentials", message: "Invalid email/username or password." } },
+          { status: 401 }
+        )
+      );
+      expect(await within(signIn).findByText("Invalid email/username or password.")).toBeTruthy();
+      expect(leave.disabled).toBe(false);
+      await user.click(leave);
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(logoutCalls(fetchMock)).toBe(0);
+    });
+
+    // Sign out's own step, already running when a request found the session ended, can still end it under the sign-in
+    // step: a sign-in that answers after that ends the session it made, so the browser stays signed out.
+    it("signs nothing back in when a sign-in answers after the session ended under its step", async () => {
+      let endMenuLoads: () => void = () => undefined;
+      const menuLoadsEnd = new Promise<void>((resolve) => {
+        endMenuLoads = resolve;
+      });
+      const login = held();
+      const logout = held();
+      const fetchMock = sessionEndsAtSaveDraft({
+        login: login.response,
+        logout: logout.response,
+        menuLoad: async () => {
+          await menuLoadsEnd;
+          return sessionEndedResponse();
+        }
+      });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Winter Sealed" } });
+      await user.click(screen.getByRole("button", { name: "Open user menu" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+      await confirmStep(user, "Leave without saving");
+
+      // While Sign out is out, the menu's loads find the session ended, and the player signs in over the page.
+      await act(async () => {
+        endMenuLoads();
+        await new Promise((settle) => setTimeout(settle, 50));
+      });
+      await submitSignIn(user, await screen.findByRole("dialog", { name: "Sign in again" }), "commish");
+      await logout.answer(new Response(null, { status: 204 }));
+      expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+
+      await login.answer(verifiedUserResponse(["season_settings.write"]));
+      await waitFor(() => expect(logoutCalls(fetchMock)).toBe(2));
+      expect(screen.getByRole("form", { name: "Log in" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Open user menu" })).toBeNull();
+      expect(screen.queryByText("Signed in as commish.")).toBeNull();
+    });
+
+    // The shell's Logout step names the ended page's unsaved changes and would sign out whoever is signed in by then.
+    it.each(["another account signs in", "the player leaves"])(
+      "closes an open Logout step when a menu request finds the session ended, and %s",
+      async (ending) => {
+        let endMenuLoads: () => void = () => undefined;
+        const menuLoadsEnd = new Promise<void>((resolve) => {
+          endMenuLoads = resolve;
+        });
+        const fetchMock = sessionEndsAtSaveDraft({
+          login: otherCommissionerResponse,
+          menuLoad: async () => {
+            await menuLoadsEnd;
+            return sessionEndedResponse();
+          }
+        });
+        globalThis.fetch = fetchMock as unknown as typeof fetch;
+        const user = userEvent.setup();
+
+        renderAt("/commissioner/create-season");
+        fireEvent.change(await screen.findByLabelText("Season name"), { target: { value: "Winter Sealed" } });
+        await user.click(screen.getByRole("button", { name: "Open user menu" }));
+        await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+        expect(await screen.findByRole("dialog", { name: "Leave without saving?" })).toBeTruthy();
+
+        await act(async () => {
+          endMenuLoads();
+          await new Promise((settle) => setTimeout(settle, 50));
+        });
+        const signIn = await screen.findByRole("dialog", { name: "Sign in again" });
+        expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+
+        if (ending === "another account signs in") {
+          await signInAgain(user, signIn, "other_commish");
+          expect(await screen.findByText("Signed in as other_commish.")).toBeTruthy();
+        } else {
+          await user.click(within(signIn).getByRole("button", { name: "Leave without saving" }));
+          expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+        }
+        expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+        expect(logoutCalls(fetchMock)).toBe(0);
+      }
+    );
   });
 });

@@ -55,12 +55,20 @@ export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   // The unsaved changes of a page whose session the server ended: the page stays, out of reach, under the sign-in step
-  // until the player signs in again or leaves it (#939).
+  // until the player signs in again or the session ends (#939). Set through keepUnsaved, so the ref, which answers
+  // that land later read, is always the same.
   const [keptUnsaved, setKeptUnsaved] = useState<UnsavedChanges | null>(null);
+  const keptUnsavedRef = useRef<UnsavedChanges | null>(null);
+  const keepUnsaved = useCallback((unsaved: UnsavedChanges | null) => {
+    keptUnsavedRef.current = unsaved;
+    setKeptUnsaved(unsaved);
+  }, []);
+  // Set while the step's sign-in request is out: its answer sets a session cookie, so Leave waits for it.
+  const [isSigningInAgain, setIsSigningInAgain] = useState(false);
   // Bumped to start the page over, so another account never gets the kept page's edits (#939).
   const [pageKey, setPageKey] = useState(0);
   const signInAgainHeadingId = useId();
-  const { confirmAction, confirmElements, showSuccess } = useConfirmAction();
+  const { awaitingRequest, cancelAction, confirmAction, confirmElements, showSuccess } = useConfirmAction();
   // Signing in is its own confirmation: going from signed out to signed in says who it is (#361).
   const previousSessionStatusRef = useRef(session.status);
   useEffect(() => {
@@ -122,25 +130,27 @@ export function AppShell() {
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
       setMenuProfileFailed(false);
+      // Signing out or another account ends the sign-in step over a kept page; an update to the same user (a profile
+      // save) is not a sign-in, so the step stays (#939).
+      keepUnsaved(null);
     }
-    // Any session change ends the sign-in step over a kept page.
-    setKeptUnsaved(null);
     setSessionState(nextSession);
-  }, []);
+  }, [keepUnsaved]);
 
   // A 401 while signed in means the server ended the session (#589): sign out here too, and the guard
   // sends the player to sign in. Signed out (the sign-in pages, the first session check) a 401 stays the page's own.
   // Each request keeps the period it started in: a late 401 from an ended period leaves a new sign-in alone.
-  // A page with unsaved changes stays instead, under the sign-in step, so they aren't dropped unasked (#939).
+  // A page with unsaved changes stays instead, under the sign-in step, so they aren't dropped unasked (#939); once that
+  // step is open, it is the answer to every later 401.
   useEffect(() => {
     setUnauthenticatedHandler(() => {
       const period = sessionPeriodRef.current;
       const startedSignedIn = isSignedInRef.current;
       return () => {
-        if (startedSignedIn && sessionPeriodRef.current === period) {
+        if (startedSignedIn && sessionPeriodRef.current === period && !keptUnsavedRef.current) {
           const unsaved = currentUnsavedChanges();
           if (unsaved) {
-            setKeptUnsaved(unsaved);
+            keepUnsaved(unsaved);
           } else {
             setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" });
           }
@@ -148,7 +158,15 @@ export function AppShell() {
       };
     });
     return () => setUnauthenticatedHandler(null);
-  }, [setSession]);
+  }, [keepUnsaved, setSession]);
+
+  // The shell's own open step (Logout's) spoke for the session that ended and names its page's changes: the sign-in step
+  // takes its place, so it can't sign out whoever signs in next (#939). A step already running finishes.
+  useEffect(() => {
+    if (keptUnsaved && awaitingRequest) {
+      cancelAction();
+    }
+  }, [awaitingRequest, cancelAction, keptUnsaved]);
 
   const refreshSession = useCallback(async () => {
     const checkId = ++sessionCheckRef.current;
@@ -430,12 +448,19 @@ export function AppShell() {
   }
 
   // The kept page stays only for the account that made its edits; anyone else gets the page anew (#939).
-  function handleSignedInAgain(nextSession: CurrentUserSession) {
+  function handleSignedInAgain(recovery: UnsavedChanges | null, nextSession: CurrentUserSession) {
+    // The session ended under the step while this sign-in was out (a running Sign out finished): the browser stays
+    // signed out, so the session this answer just made ends too.
+    if (keptUnsavedRef.current !== recovery) {
+      void logoutUser().catch(() => undefined);
+      return;
+    }
     if (nextSession.status !== "authenticated" || nextSession.user.id !== authenticatedUserId) {
       setPageKey((key) => key + 1);
     }
     // A new period, so a late 401 from a request of the ended session leaves this sign-in alone.
     sessionPeriodRef.current += 1;
+    keepUnsaved(null);
     setSession(nextSession);
     if (nextSession.status === "authenticated") {
       showSuccess(`Signed in as ${nextSession.user.username}.`);
@@ -718,6 +743,7 @@ export function AppShell() {
         actions={
           <button
             className="button is-danger"
+            disabled={isSigningInAgain}
             onClick={() => setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" })}
             type="button"
           >
@@ -731,7 +757,11 @@ export function AppShell() {
         <p>
           {`Your session ended. Sign in again to keep your unsaved changes to ${keptUnsaved?.label}, then save them.`}
         </p>
-        <SignInForm idPrefix="sign-in-again" onSignedIn={handleSignedInAgain} />
+        <SignInForm
+          idPrefix="sign-in-again"
+          onPendingChange={setIsSigningInAgain}
+          onSignedIn={(nextSession) => handleSignedInAgain(keptUnsaved, nextSession)}
+        />
       </ConfirmationDialog>
     </AuthSessionContext.Provider>
   );

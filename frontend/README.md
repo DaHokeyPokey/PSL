@@ -121,7 +121,8 @@ Session screens (`DisabledSessionCard` and `FailedSessionCard` in `features/auth
 
 - A disabled account gets `Can't sign in`. `Log in as someone else` shows the `/login` form without a request, because the server has already ended the session; the next sign-in goes to `/home`. `/login` shows this card too.
 - A session that failed to load gets `Couldn't load your session` with its message and `Try again`. `/login` shows its form instead.
-- On a protected page, a session the server ended goes to `/login` with an information toast, and signing in returns to that page. At an unknown address it goes to `/login` with neither.
+- On a protected page with no unsaved changes, a session the server ended goes to `/login` with an information toast, and signing in returns to that page. At an unknown address it goes to `/login` with neither.
+- On a page with unsaved changes, it opens `Sign in again` over the page instead (`AppShell.tsx`, the shared `components/SignInForm`), and the page stays, inert, with its edits (#939). Signing in as the same player closes it with the edits kept; nothing is saved for them, so they press Save again. Another account gets the page anew, without the edits. `Leave without saving` goes to `/login` with the information toast; it waits while a sign-in request is out, and the shell's own Logout step closes when the dialog opens.
 - A pop-out window (`/window/` paths) shows these cards inside its own frame, a disabled account's without the button. An unknown window address shows `Page not found` there with `Close`.
 
 Authenticated shell behavior:
