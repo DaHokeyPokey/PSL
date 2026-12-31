@@ -47,7 +47,7 @@ from app.modules.cards.enums import CardFinish
 from app.modules.cards.models import CardPrinting
 from app.modules.decks import profile_decks
 from app.modules.decks import services as deck_services
-from app.modules.decks.models import ProfileDeck, SeasonDeck
+from app.modules.decks.models import ProfileDeck, SeasonDeck, SeasonDeckCard
 from app.modules.imports.domain import SourceSection
 from app.modules.profile import services as profile_services
 from app.modules.seasons import lifecycle as season_lifecycle
@@ -393,15 +393,29 @@ def test_a_season_deck_save_racing_its_delete_gets_the_not_found_refusal(
 
 
 # Each season deck write the archive freezes (#914), with the action of its success audit row.
+# The scenario adds the save's card and the reorder's decks, so each one changes data.
 _ARCHIVE_RACING_DECK_WRITES: dict[
     str, tuple[str, Callable[..., Awaitable[Any]], dict[str, Any]]
 ] = {
     "create": ("deck.create", deck_services.create_season_deck, {"name": "Sligh"}),
-    "save": ("deck.save", deck_services.save_season_deck_cards, {"cards": []}),
+    "save": ("deck.save", deck_services.save_season_deck_cards, {}),
     "copy": ("deck.copy", deck_services.copy_season_deck, {}),
     "reorder": ("deck.reorder", deck_services.reorder_season_decks, {}),
     "rename": ("season_deck.rename", deck_services.rename_season_deck, {"name": "Sligh"}),
 }
+
+
+async def _season_deck_rows(owner_id: UUID) -> list[tuple[str, int]]:
+    """The owner's season decks in their order, each with its card count."""
+    async with db_session.get_sessionmaker()() as db:
+        rows = await db.execute(
+            select(SeasonDeck.name, func.count(SeasonDeckCard.id))
+            .outerjoin(SeasonDeckCard, SeasonDeckCard.season_deck_id == SeasonDeck.id)
+            .where(SeasonDeck.user_id == owner_id)
+            .group_by(SeasonDeck.id)
+            .order_by(SeasonDeck.sort_order, SeasonDeck.name)
+        )
+        return [(name, count) for name, count in rows.all()]
 
 
 async def _deck_successes(owner_id: UUID) -> list[str]:
@@ -432,13 +446,24 @@ def test_a_season_deck_write_racing_the_seasons_archive_queues_on_the_season_row
     async def scenario() -> None:
         world = await _seed_season_end_vault(db_session.get_sessionmaker())
         burn = _season_deck(season_id=world.season_id, user_id=world.one_id, name="Burn")
-        await _seed(burn)
+        zoo = _season_deck(
+            season_id=world.season_id, user_id=world.one_id, name="Zoo", sort_order=1
+        )
+        await _seed(burn, zoo)
         action, call, extra = _ARCHIVE_RACING_DECK_WRITES[write]
         ids: dict[str, Any] = {"season_id": world.season_id, "actor_user_id": world.one_id}
         if write == "reorder":
-            ids["deck_ids"] = [burn.id]
+            ids["deck_ids"] = [zoo.id, burn.id]
         elif write != "create":
             ids["deck_id"] = burn.id
+        if write == "save":
+            # A card from the owner's pool, into the empty deck.
+            ids["cards"] = [
+                profile_decks.ProfileDeckSaveCard(
+                    selected_card_id=None, card_printing_id=world.season_only
+                )
+            ]
+        before = await _season_deck_rows(world.one_id)
         archive = _run(
             season_lifecycle.archive_season,
             season_id=world.season_id,
@@ -453,7 +478,7 @@ def test_a_season_deck_write_racing_the_seasons_archive_queues_on_the_season_row
 
             assert isinstance(refused, deck_services.SeasonDeckValidationError), refused
             assert refused.code == "season_archived"
-            assert await _names(SeasonDeck, world.one_id) == ["Burn"]
+            assert await _season_deck_rows(world.one_id) == before
             assert await _deck_successes(world.one_id) == []
         else:
             held = _hold_the_first(monkeypatch, deck_services, action)
@@ -461,6 +486,7 @@ def test_a_season_deck_write_racing_the_seasons_archive_queues_on_the_season_row
 
             assert not isinstance(written, BaseException), written
             assert await _deck_successes(world.one_id) == [action]
+            assert await _season_deck_rows(world.one_id) != before
         assert not isinstance(archived, BaseException), archived
         assert archived.season.status is SeasonStatus.ARCHIVED
 

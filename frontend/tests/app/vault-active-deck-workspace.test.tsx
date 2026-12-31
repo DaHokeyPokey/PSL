@@ -355,6 +355,86 @@ function chartRows(deckPanel: HTMLElement, chart: string) {
     .map((row) => row.textContent);
 }
 
+function leaveWarns(): boolean {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+// The season workspace with week 1 open (#914). A test holds, refuses or answers the season's next read, locks week 1,
+// and holds the deck's detail; another page's Weekly Add save makes this page load the week again, and a new lock or a
+// failed read before makes it read the season.
+function changingSeasonWorkspace() {
+  const season: { answer: "active" | "archived" | "error"; held: Promise<void> | null } = {
+    answer: "active",
+    held: null
+  };
+  const week = { locked: false };
+  const deckDetail: { held: Promise<void> | null } = { held: null };
+  const baseFetch = seasonFetch();
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = requestUrl(input);
+    if (pathname.endsWith("/seasons/season-1")) {
+      await season.held;
+      if (season.answer === "error") {
+        return jsonResponse({ detail: { code: "internal_error", message: "Try again." } }, { status: 500 });
+      }
+      const body = (await (await baseFetch(input, init)).json()) as { season: Record<string, unknown> };
+      return jsonResponse({ season: { ...body.season, status: season.answer } });
+    }
+    if (pathname.endsWith("/seasons/season-1/decks/user-1/season-deck-1")) {
+      await deckDetail.held;
+    }
+    if (pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
+      const lockedWeek = { submitted_cards: 0, week_number: 1 };
+      return jsonResponse({
+        submission: {
+          allowance: {
+            allowance_cards: 6,
+            bye_cards: 0,
+            eligible: true,
+            locked_weeks: week.locked ? [lockedWeek] : [],
+            open_weeks: week.locked
+              ? []
+              : [{ ...lockedWeek, closes_at: "2026-06-09T04:00:00Z", closes_with: "round_end", eligible: true }],
+            remaining_cards: 6,
+            season_card_cap: 84,
+            season_remaining_cards: 84,
+            season_submitted_cards: 0,
+            submitted_cards: 0,
+            week_number: 1
+          },
+          items: [],
+          version: null,
+          week_number: 1
+        }
+      });
+    }
+    return baseFetch(input, init);
+  }) as unknown as typeof fetch;
+  const otherPage = new BroadcastChannel("psl");
+  onTestFinished(() => otherPage.close());
+  const seasonReads = () => fetchCalls((pathname) => pathname.endsWith("/seasons/season-1")).length;
+  const announcePoolChange = () =>
+    otherPage.postMessage({ deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
+  return {
+    deckDetail,
+    season,
+    // Week 1 locks, as archiving does, and the page reads the season again, which answers `answer` (held or not).
+    async lockWeekAndReadSeason(answer: "active" | "archived" | "error") {
+      const readsBefore = seasonReads();
+      season.answer = answer;
+      week.locked = true;
+      announcePoolChange();
+      await waitFor(() => expect(seasonReads()).toBe(readsBefore + 1));
+      // The page takes the answer, unless it is held.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+  };
+}
+
 describe("Active deck workspace", () => {
   it("heads the deck with its name, count against the minimum, and unsaved state", async () => {
     globalThis.fetch = profileFetch("owned-bolt") as unknown as typeof fetch;
@@ -535,47 +615,7 @@ describe("Active deck workspace", () => {
   });
 
   it("drops an unsaved deck and a typed new deck once a later read finds the season archived (#914)", async () => {
-    let status = "active";
-    let lockedWeek = false;
-    const baseFetch = seasonFetch();
-    const seasonReads = () => fetchCalls((pathname) => pathname.endsWith("/seasons/season-1")).length;
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const { pathname } = requestUrl(input);
-      if (pathname.endsWith("/seasons/season-1")) {
-        const answer = (await baseFetch(input, init)) as Response;
-        const body = (await answer.json()) as { season: Record<string, unknown> };
-        return jsonResponse({ season: { ...body.season, status } });
-      }
-      if (pathname.endsWith("/seasons/season-1/card-pool/weekly-submission")) {
-        // Week 1 locks once the season is archived, so the page reads the season again.
-        const week = { submitted_cards: 0, week_number: 1 };
-        return jsonResponse({
-          submission: {
-            allowance: {
-              allowance_cards: 6,
-              bye_cards: 0,
-              eligible: true,
-              locked_weeks: lockedWeek ? [week] : [],
-              open_weeks: lockedWeek
-                ? []
-                : [{ ...week, closes_at: "2026-06-09T04:00:00Z", closes_with: "round_end", eligible: true }],
-              remaining_cards: 6,
-              season_card_cap: 84,
-              season_remaining_cards: 84,
-              season_submitted_cards: 0,
-              submitted_cards: 0,
-              week_number: 1
-            },
-            items: [],
-            version: null,
-            week_number: 1
-          }
-        });
-      }
-      return baseFetch(input, init);
-    }) as unknown as typeof fetch;
-    const otherPage = new BroadcastChannel("psl");
-    onTestFinished(() => otherPage.close());
+    const page = changingSeasonWorkspace();
     const user = userEvent.setup();
 
     renderSeasonVaultRoute();
@@ -590,19 +630,179 @@ describe("Active deck workspace", () => {
     await user.click(within(deckPanel).getByRole("button", { name: /^Back to (Season )?decks$/i }));
     await user.click(screen.getByRole("button", { name: "New season deck" }));
     await user.type(screen.getByLabelText("Deck name"), "Sligh");
-    const readsBefore = seasonReads();
 
-    status = "archived";
-    lockedWeek = true;
-    otherPage.postMessage({ deckIds: [], from: "other-page", seasonId: "season-1", type: "season-pool-changed" });
+    await page.lockWeekAndReadSeason("archived");
 
     await waitFor(() => expect(screen.queryByLabelText("Deck name")).toBeNull());
-    expect(seasonReads()).toBe(readsBefore + 1);
     const reopened = await openDeckFromHome(user, "Copy Limit Deck");
     expect(within(deckStatus(reopened)).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
     expect(within(reopened).queryByText("Unsaved changes")).toBeNull();
     expect(within(reopened).queryByRole("button", { name: "Save Deck" })).toBeNull();
   });
+
+  // A later read that is out or fails leaves the season unknown (#914): its decks stop changing, and keep the draft.
+  it.each([
+    ["active", true],
+    ["archived", false]
+  ] as const)(
+    "keeps an unsaved deck while a later season read is out or failed, then follows the next answer, %s (#914)",
+    async (answer, keepsDraft) => {
+      const page = changingSeasonWorkspace();
+      const user = userEvent.setup();
+      const shows = (scope: HTMLElement, name: string) => within(scope).queryByRole("button", { name }) !== null;
+
+      renderSeasonVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+      await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+      await user.click(
+        await within(deckListRow(deckPanel, "Lightning Bolt")).findByRole("button", { name: "Delete Lightning Bolt" })
+      );
+      await confirmStep(user, "Delete card");
+      expect(await within(deckPanel).findByText("Unsaved changes")).toBeTruthy();
+      const draftKept = () => {
+        expect(within(deckStatus(deckPanel)).getByText(deckCount("0 of 40 cards"))).toBeTruthy();
+        expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+        expect(leaveWarns()).toBe(true);
+      };
+
+      // The read is out: Save and the deck's other changes go, the draft stays.
+      let answerRead: () => void = () => undefined;
+      page.season.held = new Promise<void>((resolve) => {
+        answerRead = resolve;
+      });
+      await page.lockWeekAndReadSeason("error");
+      expect(["Save Deck", "Discard Deck", "Rename deck"].map((name) => shows(deckPanel, name))).toEqual([
+        false,
+        false,
+        false
+      ]);
+      draftKept();
+
+      // It fails: still unknown, so still no changes, and the draft stays.
+      await act(async () => {
+        answerRead();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(shows(deckPanel, "Save Deck")).toBe(false);
+      draftKept();
+
+      // The next Weekly Add answer reads the season again, and the page follows that answer.
+      page.season.held = null;
+      await page.lockWeekAndReadSeason(answer);
+      await waitFor(() => expect(shows(deckPanel, "Save Deck")).toBe(keepsDraft));
+      if (keepsDraft) {
+        draftKept();
+      } else {
+        expect(within(deckStatus(deckPanel)).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
+        expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+      }
+      expect(leaveWarns()).toBe(keepsDraft);
+      expect(shows(deckPanel, "Export to Profile")).toBe(true);
+    }
+  );
+
+  // A removal step left open while the season turned out archived changes nothing when confirmed (#914).
+  it.each([
+    ["one card's", "Delete card"],
+    ["the selected cards'", "Delete 3 cards"]
+  ] as const)("refuses %s removal confirmed after a later read finds the season archived (#914)", async (_, step) => {
+    const page = changingSeasonWorkspace();
+    const user = userEvent.setup();
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    await within(deckPanel).findByRole("button", { name: "View details for Lightning Bolt" });
+    const boltRow = within(deckListRow(deckPanel, "Lightning Bolt"));
+    if (step === "Delete card") {
+      await user.click(boltRow.getByRole("button", { name: "Delete Lightning Bolt" }));
+    } else {
+      await user.click(boltRow.getByRole("checkbox", { name: "Select Lightning Bolt" }));
+      await user.click(within(deckPanel).getByRole("button", { name: "Delete selected deck cards" }));
+    }
+    const stepDialog = await findStepDialog(step);
+
+    await page.lockWeekAndReadSeason("archived");
+    await confirmStep(user, step);
+
+    expect(await within(stepDialog).findByText("Decks can't change once the season is archived.")).toBeTruthy();
+    await user.click(within(stepDialog).getByRole("button", { name: "Cancel" }));
+    expect(within(deckStatus(deckPanel)).getByText(deckCount("3 of 40 cards"))).toBeTruthy();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(leaveWarns()).toBe(false);
+    expect(within(deckPanel).getByRole("button", { name: "Export to Profile" })).toBeTruthy();
+  });
+
+  // A deck change confirmed while a later season read is out waits for its answer (#914): the step says why and sends
+  // nothing, and a typed name stays. A new deck and a rename are named once the read is out; the rest were open before.
+  it.each(["Create deck", "Rename deck", "Change cover", "Copy Deck", "Delete deck", "Save Deck"] as const)(
+    "refuses %s while a later season read is out (#914)",
+    async (step) => {
+      const page = changingSeasonWorkspace();
+      const user = userEvent.setup();
+      const deckWrites = () =>
+        fetchCalls(
+          (pathname, init) =>
+            Boolean(init?.method) && pathname.includes("/seasons/season-1/decks") && !pathname.endsWith("/ownership-check")
+        ).length;
+      let answerRead: () => void = () => undefined;
+      onTestFinished(() => answerRead());
+      const holdSeasonRead = async () => {
+        page.season.held = new Promise<void>((resolve) => {
+          answerRead = resolve;
+        });
+        await page.lockWeekAndReadSeason("active");
+      };
+
+      renderSeasonVaultRoute();
+      await screen.findByRole("group", { name: "Workspace panes" });
+      await openPaneModule(user, "right", "Decks");
+      if (step === "Create deck" || step === "Rename deck") {
+        if (step === "Create deck") {
+          await user.click(await screen.findByRole("button", { name: "New season deck" }));
+        } else {
+          await user.click(await screen.findByRole("button", { name: "Rename Copy Limit Deck" }));
+          await user.clear(screen.getByLabelText("Deck name"));
+        }
+        await user.type(screen.getByLabelText("Deck name"), "Sligh");
+        await holdSeasonRead();
+        await user.click(screen.getByRole("button", { name: "Save" }));
+      } else if (step === "Change cover") {
+        await user.click(await screen.findByRole("button", { name: "Change cover of Copy Limit Deck" }));
+        const gallery = screen.getByRole("dialog", { name: "Change cover" });
+        await user.click(await within(gallery).findByRole("button", { name: /^Use Lightning Bolt .* as the cover$/ }));
+        await findStepDialog(step);
+        await holdSeasonRead();
+      } else {
+        const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+        if (step === "Save Deck") {
+          await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+          await user.click(
+            await within(deckListRow(deckPanel, "Lightning Bolt")).findByRole("button", { name: "Delete Lightning Bolt" })
+          );
+          await confirmStep(user, "Delete card");
+          await user.click(await within(deckPanel).findByRole("button", { name: "Save Deck" }));
+        } else {
+          await user.click(within(deckPanel).getByLabelText("More deck actions"));
+          await user.click(within(deckPanel).getByRole("button", { name: step === "Copy Deck" ? "Copy deck" : step }));
+        }
+        await findStepDialog(step);
+        await holdSeasonRead();
+      }
+
+      const stepDialog = await findStepDialog(step);
+      await confirmStep(user, step);
+
+      expect(await within(stepDialog).findByText("Decks can change once the season loads.")).toBeTruthy();
+      expect(deckWrites()).toBe(0);
+      await user.click(within(stepDialog).getByRole("button", { name: "Cancel" }));
+      if (step === "Create deck" || step === "Rename deck") {
+        expect((screen.getByLabelText("Deck name") as HTMLInputElement).value).toBe("Sligh");
+      }
+    }
+  );
 
   it("renames a season deck in place from its header through the confirm step, and tells other windows (#466)", async () => {
     const seasonResponses = seasonFetch();
@@ -2078,6 +2278,36 @@ describe("Drops on a deck before it loads", () => {
         { card_printing_id: SEASON_BOLT_SUMMARY.id }
       ])
     );
+  });
+
+  // The drop waits for the deck's detail; a read finding the season archived first lets it go (#914).
+  it("loads only a season deck's saved cards when the season turns out archived before its detail answers (#914)", async () => {
+    const page = changingSeasonWorkspace();
+    let answerDetail: () => void = () => undefined;
+    page.deckDetail.held = new Promise<void>((resolve) => {
+      answerDetail = resolve;
+    });
+    const user = userEvent.setup();
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await user.click(screen.getByRole("button", { name: "Open left Season pool" }));
+    const poolPanel = screen.getByRole("region", { name: "Season pool" });
+    const boltTile = await within(poolPanel).findByRole("article", { name: "Lightning Bolt" });
+    await user.click(screen.getByRole("button", { name: "Open right Season decks" }));
+    const deckTile = await screen.findByRole("article", { name: "Copy Limit Deck deck" });
+    await user.click(within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }));
+    dragSelectedTileToTarget(boltTile, deckTile);
+
+    await page.lockWeekAndReadSeason("archived");
+    await act(async () => {
+      answerDetail();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    expect(await within(deckStatus(deckPanel)).findByText(deckCount("3 of 40 cards"))).toBeTruthy();
+    expect(within(deckPanel).queryByText("Unsaved changes")).toBeNull();
+    expect(leaveWarns()).toBe(false);
   });
 });
 

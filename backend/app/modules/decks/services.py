@@ -1042,8 +1042,10 @@ async def save_season_deck_cards(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
-        # The first lock, before the deck and ownership reads: a pool save holds it while it
-        # fits this owner's decks, so this save waits and then sees the pool it left (#335).
+        # After the season's lock (#914), before the deck and ownership reads: a pool save holds
+        # it while it fits this owner's decks, so this save waits and then sees the pool it left
+        # (#335). A pool save also locks the season first (FOR SHARE, which FOR KEY SHARE never
+        # waits for), so both take season, owner intake, then deck.
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         # Locked, so a delete of this deck at the same time leaves this save no deck (#598).
         # FOR NO KEY UPDATE: a result entry naming the deck, holding its season FOR UPDATE, takes
@@ -1265,8 +1267,8 @@ async def copy_season_deck(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
-        # The first lock, as in save_season_deck_cards: the copies come from rows a pool save
-        # may be fitting to the owner's pool (#335).
+        # After the season's lock, as in save_season_deck_cards: the copies come from rows a pool
+        # save may be fitting to the owner's pool (#335).
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         # Locked as in save_season_deck_cards: a delete at the same time leaves no deck (#598).
         source = await _load_season_deck(
@@ -1364,8 +1366,8 @@ async def delete_season_deck(
             actor_user_id=actor_user_id,
         )
         # The locks a deck save or copy takes, in their order: one landing meanwhile waits, then
-        # finds no deck (#598). The intake lock first, or a pool save fitting this deck's cards
-        # (it holds them, then updates the deck) deadlocks with the deck lock.
+        # finds no deck (#598). The intake lock before the deck's, or a pool save fitting this
+        # deck's cards (it holds them, then updates the deck) deadlocks with the deck lock.
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         deck = await _load_season_deck(
             db,

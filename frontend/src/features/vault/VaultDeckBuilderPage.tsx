@@ -1038,18 +1038,42 @@ function useVaultWorkspace({
   const deckChangesRef = useRef(deckChanges);
   // Read when a deck's save answers, which may be after its cards changed.
   const decksRef = useRef(decks);
+  // Read when a confirm step or a deck load ends, which may be after the season turned out archived (#914).
+  const isSeasonArchivedRef = useRef(isSeasonArchived);
   useEffect(() => {
     deckChangesRef.current = deckChanges;
     decksRef.current = decks;
+    isSeasonArchivedRef.current = isSeasonArchived;
   });
+
+  // Why a deck can't change now, null when it can (#914): as the season stands when the change lands, so a step
+  // confirmed or a deck load answered after the season's read changed follows that read.
+  function seasonDeckLockReason(): string | null {
+    const archived = isSeasonArchivedRef.current;
+    if (archived === false) {
+      return null;
+    }
+    return archived ? "Decks can't change once the season is archived." : "Decks can change once the season loads.";
+  }
+
+  // Keeps a confirm step open with the reason, rather than changing a deck the season locked meanwhile (#914).
+  function refuseLockedDeckChange() {
+    const lockReason = seasonDeckLockReason();
+    if (lockReason) {
+      throw new Error(lockReason);
+    }
+  }
   const { confirmAction, confirmElements } = useConfirmAction();
 
   // A read found the season archived with changes open (#914): the server refuses them now, so the decks go back to
-  // what is saved and the new deck and a name being typed close, rather than staying unsavable behind a leave warning.
+  // what is saved, cards dropped on a deck still loading are let go, and the new deck and a name being typed close,
+  // rather than staying unsavable behind a leave warning. While the season is unknown they all stay as they are.
+  const isSeasonFoundArchived = isSeasonArchived === true;
   useEffect(() => {
-    if (!isSeasonLocked) {
+    if (!isSeasonFoundArchived) {
       return;
     }
+    droppedDeckCardsRef.current = {};
     setDecks((currentDecks) =>
       currentDecks.some((deck) => !deckCardsMatch(deck.cards, deck.savedCards))
         ? currentDecks.map((deck) =>
@@ -1060,7 +1084,7 @@ function useVaultWorkspace({
     setDeckSelectedCardIds((cardIds) => (cardIds.length > 0 ? [] : cardIds));
     setIsCreateDeckDialogOpen(false);
     setRenameDraft(null);
-  }, [isSeasonLocked]);
+  }, [isSeasonFoundArchived]);
 
   useEffect(() => {
     setSearchPage(1);
@@ -1663,9 +1687,11 @@ function useVaultWorkspace({
     };
     const takeLoadedDeck = (loadedDeck: (currentDeck: VaultDeck) => VaultDeck) => {
       const droppedCards = takeDroppedCards();
+      // A deck that can't change now loads only its saved cards (#914).
+      const addedCards = seasonDeckLockReason() ? [] : droppedCards;
       setDecks((currentDecks) =>
         currentDecks.map((currentDeck) =>
-          currentDeck.deckId === deckId ? deckWithCardsAdded(loadedDeck(currentDeck), droppedCards) : currentDeck
+          currentDeck.deckId === deckId ? deckWithCardsAdded(loadedDeck(currentDeck), addedCards) : currentDeck
         )
       );
     };
@@ -1724,10 +1750,9 @@ function useVaultWorkspace({
       setDeckError(`${targetDeck.name} is a Collection: its cards come from your Vault, so add them there.`);
       return;
     }
-    if (isSeasonLocked) {
-      setDeckError(
-        isSeasonArchived ? "Decks can't change once the season is archived." : "Decks can change once the season loads."
-      );
+    const lockReason = seasonDeckLockReason();
+    if (lockReason) {
+      setDeckError(lockReason);
       return;
     }
     if (targetDeck?.isLoaded === false) {
@@ -1778,7 +1803,10 @@ function useVaultWorkspace({
     confirmAction({
       confirmLabel: "Create deck",
       message: `Create ${isCollection ? "Collection" : "deck"} ${nextDeckName}?`,
-      run: () => createDeckNamed(nextDeckName),
+      run: () => {
+        refuseLockedDeckChange();
+        return createDeckNamed(nextDeckName);
+      },
       success: `${isCollection ? "Collection" : "Deck"} ${nextDeckName} created.`,
       title: "Create deck"
     });
@@ -1985,7 +2013,10 @@ function useVaultWorkspace({
       confirmLabel: "Delete deck",
       danger: true,
       message: `Delete ${deckToDelete.name}? This removes the full deck and its current draft cards. ${CANNOT_UNDO}`,
-      run: () => handleDeleteDeck(deckToDelete),
+      run: () => {
+        refuseLockedDeckChange();
+        return handleDeleteDeck(deckToDelete);
+      },
       title: `Delete ${deckToDelete.name}`
     });
   }
@@ -2001,7 +2032,10 @@ function useVaultWorkspace({
         (activeDeckChange
           ? ` ${activeDeckChange}, so this save may be refused. Reload on the deck shows the change.`
           : ""),
-      run: handleSaveDeck,
+      run: () => {
+        refuseLockedDeckChange();
+        return handleSaveDeck();
+      },
       title: "Save Deck"
     });
   }
@@ -2043,7 +2077,10 @@ function useVaultWorkspace({
     confirmAction({
       confirmLabel: "Copy Deck",
       message: `Copy ${deckToCopy.name} into a new deck?${unsavedChangesLeftOut(deckToCopy)}`,
-      run: () => handleCopyDeck(deckToCopy),
+      run: () => {
+        refuseLockedDeckChange();
+        return handleCopyDeck(deckToCopy);
+      },
       title: "Copy Deck"
     });
   }
@@ -2098,7 +2135,10 @@ function useVaultWorkspace({
     confirmAction({
       confirmLabel: "Rename deck",
       message: `Rename ${deckToRename.name} to ${nextName}?`,
-      run: () => renameDeck(deckToRename, nextName),
+      run: () => {
+        refuseLockedDeckChange();
+        return renameDeck(deckToRename, nextName);
+      },
       title: "Rename deck"
     });
   }
@@ -2187,7 +2227,10 @@ function useVaultWorkspace({
       message: card
         ? `Use ${card.name} as the cover of ${deckToCover.name}?`
         : `Use the default cover for ${deckToCover.name}?`,
-      run: () => changeDeckCover(deckToCover, card?.cardId ?? null),
+      run: () => {
+        refuseLockedDeckChange();
+        return changeDeckCover(deckToCover, card?.cardId ?? null);
+      },
       success: "Deck cover updated.",
       title: "Change cover"
     });
@@ -2291,6 +2334,7 @@ function useVaultWorkspace({
     activeDeckDropTargetId,
     activeVaultDropTargetPane,
     isSeasonWorkspace,
+    refuseLockedDeckChange,
     ownedCards,
     paginatedSearchCards,
     searchSelectedCardIds,
