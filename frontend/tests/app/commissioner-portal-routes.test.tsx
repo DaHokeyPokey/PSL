@@ -7957,9 +7957,11 @@ describe("Commissioner season rules", () => {
   );
 
   // The draft form against a draft as the server keeps it (#909). A new season's name is taken, so a save that would make
-  // one is refused.
-  function draftServerFetch(server: ReturnType<typeof settingsServer>) {
+  // one is refused. `failures` counts the next publishes and detail loads that fail.
+  function draftServerFetch(server: ReturnType<typeof settingsServer>, failures: { detail?: number; publish?: number } = {}) {
+    const failing = { detail: 0, publish: 0, ...failures };
     return rulesFetchMock({}, (method, path, body) => {
+      const fails = (kind: "detail" | "publish") => failing[kind]-- > 0;
       if (path === "/api/v1/auth/me") {
         return verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]);
       }
@@ -7973,7 +7975,7 @@ describe("Commissioner season rules", () => {
         return upcomingListResponse([server.season]);
       }
       if (method === "GET" && path === "/api/v1/seasons/season-1") {
-        return jsonResponse({ season: server.season });
+        return fails("detail") ? jsonResponse({ detail: "Server error" }, { status: 500 }) : jsonResponse({ season: server.season });
       }
       if (method === "PUT" && path === "/api/v1/seasons/season-1/settings") {
         return server.save(body);
@@ -7982,7 +7984,7 @@ describe("Commissioner season rules", () => {
         return server.saveRules(body);
       }
       if (method === "POST" && path === "/api/v1/seasons/season-1/publish") {
-        return server.publish();
+        return fails("publish") ? jsonResponse({ detail: "Server error" }, { status: 500 }) : server.publish();
       }
       if (method === "POST" && path === "/api/v1/seasons") {
         return jsonResponse(
@@ -8123,6 +8125,76 @@ describe("Commissioner season rules", () => {
         ]);
       });
       expect(server.season).toMatchObject({ deck_minimum_size: 60, rules_text: "# Remote rules" });
+    }
+  );
+
+  it.each(["Save draft", "Save and publish"])(
+    "keeps rules cleared after a failed publish when %s then finds the settings changed elsewhere (#909)",
+    async (action) => {
+      const server = settingsServer({});
+      const fetchMock = draftServerFetch(server, { publish: 1 });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      await loadSavedDraft(user);
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# New rules" } });
+      await user.click(screen.getByRole("button", { name: "Save and publish" }));
+      await fireConfirmStep("Save and publish");
+      // The settings and the rules saved; the publish failed.
+      const failed = await findStepDialog("Save and publish");
+      await within(failed).findByRole("alert");
+      await user.click(within(failed).getByRole("button", { name: "Cancel" }));
+      expect(server.season).toMatchObject({ rules_text: "# New rules", status: "draft" });
+
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "" } });
+      server.changeElsewhere({ deck_minimum_size: 60 });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+
+      expect(await screen.findByText(SETTINGS_STALE)).toBeTruthy();
+      expect((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).value).toBe("60");
+      // The rules were cleared here, against the rules that save stored, so they stay cleared and unsaved.
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("");
+      fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+      fireEvent.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+      expect(draftWrites(fetchMock)).toEqual([
+        SETTINGS_SAVE,
+        "PUT /api/v1/seasons/season-1/rules",
+        "POST /api/v1/seasons/season-1/publish",
+        SETTINGS_SAVE
+      ]);
+    }
+  );
+
+  it.each(["Save draft", "Save and publish"])(
+    "keeps %s's step open with its edit when the draft can't be loaded after a stale save, and retries (#909)",
+    async (action) => {
+      const server = settingsServer(savedRules);
+      const fetchMock = draftServerFetch(server, { detail: 1 });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      await loadSavedDraft(user);
+      fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "14" } });
+      server.changeElsewhere({ deck_minimum_size: 60 });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+
+      // The reload failed, so the step stays open with the refusal and the form keeps the edit.
+      const refused = await findStepDialog(action);
+      expect(await within(refused).findByText(SETTINGS_STALE)).toBeTruthy();
+      expect((screen.getByLabelText("Season packs") as HTMLInputElement).value).toBe("14");
+      expect((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).value).toBe("40");
+
+      // A retry is refused again, and this time the reload shows the draft as it is now, with nothing published.
+      await fireConfirmStep(action);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.getByText(SETTINGS_STALE)).toBeTruthy();
+      expect((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).value).toBe("60");
+      expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE, SETTINGS_SAVE]);
+      expect(server.season).toMatchObject({ season_pack_count: 15, status: "draft" });
     }
   );
 });

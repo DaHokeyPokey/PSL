@@ -298,7 +298,10 @@ export function CreateSeasonForm({
       return savedSeason;
     }
     try {
-      return { ...savedSeason, ...(await saveSeasonRules(draftId, form.rulesText)) };
+      const withRules = { ...savedSeason, ...(await saveSeasonRules(draftId, form.rulesText)) };
+      // Before any publish, so a stale save after a failed one compares the editor with the rules now saved (#909).
+      savedDraftRef.current = withRules;
+      return withRules;
     } catch {
       setDrafts((current) => upsertDraft(current, savedSeason));
       throw new RulesNotSavedError();

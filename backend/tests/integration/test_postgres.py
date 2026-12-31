@@ -3493,10 +3493,18 @@ def test_two_settings_saves_from_the_same_version_save_once_in_postgres(
 
     async def race() -> None:
         world = await _seed_sandbox_week(sessionmaker)
-        async with sessionmaker() as session:
+        # A window of its own: the seed's dates count from today, where other seasons in this
+        # module are live, and the save refuses an overlap before it pauses.
+        first_day = date(2120, 6, 1)
+        async with sessionmaker.begin() as session:
             season = await session.get(Season, world.season_id)
+            round_record = await session.get(SeasonScheduleRound, world.round_id)
             assert season is not None
-            loaded = season.updated_at
+            assert round_record is not None
+            season.season_start_date = round_record.round_start_date = first_day
+            season.season_end_date = first_day + timedelta(days=48)
+            season.playoff_start_date = first_day + timedelta(days=56)
+            season.playoff_end_date = first_day + timedelta(days=70)
             settings: dict[str, Any] = {
                 field: getattr(season, field)
                 for field in (
@@ -3518,6 +3526,9 @@ def test_two_settings_saves_from_the_same_version_save_once_in_postgres(
                 )
             }
             season_packs = season.season_pack_count
+        # Read once the moved dates are committed, so both saves send the season's current version.
+        async with sessionmaker() as session:
+            loaded = await _settings_version(session, world.season_id)
 
         async def save() -> None:
             async with sessionmaker() as session:
@@ -3533,7 +3544,14 @@ def test_two_settings_saves_from_the_same_version_save_once_in_postgres(
                 )
 
         first_task = asyncio.create_task(save())
-        await asyncio.wait_for(first_is_paused.wait(), timeout=30)
+        paused = asyncio.create_task(first_is_paused.wait())
+        await asyncio.wait({first_task, paused}, timeout=30, return_when=asyncio.FIRST_COMPLETED)
+        if not paused.done():
+            paused.cancel()
+            if first_task.done():
+                # Raises the first save's own error, which refused it before the pause.
+                first_task.result()
+            pytest.fail("The first save never paused with the season locked.")
         second_task = asyncio.create_task(save())
         for _ in range(200):
             if second_task.done() or await _blocked_connection_count(sessionmaker) > 0:
@@ -3570,8 +3588,9 @@ def test_two_settings_saves_from_the_same_version_save_once_in_postgres(
                 )
             ).all()
         assert audit_rows == 1
-        # One notice for each of the season's two players.
-        assert sorted(notices) == sorted([world.one_id, world.two_id])
+        # One notice for each active participant: the two players and the commissioner, who
+        # runs the season without a seat but is still an active participant.
+        assert sorted(notices) == sorted([world.commissioner_id, world.one_id, world.two_id])
 
     integration_loop.run_until_complete(race())
 
