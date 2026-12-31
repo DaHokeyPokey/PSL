@@ -2080,6 +2080,53 @@ describe("auth route behavior", () => {
       await signOutFromResult(user, fetchMock);
     });
 
+    // A tab not verified yet still knows who it is signed in as, so its Sign out never ends another tab's player (#941).
+    it.each([
+      ["closes the step and never signs out the player another tab signed in", "another"],
+      ["still signs out the same player once", "same"]
+    ])("checks who is signed in on a return to an unverified tab with Sign out open: %s", async (_case, signedInMeanwhile) => {
+      let signedIn = unverifiedUserResponse;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "/api/v1/auth/logout") {
+          return new Response(undefined, { status: 204 });
+        }
+        if (url === "/api/v1/auth/me") {
+          return signedIn();
+        }
+        return sessionAwareFetch({ loggedIn: true })(input, init);
+      });
+      const logoutCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/logout").length;
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+      renderAt("/verification-required");
+      await user.click(await screen.findByRole("button", { name: "Sign out" }));
+      await findStepDialog("Sign out");
+
+      if (signedInMeanwhile === "another") {
+        signedIn = () =>
+          jsonResponse({
+            user: { id: "user-3", email: "other@example.test", username: "other_player", email_verified: false, global_roles: [] }
+          });
+      }
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+
+      if (signedInMeanwhile === "another") {
+        expect(await screen.findByText("Signed in as other_player in another tab.")).toBeTruthy();
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(await screen.findByText("other@example.test")).toBeTruthy();
+        expect(logoutCalls()).toBe(0);
+      } else {
+        await confirmStep(user, "Sign out");
+        expect(await screen.findByText("Signed out.")).toBeTruthy();
+        expect(logoutCalls()).toBe(1);
+      }
+    });
+
     it("offers Back to log in on Verify only once the session check says no one is signed in", async () => {
       let answerSession: (response: Response) => void = () => undefined;
       globalThis.fetch = vi.fn(

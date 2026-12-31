@@ -4515,14 +4515,14 @@ describe("AppShell", () => {
   describe("another tab signs in as someone else (#941)", () => {
     const TAB_USER_IDS: Record<string, string> = { alphaplayer: "user-1", bravoplayer: "user-2" };
 
-    function tabUserResponse(username: string): Response {
+    function tabUserResponse(username: string, emailVerified = true): Response {
       return jsonResponse({
         user: {
           id: TAB_USER_IDS[username],
           email: `${username}@example.test`,
           username,
           display_name: null,
-          email_verified: true,
+          email_verified: emailVerified,
           disabled: false,
           roles: ["member"],
           permissions: [],
@@ -4959,6 +4959,19 @@ describe("AppShell", () => {
           await tab.answerCheck();
 
           expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+          expect(saveCalls()).toBe(0);
+        });
+
+        // Someone else is signed in, verified or not: the page starts over for them, here on Verify your email (R6).
+        it("starts over on Verify your email when the check finds another player who hasn't verified, and never sends the write", async () => {
+          const { saveCalls, tab } = await confirmTheSaveWhileTheSecondCheckIsOut("bravoplayer");
+          await tab.answerCheck(tabUserResponse("bravoplayer", false));
+
+          expect(await screen.findByRole("heading", { name: "Verify your email" })).toBeTruthy();
+          expect(screen.getByText("bravoplayer@example.test")).toBeTruthy();
+          expect(await screen.findByText(/^Signed in as bravoplayer in another tab\./)).toBeTruthy();
+          expect(screen.queryByRole("heading", { name: "alphaplayer" })).toBeNull();
+          expect(screen.queryByRole("dialog")).toBeNull();
           expect(saveCalls()).toBe(0);
         });
 

@@ -57,6 +57,12 @@ const SESSION_CHECK_FAILED_MESSAGE = "Couldn't check who's signed in. Try again.
 type WriteConfirmation = { epoch: number; userId: string | null };
 const NO_CONFIRMATION: WriteConfirmation = { epoch: 0, userId: null };
 
+// Whoever a session is signed in as, verified or not: the return check and the write gate follow them (#941). Which
+// pages they may open still follows the session's status.
+function signedInUser(session: AuthSessionState): CurrentUser | null {
+  return "user" in session ? (session.user ?? null) : null;
+}
+
 // A write the shell's check of who is signed in refused unsent (#941).
 function isRefusedWrite(error: unknown): boolean {
   return error instanceof ApiClientError && error.code === "session_check_failed";
@@ -143,6 +149,8 @@ export function AppShell() {
   const lastReturnEpochRef = useRef(0);
   // Who the latest check (or sign-in) found signed in, and the tab's state when it was sent: the writes it lets go.
   const confirmedRef = useRef<WriteConfirmation>(NO_CONFIRMATION);
+  // Whoever this tab is signed in as, verified or not (signedInUser).
+  const tabUserIdRef = useRef<string | null>(null);
   // Paths match as the router matches them: in any case, with or without a trailing slash (#684).
   const isHomePage = matchPath("/home", location.pathname) !== null;
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
@@ -155,12 +163,17 @@ export function AppShell() {
     setViewerTimeZone("user" in nextSession ? (nextSession.user?.timezone ?? null) : null);
     sessionCheckRef.current += 1;
     isSignedInRef.current = nextSession.status === "authenticated";
+    const nextTabUserId = signedInUser(nextSession)?.id ?? null;
+    if (nextTabUserId !== tabUserIdRef.current) {
+      tabUserIdRef.current = nextTabUserId;
+      confirmedRef.current = { epoch: checkedAtEpoch, userId: nextTabUserId };
+      sessionPeriodRef.current += 1;
+    }
     const nextUserId = nextSession.status === "authenticated" ? nextSession.user.id : null;
     if (nextUserId !== menuUserIdRef.current) {
       // A new signed-in period (or none) starts with no menu profile and no pending menu load, the user menu shut with
       // no unread count coming, and no sandbox status, so nothing of the last player's shows for the next (#941).
       menuUserIdRef.current = nextUserId;
-      confirmedRef.current = { epoch: checkedAtEpoch, userId: nextUserId };
       menuLoadRef.current += 1;
       menuUnreadLoadRef.current += 1;
       sessionPeriodRef.current += 1;
@@ -221,8 +234,9 @@ export function AppShell() {
     const nextSession = await loadCurrentUser();
     if (sessionCheckRef.current === checkId) {
       setSession(nextSession, epoch);
-      if (identityCheckRef.current === identityCheckId && nextSession.status === "authenticated") {
-        confirmedRef.current = { epoch, userId: nextSession.user.id };
+      const checkedUser = signedInUser(nextSession);
+      if (identityCheckRef.current === identityCheckId && checkedUser) {
+        confirmedRef.current = { epoch, userId: checkedUser.id };
       }
     }
     return nextSession;
@@ -247,15 +261,13 @@ export function AppShell() {
       confirmedRef.current = NO_CONFIRMATION;
       const period = sessionPeriodRef.current;
       const nextSession = await loadCurrentUser();
+      const nextUser = signedInUser(nextSession);
       // A failure, or an answer a newer check or a session change has overtaken, confirms no one.
-      if (
-        identityCheckRef.current !== checkId ||
-        sessionPeriodRef.current !== period ||
-        nextSession.status !== "authenticated"
-      ) {
+      if (identityCheckRef.current !== checkId || sessionPeriodRef.current !== period || !nextUser) {
         return;
       }
-      if (nextSession.user.id !== menuUserIdRef.current) {
+      // Another player, verified or not: one who hasn't verified gets Verify your email.
+      if (nextUser.id !== tabUserIdRef.current) {
         // Another player gets the page anew, as a sign-in as them through the step does (#939): the edits are dropped.
         const dropped = currentUnsavedChanges() ? " Changes that weren't saved were dropped." : "";
         // The shell's own step (Logout's) spoke for the first player, so confirming it can't sign out this one; a step
@@ -265,9 +277,9 @@ export function AppShell() {
         }
         setPageKey((key) => key + 1);
         setSession(nextSession);
-        showSuccess(`Signed in as ${nextSession.user.username} in another tab.${dropped}`);
+        showSuccess(`Signed in as ${nextUser.username} in another tab.${dropped}`);
       }
-      confirmedRef.current = { epoch, userId: nextSession.user.id };
+      confirmedRef.current = { epoch, userId: nextUser.id };
     }
 
     function startCheck(): Promise<void> {
@@ -276,7 +288,7 @@ export function AppShell() {
         do {
           epoch = tabEpochRef.current;
           await checkOnce();
-        } while (lastReturnEpochRef.current > epoch && isSignedInRef.current && !keptUnsavedRef.current);
+        } while (lastReturnEpochRef.current > epoch && tabUserIdRef.current && !keptUnsavedRef.current);
         sessionCheckOutRef.current = null;
       })();
       sessionCheckOutRef.current = check;
@@ -296,7 +308,7 @@ export function AppShell() {
         lastReturnEpochRef.current = ++tabEpochRef.current;
       }
       if (
-        isSignedInRef.current &&
+        tabUserIdRef.current &&
         !keptUnsavedRef.current &&
         !sessionCheckOutRef.current &&
         sessionRequestsOutRef.current === 0
@@ -316,11 +328,11 @@ export function AppShell() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     // Not for a signed-out tab's sign-in, nor the sign-in step's, which follows a session the server ended.
     setWriteGate(() => {
-      if (!isSignedInRef.current || keptUnsavedRef.current) {
+      const userId = tabUserIdRef.current;
+      if (!userId || keptUnsavedRef.current) {
         return undefined;
       }
       const period = sessionPeriodRef.current;
-      const userId = menuUserIdRef.current;
       const isConfirmed = () =>
         sessionPeriodRef.current === period &&
         confirmedRef.current.epoch === tabEpochRef.current &&
