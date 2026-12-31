@@ -61,6 +61,7 @@ function SeasonWorkspace() {
       {/* Keyed by season: another season's workspace starts fresh, without this season's pool, decks or loads. */}
       <VaultDeckBuilderPage
         changedDeckIds={weeklyAdd.changedDeckIds}
+        isSeasonArchived={weeklyAdd.isSeasonArchived}
         key={seasonId}
         openModule={openModule}
         openRequestKey={location.key}

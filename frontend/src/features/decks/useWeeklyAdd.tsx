@@ -56,6 +56,8 @@ export function useWeeklyAdd(
   const [seasonStartDate, setSeasonStartDate] = useState<string | null>(null);
   // The server locks every week once the season is over; null until the season loads.
   const [hasSeasonEnded, setHasSeasonEnded] = useState<boolean | null>(null);
+  // An archived season's decks never change (#914).
+  const [isSeasonArchived, setIsSeasonArchived] = useState(false);
   // Counts the season reads, so only the newest one says whether the season is over.
   const seasonReadRef = useRef(0);
   const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
@@ -121,6 +123,7 @@ export function useWeeklyAdd(
     setSeasonSets(null);
     setSeasonStartDate(null);
     setHasSeasonEnded(null);
+    setIsSeasonArchived(false);
     setIsMember(null);
     setCatchUpLastWeek(null);
     setOpenWeeks([]);
@@ -136,6 +139,7 @@ export function useWeeklyAdd(
           if (seasonReadRef.current === seasonRead) {
             setHasSeasonEnded(isSeasonOver(season));
           }
+          setIsSeasonArchived(season.status === "archived");
           setIsMember(season.userIsParticipant);
           // The server works out the week, on the clock and dates it closes weeks by (#461).
           setCatchUpLastWeek(season.inCatchUp ? season.weeklyAddCurrentWeek : null);
@@ -764,6 +768,7 @@ export function useWeeklyAdd(
     dialogs,
     // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
     isDirty: isWeeklyAddOpen && picksDiffer,
+    isSeasonArchived,
     refresh,
     poolReloadKey,
     renderButton,

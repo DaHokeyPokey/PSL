@@ -186,6 +186,17 @@ def _is_admin(global_roles: tuple[GlobalRole, ...]) -> bool:
     return GlobalRole.ADMIN in global_roles
 
 
+_MATCHES_ARCHIVED = "Matches can't change once the season is archived."
+
+
+def _refuse_archived_season(
+    season: Season, *, message: str = "The schedule can't change once the season is archived."
+) -> None:
+    # An archived season is frozen (#533): its schedule and match times too (#914).
+    if season.status is SeasonStatus.ARCHIVED:
+        raise ScheduleValidationError(("season_archived",), code="season_archived", message=message)
+
+
 def generate_round_robin_draft(
     *,
     participant_user_ids: tuple[uuid.UUID, ...],
@@ -1145,6 +1156,7 @@ async def generate_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
+    _refuse_archived_season(season)
     participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
@@ -1187,6 +1199,7 @@ async def shuffle_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
+    _refuse_archived_season(season)
     participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
@@ -1232,6 +1245,7 @@ async def replace_manual_draft_schedule(
         actor_user_id=actor_user_id,
         actor_global_roles=actor_global_roles,
     )
+    _refuse_archived_season(season)
     participants = await _load_schedule_players(db, season=season)
     existing_draft, warnings = await _active_draft_replacement_target(
         db,
@@ -1394,6 +1408,7 @@ async def publish_schedule(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season)
         draft_schedule = await _load_schedule_by_status(
             db,
             season_id=season.id,
@@ -1751,6 +1766,7 @@ async def set_main_table_match(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season, message=_MATCHES_ARCHIVED)
         schedule = await _load_schedule_by_status(
             db,
             season_id=season.id,
@@ -1832,6 +1848,7 @@ async def set_agreed_match_time(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season, message=_MATCHES_ARCHIVED)
         # Regular-season and playoff matches alike, once their own schedule is published.
         match = await _load_match(
             db,

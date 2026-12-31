@@ -147,6 +147,8 @@ export interface VaultSearchResults {
 export interface VaultDeckBuilderPageProps {
   // The season decks the last Weekly Add save changed; they re-fetch with the pool on the next reload key.
   changedDeckIds?: readonly string[];
+  // The season is archived, so its decks open and export but never change (#914).
+  isSeasonArchived?: boolean;
   // The module a link asked for (?open=pool or ?open=decks); the workspace opens it in a pane.
   openModule?: VaultModule;
   // New on every navigation, even to the same address, so asking for the same module again reopens it.

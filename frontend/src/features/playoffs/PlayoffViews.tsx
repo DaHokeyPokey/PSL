@@ -391,7 +391,8 @@ function BracketPage({
     return (
       <>
         {canManage ? <PlayoffSteps bracket={bracket} today={today} /> : null}
-        {isDraft ? (
+        {/* An archived season's draft is never published (#533): no seed order or approval for it (#914). */}
+        {isDraft && page.season.status === "archived" ? null : isDraft ? (
           <div className="psl-playoff-manage">
             <SeedOrderPanel
               bracket={bracket}

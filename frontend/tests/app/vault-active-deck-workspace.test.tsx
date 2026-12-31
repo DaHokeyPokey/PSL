@@ -26,6 +26,7 @@ import {
   ownershipCheckDraft,
   ownershipCheckGroup,
   openDeckFromHome,
+  openPaneModule,
   openSourceFromHome,
   profileDeckDetailEnvelope,
   profileDeckEnvelope,
@@ -135,8 +136,9 @@ function seasonDeckMatch(
 
 function seasonFetch({
   matches = [],
-  stats
-}: { matches?: ReturnType<typeof seasonDeckMatch>[]; stats?: Record<string, unknown> } = {}) {
+  stats,
+  status = "active"
+}: { matches?: ReturnType<typeof seasonDeckMatch>[]; stats?: Record<string, unknown>; status?: string } = {}) {
   const deckSummary = stats ? { ...SEASON_DECK_SUMMARY, stats } : SEASON_DECK_SUMMARY;
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
@@ -163,7 +165,7 @@ function seasonFetch({
         season: {
           id: "season-1",
           name: "Copy Limit Season",
-          status: "active",
+          status,
           selected_set: { id: "set-1", code: "m10", name: "Magic 2010" },
           selected_set_id: "set-1",
           secondary_selected_set: null,
@@ -436,6 +438,40 @@ describe("Active deck workspace", () => {
 
     const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
     expect(within(actions).getByRole("button", { name: "Export to Profile" })).toBeTruthy();
+  });
+
+  // An archived season is frozen (#914): its decks open, export and go to the Profile, but never change.
+  it.each([
+    ["active", true],
+    ["archived", false]
+  ] as const)("offers changes to an %s season's decks: %s; exports either way (#914)", async (status, canChange) => {
+    globalThis.fetch = seasonFetch({ status }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const shows = (scope: HTMLElement, name: string) => within(scope).queryByRole("button", { name }) !== null;
+
+    renderSeasonVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    const deckBox = await screen.findByRole("article", { name: "Copy Limit Deck deck" });
+    // The season loads beside the decks, and says whether they can change.
+    await waitFor(() => expect(shows(document.body, "New season deck")).toBe(canChange));
+    expect(
+      ["Rename", "Change cover of", "Copy", "Delete"].map((action) => shows(deckBox, `${action} Copy Limit Deck`))
+    ).toEqual([canChange, canChange, canChange, canChange]);
+    expect(shows(deckBox, "Export Copy Limit Deck")).toBe(true);
+
+    const deckPanel = await openDeckFromHome(user, "Copy Limit Deck");
+    const actions = within(deckPanel).getByRole("group", { name: "Deck actions" });
+    expect(
+      ["Rename deck", "Change cover", "Copy deck", "Delete deck", "Discard Deck", "Save Deck"].map((name) =>
+        shows(actions, name)
+      )
+    ).toEqual([canChange, canChange, canChange, canChange, canChange, canChange]);
+    expect([shows(actions, "Export"), shows(actions, "Export to Profile")]).toEqual([true, true]);
+    // Its cards stay as saved: no card leaves the deck.
+    await user.click(within(deckCardView(deckPanel)).getByRole("button", { name: "List view" }));
+    await within(deckPanel).findByRole("button", { name: "View details for Lightning Bolt" });
+    expect(shows(deckListRow(deckPanel, "Lightning Bolt"), "Delete Lightning Bolt")).toBe(canChange);
   });
 
   it("renames a season deck in place from its header through the confirm step, and tells other windows (#466)", async () => {

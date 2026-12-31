@@ -191,7 +191,10 @@ interface VaultWorkspacePanes {
 }
 
 interface VaultWorkspaceOptions
-  extends Pick<VaultDeckBuilderPageProps, "changedDeckIds" | "poolReloadKey" | "seasonId" | "seasonSets" | "workspaceMode"> {
+  extends Pick<
+    VaultDeckBuilderPageProps,
+    "changedDeckIds" | "isSeasonArchived" | "poolReloadKey" | "seasonId" | "seasonSets" | "workspaceMode"
+  > {
   panes: VaultWorkspacePanes;
   // An open deck's Grid or List, one choice for the page's profile and season decks (AID-717).
   deckCardView: LibraryView;
@@ -213,6 +216,7 @@ type VaultWorkspace = ReturnType<typeof useVaultWorkspace>;
  */
 export function VaultDeckBuilderPage({
   changedDeckIds,
+  isSeasonArchived = false,
   openModule,
   openRequestKey,
   poolReloadKey,
@@ -274,6 +278,8 @@ export function VaultDeckBuilderPage({
     changedDeckIds,
     deckCardView,
     deckLibraryDensity,
+    // /vault's own season modules show only a scheduled or active season, so only the season page passes this.
+    isSeasonArchived,
     panes: panesFor(false),
     poolReloadKey,
     seasonId,
@@ -604,6 +610,7 @@ function useVaultWorkspace({
   changedDeckIds = [],
   deckCardView,
   deckLibraryDensity,
+  isSeasonArchived = false,
   onDeckExported,
   panes,
   poolReloadKey = 0,
@@ -1695,6 +1702,10 @@ function useVaultWorkspace({
       setDeckError(`${targetDeck.name} is a Collection: its cards come from your Vault, so add them there.`);
       return;
     }
+    if (isSeasonArchived) {
+      setDeckError("Decks can't change once the season is archived.");
+      return;
+    }
     if (targetDeck?.isLoaded === false) {
       droppedDeckCardsRef.current[deckId] = [...(droppedDeckCardsRef.current[deckId] ?? []), ...cardsToAdd];
       if (deckDetailLoadOutRef.current[deckId] !== (deckDetailRequestRef.current[deckId] ?? 0)) {
@@ -2652,6 +2663,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSavingDeck,
     isSavingProfileVault,
     isSearchingSourceCards,
+    isSeasonArchived,
     isSeasonWorkspace,
     seasonId: seasonId ?? null,
     libraryDensity,

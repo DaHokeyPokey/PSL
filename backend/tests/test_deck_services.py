@@ -1925,7 +1925,11 @@ def test_a_season_deck_rename_follows_the_card_save_rule(
     )
 
     owner_may_write = actor == "me" and seat_status is SeasonParticipantStatus.ACTIVE
-    assert renamed == saved == ("written" if owner_may_write else "season_deck_not_found")
+    expected = "written" if owner_may_write else "season_deck_not_found"
+    # An archived season refuses every seat holder's deck write (D-281, #914).
+    if season_status is SeasonStatus.ARCHIVED and seat_status is SeasonParticipantStatus.ACTIVE:
+        expected = "season_archived"
+    assert renamed == saved == expected
     covered = outcome(
         deck_services.set_season_deck_cover(
             world.db,

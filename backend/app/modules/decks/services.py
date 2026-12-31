@@ -78,6 +78,7 @@ from app.modules.seasons.models import (
     SeasonScheduleKind,
     SeasonScheduleRound,
     SeasonScheduleStatus,
+    SeasonStatus,
 )
 from app.modules.seasons.shared import _commissioner_with_key, season_pool_row_conditions
 from app.modules.seasons.standings import read_finished_match
@@ -724,6 +725,7 @@ async def _require_season_write_participant(
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     lock_season: bool = False,
+    allow_archived: bool = False,
 ) -> tuple[Season, SeasonParticipant]:
     season = await _load_season(db, season_id=season_id, key_share_lock=lock_season)
     if season is None:
@@ -735,6 +737,12 @@ async def _require_season_write_participant(
     )
     if participant is None:
         raise SeasonDeckNotFoundError()
+    # An archived season is frozen (#533); a player still exports a deck to keep it (D-286).
+    if season.status is SeasonStatus.ARCHIVED and not allow_archived:
+        raise SeasonDeckValidationError(
+            code="season_archived",
+            message="Decks can't change once the season is archived.",
+        )
     return season, participant
 
 
@@ -1218,6 +1226,7 @@ async def check_season_deck_ownership(
         db,
         season_id=season_id,
         actor_user_id=actor_user_id,
+        allow_archived=True,
     )
     detail_rows = await _load_draft_detail_rows(db, quantities=quantities)
     if detail_rows is None:
@@ -1635,6 +1644,7 @@ async def export_season_deck_to_profile(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
+            allow_archived=True,
         )
         source = await _load_season_deck(
             db,
