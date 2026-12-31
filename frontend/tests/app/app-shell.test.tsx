@@ -4232,6 +4232,126 @@ describe("AppShell", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Log in" })).toBeTruthy();
     });
+    expect(await screen.findByText("Signed out.")).toBeTruthy();
+  });
+
+  it("keeps the player signed in when the sign-out request fails, and Sign out tries again (#940)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/logout") {
+        throw new TypeError("Failed to fetch");
+      }
+      return baseFetch(input, init);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const logoutCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === "/api/v1/auth/logout").length;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
+
+    // The session cookie still works, so the step stays open with the error and the player stays signed in.
+    const dialog = await findStepDialog("Sign out");
+    expect(await within(dialog).findByText("Sign out failed. Try again.")).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+    expect(screen.queryByText("Signed out.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+    expect(logoutCalls()).toBe(1);
+
+    // Sign out again retries.
+    await confirmStep(user, "Sign out");
+    await waitFor(() => expect(logoutCalls()).toBe(2));
+    expect(await within(dialog).findByText("Sign out failed. Try again.")).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+
+    // Logout isn't left stuck on "Logging out".
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    expect((await screen.findByRole("menuitem", { name: "Logout" })).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("signs out when the sign-out request answers 401, as that session is already over (#940)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/logout") {
+        return jsonResponse(
+          { error: { code: "unauthenticated", message: "Authentication required." } },
+          { status: 401 }
+        );
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Sign out");
+
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Signed out.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("still warns before leaving unsaved changes after a failed sign-out (#940)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/logout") {
+        throw new TypeError("Failed to fetch");
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.type(screen.getByLabelText("Current password"), "Current1!");
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Leave without saving");
+    const signOutLeave = await findStepDialog("Leave without saving");
+    expect(await within(signOutLeave).findByText("Sign out failed. Try again.")).toBeTruthy();
+    await user.click(within(signOutLeave).getByRole("button", { name: "Stay" }));
+
+    // Still signed in with the edits, so leaving the page asks again.
+    await user.click(screen.getByRole("link", { name: "Go to Home" }));
+    expect(await findLeaveDialog()).toBeTruthy();
+    expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Current1!");
+  });
+
+  it("signs out with unsaved changes when the sign-out request answers 401, with no second leave warning (#940)", async () => {
+    const baseFetch = createProfileRouteFetch();
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/logout") {
+        return jsonResponse(
+          { error: { code: "unauthenticated", message: "Authentication required." } },
+          { status: 401 }
+        );
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderProfileShell();
+
+    await screen.findByRole("heading", { name: "planeswalker" });
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.type(screen.getByLabelText("Current password"), "Current1!");
+    await user.click(screen.getByRole("button", { name: "Open user menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Logout" }));
+    await confirmStep(user, "Leave without saving");
+
+    expect(await screen.findByRole("form", { name: "Log in" })).toBeTruthy();
+    expect(await screen.findByText("Signed out.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps backend details out of user-facing session errors", async () => {
