@@ -509,8 +509,13 @@ async def save_profile_vault(
                 entries_to_delete.append(entry)
 
         if change_metadata:
-            for entry in entries_to_delete:
-                await db.execute(delete(ProfileVaultEntry).where(ProfileVaultEntry.id == entry.id))
+            for batch in batched([entry.id for entry in entries_to_delete], 30_000):
+                # "fetch": the default compares every loaded row with every id; 5,000 took 90 s.
+                await db.execute(
+                    delete(ProfileVaultEntry)
+                    .where(ProfileVaultEntry.id.in_(batch))
+                    .execution_options(synchronize_session="fetch")
+                )
             # Added last, so no read or delete above flushes them before the clash check.
             for entry in entries_to_add:
                 db.add(entry)
