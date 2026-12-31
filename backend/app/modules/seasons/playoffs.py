@@ -1319,6 +1319,7 @@ async def adjust_draft_playoff_seeds(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season)
         bracket = await _load_bracket(db, season_id=season.id, for_update=True)
         if bracket is None:
             raise PlayoffNotFoundError()

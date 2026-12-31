@@ -125,6 +125,8 @@ export interface VaultCardInteractionModel {
   setDecks: StateSetter<VaultDeck[]>;
   // Adds cards to a deck at once, or once its detail loads (#440).
   addCardsToDeck: (deckId: string, cards: VaultCardSummary[]) => void;
+  // Throws the reason a deck can't change now, as a removal's confirm step runs (#914).
+  refuseLockedDeckChange: () => void;
   setSubmittedVaultFilters: StateSetter<VaultCardFilters>;
   setProfileVaultError: StateSetter<string | null>;
   setVaultNotice: StateSetter<string | null>;
@@ -464,6 +466,8 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       danger: true,
       message: `Remove ${stackCards[0].card.name} from ${activeDeck?.name}?`,
       run: () => {
+        // A removal confirmed once the season turned out archived, or while it is read again, changes nothing (#914).
+        model.refuseLockedDeckChange();
         deleteDeckCardStack(deckId, stackKey, selectionId);
         return deckRemovedMessage(stackCards.length);
       },
@@ -483,6 +487,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       danger: true,
       message: `Remove ${cardsLabel(copies)} from ${activeDeck?.name}?`,
       run: () => {
+        model.refuseLockedDeckChange();
         subtractDeckCardStacks(selectionIds);
         return deckRemovedMessage(copies);
       },
@@ -503,6 +508,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
       danger: true,
       message: `Delete ${copies === 1 ? "1 selected card" : `${copies} selected cards`} from ${activeDeck?.name}?`,
       run: () => {
+        model.refuseLockedDeckChange();
         deleteSelectedDeckCardStacks();
         return deckRemovedMessage(copies);
       },

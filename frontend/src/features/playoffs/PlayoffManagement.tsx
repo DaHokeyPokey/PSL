@@ -184,7 +184,8 @@ export function AfterPublishingPanel({
   onReopen: () => void;
   season: SeasonDetail;
 }) {
-  if (bracket.status === "finalized" && season.status === "archived") {
+  // An archived season is frozen (#533): nothing is left to reopen, finalize or archive (#914).
+  if (season.status === "archived") {
     return null;
   }
   const isDraft = bracket.status === "draft";

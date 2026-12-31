@@ -72,6 +72,8 @@ export function DeckLibraryPanel({
   const { currentPage, rangeText, totalPages } = view.pagination;
   const sortDirectionLabel = `Sort direction: ${view.sortDirection === "asc" ? "ascending" : "descending"}`;
   const newDeckLabel = isSeasonWorkspace ? "New season deck" : "New deck";
+  // An archived season, or one not read yet, takes no new deck and no dropped cards (#914); actions carries it to each deck's buttons.
+  const canChangeDecks = !actions.isSeasonLocked;
   const noVisibleMatches = view.visibleDecks.length === 0 && decks.length > 0;
   // Name the active filters so the copy never blames search when the color filter removed the matches.
   let noMatchMessage: string | null = null;
@@ -215,13 +217,13 @@ export function DeckLibraryPanel({
             </span>
           )}
         </div>
-        {libraryView === "table" ? (
+        {libraryView === "table" && canChangeDecks ? (
           <button className="button psl-deck-library-table-create" onClick={openCreateDeckDialog} type="button">
             <Plus aria-hidden="true" className="psl-vault-icon" size={15} />
             <span>{newDeckLabel}</span>
           </button>
         ) : null}
-        <span className="psl-vault-results-hint">Drop cards on a deck to add them</span>
+        {canChangeDecks ? <span className="psl-vault-results-hint">Drop cards on a deck to add them</span> : null}
         {totalPages > 1 ? (
           <nav aria-label="Deck pages" className="psl-vault-source-pagination psl-deck-library-pagination">
             <span className="psl-deck-library-range">{rangeText}</span>
@@ -279,14 +281,16 @@ export function DeckLibraryPanel({
         </div>
       ) : (
         <div className={`psl-deck-home-grid psl-deck-home-grid-density-${libraryDensity}`}>
-          <button
-            className="psl-deck-home-card psl-deck-home-create-card"
-            onClick={openCreateDeckDialog}
-            type="button"
-          >
-            <Plus aria-hidden="true" className="psl-vault-icon" size={24} />
-            <span>{newDeckLabel}</span>
-          </button>
+          {canChangeDecks ? (
+            <button
+              className="psl-deck-home-card psl-deck-home-create-card"
+              onClick={openCreateDeckDialog}
+              type="button"
+            >
+              <Plus aria-hidden="true" className="psl-vault-icon" size={24} />
+              <span>{newDeckLabel}</span>
+            </button>
+          ) : null}
           {view.pageDecks.map((deck) => (
             <article
               aria-label={`${deck.name} deck`}

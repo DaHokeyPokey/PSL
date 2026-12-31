@@ -78,6 +78,7 @@ from app.modules.seasons.models import (
     SeasonScheduleKind,
     SeasonScheduleRound,
     SeasonScheduleStatus,
+    SeasonStatus,
 )
 from app.modules.seasons.shared import _commissioner_with_key, season_pool_row_conditions
 from app.modules.seasons.standings import read_finished_match
@@ -723,9 +724,11 @@ async def _require_season_write_participant(
     *,
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
-    lock_season: bool = False,
+    allow_archived: bool = False,
 ) -> tuple[Season, SeasonParticipant]:
-    season = await _load_season(db, season_id=season_id, key_share_lock=lock_season)
+    # FOR KEY SHARE waits for an archive holding the season FOR UPDATE, so the status read below
+    # is the one it commits; a write holding it makes the archive wait (#914).
+    season = await _load_season(db, season_id=season_id, key_share_lock=not allow_archived)
     if season is None:
         raise SeasonDeckNotFoundError()
     participant = await _load_active_season_participant(
@@ -735,6 +738,12 @@ async def _require_season_write_participant(
     )
     if participant is None:
         raise SeasonDeckNotFoundError()
+    # An archived season is frozen (#533); a player still exports a deck to keep it (D-286).
+    if season.status is SeasonStatus.ARCHIVED and not allow_archived:
+        raise SeasonDeckValidationError(
+            code="season_archived",
+            message="Decks can't change once the season is archived.",
+        )
     return season, participant
 
 
@@ -1033,8 +1042,10 @@ async def save_season_deck_cards(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
-        # The first lock, before the deck and ownership reads: a pool save holds it while it
-        # fits this owner's decks, so this save waits and then sees the pool it left (#335).
+        # After the season's lock (#914), before the deck and ownership reads: a pool save holds
+        # it while it fits this owner's decks, so this save waits and then sees the pool it left
+        # (#335). A pool save also locks the season first (FOR SHARE, which FOR KEY SHARE never
+        # waits for), so both take season, owner intake, then deck.
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         # Locked, so a delete of this deck at the same time leaves this save no deck (#598).
         # FOR NO KEY UPDATE: a result entry naming the deck, holding its season FOR UPDATE, takes
@@ -1218,6 +1229,7 @@ async def check_season_deck_ownership(
         db,
         season_id=season_id,
         actor_user_id=actor_user_id,
+        allow_archived=True,
     )
     detail_rows = await _load_draft_detail_rows(db, quantities=quantities)
     if detail_rows is None:
@@ -1255,8 +1267,8 @@ async def copy_season_deck(
             season_id=season_id,
             actor_user_id=actor_user_id,
         )
-        # The first lock, as in save_season_deck_cards: the copies come from rows a pool save
-        # may be fitting to the owner's pool (#335).
+        # After the season's lock, as in save_season_deck_cards: the copies come from rows a pool
+        # save may be fitting to the owner's pool (#335).
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         # Locked as in save_season_deck_cards: a delete at the same time leaves no deck (#598).
         source = await _load_season_deck(
@@ -1352,11 +1364,10 @@ async def delete_season_deck(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
-            lock_season=True,
         )
         # The locks a deck save or copy takes, in their order: one landing meanwhile waits, then
-        # finds no deck (#598). The intake lock first, or a pool save fitting this deck's cards
-        # (it holds them, then updates the deck) deadlocks with the deck lock.
+        # finds no deck (#598). The intake lock before the deck's, or a pool save fitting this
+        # deck's cards (it holds them, then updates the deck) deadlocks with the deck lock.
         await _lock_owner_intake(db, season_id=season.id, owner_user_id=actor_user_id)
         deck = await _load_season_deck(
             db,
@@ -1410,7 +1421,6 @@ async def rename_season_deck(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
-            lock_season=True,
         )
         # Locked first, so a rename racing this one waits and audits the name this one leaves.
         deck = await _load_season_deck(
@@ -1490,7 +1500,6 @@ async def set_season_deck_cover(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
-            lock_season=True,
         )
         # Locked first, so a cover change racing this one waits and audits the cover this one leaves.
         deck = await _load_season_deck(
@@ -1635,6 +1644,7 @@ async def export_season_deck_to_profile(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
+            allow_archived=True,
         )
         source = await _load_season_deck(
             db,

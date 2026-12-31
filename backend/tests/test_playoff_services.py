@@ -2878,6 +2878,81 @@ def test_playoff_bracket_writes_are_refused_on_an_archived_season(
     assert (db.commit_count, db.rollback_count) == (0, 1)
 
 
+def test_adjusting_draft_seeds_is_refused_on_an_archived_season() -> None:
+    actor = _user(0, username="commissioner")
+    season = _season(actor.id, playoff_slots=4, status=SeasonStatus.ARCHIVED)
+    manager = _participant(
+        season_id=season.id,
+        user_id=actor.id,
+        role=SeasonParticipantRole.COMMISSIONER,
+    )
+    schedule = _playoff_schedule(season.id, SeasonScheduleStatus.DRAFT)
+    bracket = _bracket(season, schedule)
+    users = tuple(_user(index) for index in range(1, 5))
+    seeds = tuple(
+        SeasonPlayoffSeed(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            seed_number=index,
+            season_participant_id=uuid.uuid4(),
+            user_id=user.id,
+        )
+        for index, user in enumerate(users, start=1)
+    )
+    semifinals = tuple(
+        SeasonPlayoffMatch(
+            id=uuid.uuid4(),
+            bracket_id=bracket.id,
+            schedule_id=schedule.id,
+            round_number=1,
+            match_number=number,
+            label=f"Semifinal {number}",
+            bracket_stage="championship",
+            player_one_seed_number=high_seed,
+            player_one_user_id=users[high_seed - 1].id,
+            player_two_seed_number=low_seed,
+            player_two_user_id=users[low_seed - 1].id,
+        )
+        for number, (high_seed, low_seed) in enumerate(((1, 4), (2, 3)), start=1)
+    )
+    # Without the archived check the reorder goes on: no results, the seeds, the two
+    # semifinals, then no schedule players and no season matches.
+    db = FakePlayoffSession(
+        execute_results=[
+            [season],
+            [manager],
+            [bracket],
+            [schedule],
+            [],
+            list(seeds),
+            list(semifinals),
+            [],
+            [],
+        ]
+    )
+    db.season_participants = [manager]
+
+    with pytest.raises(PlayoffValidationError) as raised:
+        asyncio.run(
+            adjust_draft_playoff_seeds(
+                db,
+                season_id=season.id,
+                seed_user_ids=(users[1].id, users[0].id, users[2].id, users[3].id),
+                actor_user_id=actor.id,
+                actor_global_roles=(),
+            )
+        )
+
+    assert raised.value.blockers == ("season_already_archived",)
+    assert [seed.seed_number for seed in seeds] == [1, 2, 3, 4]
+    assert [(match.player_one_user_id, match.player_two_user_id) for match in semifinals] == [
+        (users[0].id, users[3].id),
+        (users[1].id, users[2].id),
+    ]
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+
+
 
 def test_reopen_playoff_bracket_reverts_approval_state_before_playoff_result_activity() -> None:
     actor = _user(0, username="commissioner")

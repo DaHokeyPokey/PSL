@@ -14597,6 +14597,29 @@ describe("match page redesign (#733)", () => {
       );
     });
 
+    it("leaves the picker out of an archived season's unplayed match, as the server refuses a time then (#914)", async () => {
+      const frozen = "Results can't change once the season is archived.";
+      openMatch({
+        onRequest: (_method, path) =>
+          path === "/seasons/season-1" ? jsonResponse(seasonEnvelope("member", "archived")) : undefined,
+        result: { result: null, locked_reason: frozen }
+      });
+
+      expect(await screen.findByText(frozen)).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Agree a time with Troi" })).toBeNull();
+      expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
+    });
+
+    it("still shows an active season's unplayed match the picker (#914)", async () => {
+      openMatch({
+        onRequest: (_method, path) =>
+          path === "/seasons/season-1" ? jsonResponse(seasonEnvelope("member", "active")) : undefined
+      });
+
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Day")).toHaveLength(7));
+    });
+
     it("draws the picker in the mockup's sizes (frame 1)", async () => {
       openMatch();
       const user = userEvent.setup();
