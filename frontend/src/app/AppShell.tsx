@@ -2,7 +2,7 @@ import { createContext, Suspense, useCallback, useEffect, useMemo, useRef, useSt
 import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser } from "../api/auth";
-import { setUnauthenticatedHandler } from "../api/client";
+import { ApiClientError, setUnauthenticatedHandler } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
 import { listNotifications } from "../api/seasons";
@@ -372,19 +372,26 @@ export function AppShell() {
 
   function handleLogout() {
     setIsUserMenuOpen(false);
+    const unsaved = currentUnsavedChanges();
     async function signOut() {
       setIsLoggingOut(true);
       try {
         await logoutUser();
+      } catch (error) {
+        // Signed out only once the server ended the session; a 401 says it already had (#940).
+        if (!(error instanceof ApiClientError && error.status === 401)) {
+          throw new Error("Sign out failed. Try again.");
+        }
       } finally {
-        setSession({ status: "unauthenticated" });
         setIsLoggingOut(false);
-        navigate("/login", { replace: true });
       }
+      // Only now: a failed sign-out stays on the page with the edits, and its leave warning still asks.
+      unsaved?.allowLeaving();
+      setSession({ status: "unauthenticated" });
+      navigate("/login", { replace: true });
     }
     // Signing out confirms first; the message shows on the sign-in page, which keeps this shell (#361).
     // With unsaved changes, it asks the page's leave warning instead: Stay keeps the session and the edits.
-    const unsaved = currentUnsavedChanges();
     confirmAction(
       unsaved
         ? {
@@ -392,10 +399,7 @@ export function AppShell() {
             confirmLabel: "Leave without saving",
             danger: true,
             message: leaveWarningMessage(unsaved.label),
-            run: () => {
-              unsaved.allowLeaving();
-              return signOut();
-            },
+            run: signOut,
             success: "Signed out.",
             title: "Leave without saving?"
           }
