@@ -15,8 +15,8 @@ export interface DeckActionHandlers {
   handleCopyDeck: (deckToCopy: VaultDeck) => void;
   isCopyingDeck: boolean;
   isDeletingDeck: boolean;
-  // An archived season's decks only export (#914).
-  isSeasonArchived?: boolean;
+  // An archived season's decks only export (#914), as do those of a season not read yet.
+  isSeasonLocked?: boolean;
   openDeckCoverDialog: (deckToCover: VaultDeck) => void;
   openDeckExport: (deckToExport: VaultDeck) => void;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
@@ -29,7 +29,7 @@ export function DeckActionButtons({
   handleCopyDeck,
   isCopyingDeck,
   isDeletingDeck,
-  isSeasonArchived = false,
+  isSeasonLocked = false,
   openDeckCoverDialog,
   openDeckExport,
   openDeleteDeckDialog,
@@ -63,7 +63,7 @@ export function DeckActionButtons({
     <Download aria-hidden="true" className="psl-vault-icon" size={14} />,
     () => openDeckExport(deck)
   );
-  if (isSeasonArchived) {
+  if (isSeasonLocked) {
     return <div className={className}>{exportAction}</div>;
   }
   return (

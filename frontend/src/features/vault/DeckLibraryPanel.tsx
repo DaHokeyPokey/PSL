@@ -72,8 +72,8 @@ export function DeckLibraryPanel({
   const { currentPage, rangeText, totalPages } = view.pagination;
   const sortDirectionLabel = `Sort direction: ${view.sortDirection === "asc" ? "ascending" : "descending"}`;
   const newDeckLabel = isSeasonWorkspace ? "New season deck" : "New deck";
-  // An archived season takes no new deck and no dropped cards (#914); actions carries it to each deck's buttons.
-  const canChangeDecks = !actions.isSeasonArchived;
+  // An archived season, or one not read yet, takes no new deck and no dropped cards (#914); actions carries it to each deck's buttons.
+  const canChangeDecks = !actions.isSeasonLocked;
   const noVisibleMatches = view.visibleDecks.length === 0 && decks.length > 0;
   // Name the active filters so the copy never blames search when the color filter removed the matches.
   let noMatchMessage: string | null = null;

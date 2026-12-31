@@ -9,7 +9,9 @@ refusal; that row lock, and the Vault import's, still lets a writer holding the 
 finish, so the two never deadlock. A season deck save racing the deck's delete waits on the
 delete's locks, then finds no deck; a result entry naming the deck queues with the delete, or a
 rename, on the season row, so it either finds no deck or keeps the name once the delete clears
-its link, and a rename and an entry both save.
+its link, and a rename and an entry both save. A season deck write and the season's archive queue
+on the season row too: a write after the archive gets season_archived and changes nothing, and an
+archive after a write waits for it (#914).
 
 A Vault write and a pool write (or two pool writes in two seasons, or a season end) that add
 the same new Vault row never fail with a server error (#639): the pool write and the season end
@@ -48,6 +50,7 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.models import ProfileDeck, SeasonDeck
 from app.modules.imports.domain import SourceSection
 from app.modules.profile import services as profile_services
+from app.modules.seasons import lifecycle as season_lifecycle
 from app.modules.seasons import membership as season_membership
 from app.modules.seasons import results as result_services
 from app.modules.seasons.models import (
@@ -71,6 +74,7 @@ from tests.integration.test_postgres import (
     _drop_test_schema,
     _run_alembic,
     _seed_sandbox_week,
+    _seed_season_end_vault,
     _seed_vault_floor_printings,
     _test_schema,
     _vault_quantities,
@@ -90,6 +94,7 @@ from tests.integration.test_postgres_results import (
 )
 from tests.integration.test_postgres_results import _seed as _seed_results_world
 from tests.integration.test_postgres_results import _world as _results_world
+from tests.support.season_api_fixtures import _season_deck
 
 pytestmark = pytest.mark.integration
 
@@ -383,6 +388,81 @@ def test_a_season_deck_save_racing_its_delete_gets_the_not_found_refusal(
         assert isinstance(second, deck_services.SeasonDeckNotFoundError)
         assert second.code == "season_deck_not_found"
         assert await _names(SeasonDeck, owner.id) == []
+
+    integration_loop.run_until_complete(scenario())
+
+
+# Each season deck write the archive freezes (#914), with the action of its success audit row.
+_ARCHIVE_RACING_DECK_WRITES: dict[
+    str, tuple[str, Callable[..., Awaitable[Any]], dict[str, Any]]
+] = {
+    "create": ("deck.create", deck_services.create_season_deck, {"name": "Sligh"}),
+    "save": ("deck.save", deck_services.save_season_deck_cards, {"cards": []}),
+    "copy": ("deck.copy", deck_services.copy_season_deck, {}),
+    "reorder": ("deck.reorder", deck_services.reorder_season_decks, {}),
+    "rename": ("season_deck.rename", deck_services.rename_season_deck, {"name": "Sligh"}),
+}
+
+
+async def _deck_successes(owner_id: UUID) -> list[str]:
+    actions = [action for action, _, _ in _ARCHIVE_RACING_DECK_WRITES.values()]
+    async with db_session.get_sessionmaker()() as db:
+        rows = await db.scalars(
+            select(AuditLog.action).where(
+                AuditLog.actor_user_id == owner_id,
+                AuditLog.action.in_(actions),
+                AuditLog.outcome == AuditOutcome.SUCCEEDED,
+            )
+        )
+        return list(rows)
+
+
+@pytest.mark.parametrize("first", ["archive", "write"])
+@pytest.mark.parametrize("write", list(_ARCHIVE_RACING_DECK_WRITES))
+def test_a_season_deck_write_racing_the_seasons_archive_queues_on_the_season_row(
+    postgres_engine: AsyncEngine,
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+    write: str,
+) -> None:
+    # The archive holds the season FOR UPDATE; a deck write reads its status FOR KEY SHARE. A write
+    # after the archive waits, then sees the season archived and changes nothing; an archive
+    # after the write waits for it to commit (#914).
+    async def scenario() -> None:
+        world = await _seed_season_end_vault(db_session.get_sessionmaker())
+        burn = _season_deck(season_id=world.season_id, user_id=world.one_id, name="Burn")
+        await _seed(burn)
+        action, call, extra = _ARCHIVE_RACING_DECK_WRITES[write]
+        ids: dict[str, Any] = {"season_id": world.season_id, "actor_user_id": world.one_id}
+        if write == "reorder":
+            ids["deck_ids"] = [burn.id]
+        elif write != "create":
+            ids["deck_id"] = burn.id
+        archive = _run(
+            season_lifecycle.archive_season,
+            season_id=world.season_id,
+            actor_user_id=world.commissioner_id,
+            actor_is_admin=False,
+        )
+        deck_write = _run(call, **ids, **extra)
+
+        if first == "archive":
+            held = _hold_the_first(monkeypatch, season_lifecycle, "season.archive")
+            archived, refused = await _race(archive, deck_write, held)
+
+            assert isinstance(refused, deck_services.SeasonDeckValidationError), refused
+            assert refused.code == "season_archived"
+            assert await _names(SeasonDeck, world.one_id) == ["Burn"]
+            assert await _deck_successes(world.one_id) == []
+        else:
+            held = _hold_the_first(monkeypatch, deck_services, action)
+            written, archived = await _race(deck_write, archive, held)
+
+            assert not isinstance(written, BaseException), written
+            assert await _deck_successes(world.one_id) == [action]
+        assert not isinstance(archived, BaseException), archived
+        assert archived.season.status is SeasonStatus.ARCHIVED
 
     integration_loop.run_until_complete(scenario())
 

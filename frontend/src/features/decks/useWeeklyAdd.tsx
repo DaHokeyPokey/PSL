@@ -56,9 +56,9 @@ export function useWeeklyAdd(
   const [seasonStartDate, setSeasonStartDate] = useState<string | null>(null);
   // The server locks every week once the season is over; null until the season loads.
   const [hasSeasonEnded, setHasSeasonEnded] = useState<boolean | null>(null);
-  // An archived season's decks never change (#914).
-  const [isSeasonArchived, setIsSeasonArchived] = useState(false);
-  // Counts the season reads, so only the newest one says whether the season is over.
+  // An archived season's decks never change (#914); null until a season read says, so also when the first one fails.
+  const [isSeasonArchived, setIsSeasonArchived] = useState<boolean | null>(null);
+  // Counts the season reads, so only the newest one says whether the season is over or archived.
   const seasonReadRef = useRef(0);
   const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
   // Only an active member saves a Weekly Add (#632): the button goes once the season says the viewer is not one.
@@ -123,7 +123,7 @@ export function useWeeklyAdd(
     setSeasonSets(null);
     setSeasonStartDate(null);
     setHasSeasonEnded(null);
-    setIsSeasonArchived(false);
+    setIsSeasonArchived(null);
     setIsMember(null);
     setCatchUpLastWeek(null);
     setOpenWeeks([]);
@@ -138,8 +138,8 @@ export function useWeeklyAdd(
           setSeasonStartDate(season.seasonStartDate);
           if (seasonReadRef.current === seasonRead) {
             setHasSeasonEnded(isSeasonOver(season));
+            setIsSeasonArchived(season.status === "archived");
           }
-          setIsSeasonArchived(season.status === "archived");
           setIsMember(season.userIsParticipant);
           // The server works out the week, on the clock and dates it closes weeks by (#461).
           setCatchUpLastWeek(season.inCatchUp ? season.weeklyAddCurrentWeek : null);
@@ -297,6 +297,8 @@ export function useWeeklyAdd(
       (season) => {
         if (seasonReadRef.current === seasonRead) {
           setHasSeasonEnded(isSeasonOver(season));
+          // Archiving is what locks every week at once.
+          setIsSeasonArchived(season.status === "archived");
         }
       },
       () => undefined

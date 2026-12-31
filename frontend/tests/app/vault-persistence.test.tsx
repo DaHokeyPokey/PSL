@@ -5008,6 +5008,32 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     ]);
   });
 
+  // The modules keep the season they opened with (#471), which may be archived since: its own read says (#914).
+  it("only opens and exports a current season's decks once its read finds it archived, and keeps profile decks editable (#914)", async () => {
+    let seasonReads = 0;
+    const { user } = renderVaultWithSeason({
+      deck: { copies: 1 },
+      seasonDetail: () => weekTwoSeasonResponse({ seasonStartDate: null, status: seasonReads++ === 0 ? "active" : "archived" })
+    });
+    const shows = (scope: HTMLElement, name: string | RegExp) => within(scope).queryByRole("button", { name }) !== null;
+    const seasonLibrary = await openVaultSeasonModule(user, "left", "Season Decks");
+    await within(seasonLibrary).findByRole("button", { name: /^Deck X.*cards/ });
+    await waitFor(() => expect(seasonReads).toBeGreaterThan(1));
+
+    await waitFor(() => expect(shows(seasonLibrary, "Copy Deck X")).toBe(false));
+    expect(
+      [/^New (season )?deck$/i, "Rename Deck X", "Delete Deck X", "Export Deck X"].map((name) => shows(seasonLibrary, name))
+    ).toEqual([false, false, false, true]);
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    const profileLibrary = await paneShowing(workspacePane("right"), "Decks");
+    await within(profileLibrary).findByRole("button", { name: /^Profile Deck.*cards/ });
+    expect(
+      [/^New deck$/i, "Rename Profile Deck", "Copy Profile Deck", "Delete Profile Deck"].map((name) =>
+        shows(profileLibrary, name)
+      )
+    ).toEqual([true, true, true, true]);
+  });
+
   it("saves and exports a season deck built from the Season Pool, checking ownership against the season", async () => {
     const { fetchMock, user } = renderVaultWithSeason({ deck: { copies: 1 } });
     const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
@@ -6762,6 +6788,7 @@ function weekTwoSeasonResponse({
   inCatchUp = false,
   seasonStartDate = "2026-06-02",
   selectedSet = { id: "set-1", code: "m10", name: "Magic 2010" },
+  status = "active",
   // Whether the viewer is an active member; an admin outside the season is not.
   userIsParticipant = true,
   // The server's week for today; the season starts with no start date on week 1.
@@ -6771,6 +6798,7 @@ function weekTwoSeasonResponse({
   inCatchUp?: boolean;
   seasonStartDate?: string | null;
   selectedSet?: SeasonSetFixture;
+  status?: string;
   userIsParticipant?: boolean;
   weeklyAddCurrentWeek?: number;
 } = {}): Response {
@@ -6778,7 +6806,7 @@ function weekTwoSeasonResponse({
     season: {
       id: "season-1",
       name: "Week Two Season",
-      status: "active",
+      status,
       catch_up: inCatchUp,
       catch_up_finished_at: null,
       in_catch_up: inCatchUp,

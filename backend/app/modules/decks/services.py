@@ -724,10 +724,11 @@ async def _require_season_write_participant(
     *,
     season_id: uuid.UUID,
     actor_user_id: uuid.UUID,
-    lock_season: bool = False,
     allow_archived: bool = False,
 ) -> tuple[Season, SeasonParticipant]:
-    season = await _load_season(db, season_id=season_id, key_share_lock=lock_season)
+    # FOR KEY SHARE waits for an archive holding the season FOR UPDATE, so the status read below
+    # is the one it commits; a write holding it makes the archive wait (#914).
+    season = await _load_season(db, season_id=season_id, key_share_lock=not allow_archived)
     if season is None:
         raise SeasonDeckNotFoundError()
     participant = await _load_active_season_participant(
@@ -1361,7 +1362,6 @@ async def delete_season_deck(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
-            lock_season=True,
         )
         # The locks a deck save or copy takes, in their order: one landing meanwhile waits, then
         # finds no deck (#598). The intake lock first, or a pool save fitting this deck's cards
@@ -1419,7 +1419,6 @@ async def rename_season_deck(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
-            lock_season=True,
         )
         # Locked first, so a rename racing this one waits and audits the name this one leaves.
         deck = await _load_season_deck(
@@ -1499,7 +1498,6 @@ async def set_season_deck_cover(
             db,
             season_id=season_id,
             actor_user_id=actor_user_id,
-            lock_season=True,
         )
         # Locked first, so a cover change racing this one waits and audits the cover this one leaves.
         deck = await _load_season_deck(

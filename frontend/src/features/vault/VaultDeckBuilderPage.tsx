@@ -278,7 +278,7 @@ export function VaultDeckBuilderPage({
     changedDeckIds,
     deckCardView,
     deckLibraryDensity,
-    // /vault's own season modules show only a scheduled or active season, so only the season page passes this.
+    // The season page's own season; a profile workspace leaves it out.
     isSeasonArchived,
     panes: panesFor(false),
     poolReloadKey,
@@ -292,6 +292,8 @@ export function VaultDeckBuilderPage({
     changedDeckIds: weeklyAdd.changedDeckIds,
     deckCardView,
     deckLibraryDensity,
+    // The opened season stays until the page reloads, so it may be archived since; its read says (#914).
+    isSeasonArchived: weeklyAdd.isSeasonArchived,
     onDeckExported: workspace.addProfileDeck,
     panes: panesFor(true),
     poolReloadKey: weeklyAdd.poolReloadKey,
@@ -624,6 +626,8 @@ function useVaultWorkspace({
   const session = useAuthSession();
   const currentUserId = session.status === "authenticated" ? session.user.id : null;
   const isSeasonWorkspace = workspaceMode === "season";
+  // Season decks change only once a read says the season isn't archived (#914).
+  const isSeasonLocked = isSeasonArchived !== false;
   const [libraryDensity, setLibraryDensity] = useState<LibraryDensity>("large");
   // Vault/Season Pool grid or table (#89); in-memory, so every load starts in grid.
   const [vaultCardView, setVaultCardView] = useState<LibraryView>("grid");
@@ -1039,6 +1043,24 @@ function useVaultWorkspace({
     decksRef.current = decks;
   });
   const { confirmAction, confirmElements } = useConfirmAction();
+
+  // A read found the season archived with changes open (#914): the server refuses them now, so the decks go back to
+  // what is saved and the new deck and a name being typed close, rather than staying unsavable behind a leave warning.
+  useEffect(() => {
+    if (!isSeasonLocked) {
+      return;
+    }
+    setDecks((currentDecks) =>
+      currentDecks.some((deck) => !deckCardsMatch(deck.cards, deck.savedCards))
+        ? currentDecks.map((deck) =>
+            deckCardsMatch(deck.cards, deck.savedCards) ? deck : { ...deck, cards: cloneDeckCards(deck.savedCards) }
+          )
+        : currentDecks
+    );
+    setDeckSelectedCardIds((cardIds) => (cardIds.length > 0 ? [] : cardIds));
+    setIsCreateDeckDialogOpen(false);
+    setRenameDraft(null);
+  }, [isSeasonLocked]);
 
   useEffect(() => {
     setSearchPage(1);
@@ -1702,8 +1724,10 @@ function useVaultWorkspace({
       setDeckError(`${targetDeck.name} is a Collection: its cards come from your Vault, so add them there.`);
       return;
     }
-    if (isSeasonArchived) {
-      setDeckError("Decks can't change once the season is archived.");
+    if (isSeasonLocked) {
+      setDeckError(
+        isSeasonArchived ? "Decks can't change once the season is archived." : "Decks can change once the season loads."
+      );
       return;
     }
     if (targetDeck?.isLoaded === false) {
@@ -2663,7 +2687,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     isSavingDeck,
     isSavingProfileVault,
     isSearchingSourceCards,
-    isSeasonArchived,
+    isSeasonLocked,
     isSeasonWorkspace,
     seasonId: seasonId ?? null,
     libraryDensity,

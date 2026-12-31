@@ -1257,6 +1257,53 @@ def test_a_season_deck_write_holding_the_deck_key_share_locks_its_season_first(
     assert season_lock.rstrip().endswith("FOR KEY SHARE")
 
 
+@pytest.mark.parametrize(
+    ("write", "season_lock"),
+    [
+        ("create", " FOR KEY SHARE"),
+        ("save", " FOR KEY SHARE"),
+        ("copy", " FOR KEY SHARE"),
+        ("reorder", " FOR KEY SHARE"),
+        ("delete", " FOR KEY SHARE"),
+        ("rename", " FOR KEY SHARE"),
+        ("cover", " FOR KEY SHARE"),
+        # Allowed on an archived season (D-286), so they don't wait for an archive.
+        ("export", "seasons.id = %(id_1)s::UUID"),
+        ("ownership", "seasons.id = %(id_1)s::UUID"),
+    ],
+)
+def test_a_season_deck_write_reads_the_season_status_under_a_lock_an_archive_waits_for(
+    write: str, season_lock: str
+) -> None:
+    # An archive holds the season FOR UPDATE until it commits: a write reading the status under
+    # FOR KEY SHARE waits for it and sees the season archived, not the status before (#914).
+    user_id = uuid.uuid4()
+    season = make_season(selected_set_id=uuid.uuid4(), created_by_user_id=user_id)
+    db = FakeDeckSession(execute_results=[[season], [], []])
+    ids: dict[str, Any] = {"season_id": season.id, "actor_user_id": user_id}
+    deck_id = uuid.uuid4()
+    calls: dict[str, Callable[[], Coroutine[object, object, object]]] = {
+        "create": lambda: deck_services.create_season_deck(db, name="Burn", **ids),
+        "save": lambda: deck_services.save_season_deck_cards(db, deck_id=deck_id, cards=[], **ids),
+        "copy": lambda: deck_services.copy_season_deck(db, deck_id=deck_id, **ids),
+        "reorder": lambda: deck_services.reorder_season_decks(db, deck_ids=[], **ids),
+        "delete": lambda: deck_services.delete_season_deck(db, deck_id=deck_id, **ids),
+        "rename": lambda: deck_services.rename_season_deck(db, deck_id=deck_id, name="Burn", **ids),
+        "cover": lambda: deck_services.set_season_deck_cover(
+            db, deck_id=deck_id, cover_card_printing_id=None, **ids
+        ),
+        "export": lambda: deck_services.export_season_deck_to_profile(db, deck_id=deck_id, **ids),
+        "ownership": lambda: deck_services.check_season_deck_ownership(db, quantities={}, **ids),
+    }
+
+    with pytest.raises(deck_services.SeasonDeckNotFoundError):
+        asyncio.run(calls[write]())
+
+    season_read = str(cast(Any, db.executed_statements[0]).compile(dialect=POSTGRESQL_DIALECT))
+    assert "FROM seasons" in season_read
+    assert season_read.rstrip().endswith(season_lock)
+
+
 def test_season_deck_with_seventeen_plains_has_no_ownership_or_copy_limit_warning() -> None:
     # Guard on _build_group_results: an included basic land is one pool copy, and a deck
     # may still play any number of it under the season's copy limit.
