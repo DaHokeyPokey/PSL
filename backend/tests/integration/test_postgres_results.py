@@ -31,6 +31,7 @@ from app.core.clock import real_utc_now
 from app.db import session as db_session
 from app.jobs import result_auto_confirm as result_auto_confirm_job
 from app.modules.audit.models import AuditLog
+from app.modules.auth import rbac
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.decks import services as deck_services
 from app.modules.decks.models import SeasonDeckCard
@@ -222,6 +223,14 @@ async def _seed(world: SimpleNamespace, *extra_groups: list[Any]) -> None:
         ):
             session.add_all(group)
             await session.flush()
+        # The account holds the Commissioner role, whose keys the manager notices need (#902).
+        await rbac.ensure_user_role(
+            session,
+            user_id=world.commissioner.id,
+            role_slug=rbac.COMMISSIONER_ROLE_SLUG,
+            reason="integration test commissioner",
+            audit=False,
+        )
 
 
 def _result(
@@ -1061,7 +1070,14 @@ def test_a_dispute_records_the_other_side_and_the_commissioner_picks_the_entry(
     seen_by_bea = run(_act(result_services.get_match_result_context, **_player(world, world.bea)))
     assert set(seen_by_bea.submitted_deck_cards) == {dispute.id}
     commissioner = _player(world, world.commissioner)
-    seen_by_commissioner = run(_act(result_services.get_match_result_context, **commissioner))
+    # Both decks show to the season's commissioner holding matches.write (#902).
+    seen_by_commissioner = run(
+        _act(
+            result_services.get_match_result_context,
+            **commissioner,
+            actor_permissions=("matches.write",),
+        )
+    )
     assert set(seen_by_commissioner.submitted_deck_cards) == {entry.id, dispute.id}
     bea_deck_id = world.bea_deck.id if with_deck else None
 

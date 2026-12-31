@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.core.security import utc_now
 from app.modules.audit.models import AuditOutcome
 from app.modules.audit.service import write_audit_event
-from app.modules.auth.models import GlobalRole, Role, UserRole
+from app.modules.auth.models import GlobalRole
 from app.modules.seasons.models import (
     NotificationType,
     Season,
@@ -37,6 +37,7 @@ from app.modules.seasons.shared import (
     _business_today,
     _commissioner_with_key,
     _date_in_round,
+    _load_active_manager_user_ids,
     _load_match_notice,
     _load_pending_invites,
     _notify_user,
@@ -46,7 +47,7 @@ from app.modules.seasons.shared import (
     format_match_date,
     format_match_time,
 )
-from app.modules.users.models import User, UserStatus
+from app.modules.users.models import User
 
 
 class ScheduleDbSession(Protocol):
@@ -1647,31 +1648,6 @@ async def edit_published_match(
         raise
 
 
-async def _load_active_manager_user_ids(
-    db: ScheduleDbSession,
-    *,
-    season_id: uuid.UUID,
-) -> set[uuid.UUID]:
-    active_participants = await _load_active_participants(db, season_id=season_id)
-    manager_user_ids = {
-        participant.user_id
-        for participant in active_participants
-        if participant.role is SeasonParticipantRole.COMMISSIONER
-    }
-    result = await db.execute(
-        select(User)
-        .join(UserRole, UserRole.user_id == User.id)
-        .join(Role, Role.id == UserRole.role_id)
-        .where(
-            Role.is_admin_role.is_(True),
-            UserRole.revoked_at.is_(None),
-            User.status == UserStatus.ACTIVE,
-        )
-    )
-    admin_users = cast(list[User], result.scalars().all())
-    manager_user_ids.update(user.id for user in admin_users)
-    return manager_user_ids
-
 
 async def _notify_agreed_time_recipients(
     db: ScheduleDbSession,
@@ -1704,7 +1680,11 @@ async def _notify_agreed_time_recipients(
         # Catch-up schedule edits are silent; the audit log still records them.
         return
 
-    recipient_user_ids.update(await _load_active_manager_user_ids(db, season_id=season.id))
+    # The managers who edit the published schedule, whose match edits clear agreed times; the
+    # agreed-time route's own schedule.read is every member's (#902).
+    recipient_user_ids.update(
+        await _load_active_manager_user_ids(db, season_id=season.id, permission_key="schedule.write")
+    )
     recipient_user_ids.discard(actor_user_id)
     # Each reader's own profile timezone sets how the time reads (#272).
     notice = await _load_match_notice(

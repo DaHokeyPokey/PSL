@@ -667,6 +667,7 @@ export function MatchResultPanel({
 
   const view: MatchView = {
     agreedTime,
+    canManageResults,
     canSeeEntries: isPlayer || canManageResults,
     currentUserId,
     deckLoadError: hasDeckLoadError,
@@ -894,6 +895,8 @@ export function MatchResultPanel({
 // What the match's parts read: the match and its result, and who is looking.
 interface MatchView {
   agreedTime: AgreedTimeForm | null;
+  // The season's commissioner with Matches write, or an Admin: the server shows them both decks in a dispute (#902).
+  canManageResults: boolean;
   // The server shows this viewer every pending entry: a player or a manager.
   canSeeEntries: boolean;
   currentUserId: string | null;
@@ -1431,7 +1434,8 @@ function LockNote({ children, title }: { children: ReactNode; title: string }) {
 // The result as it stands, for anyone who has nothing to do on it now.
 function ResultSummary({ onOpenDeck, view }: { onOpenDeck: OpenDeck; view: MatchView }) {
   const { agreedTime, currentUserId, entry, isPlayer, lockedReason, match, result, season } = view;
-  const isManager = canManageSeasonResultsFor(view);
+  // As the server decides who sees both decks in a dispute (#902).
+  const isManager = view.canManageResults;
 
   if (result?.status === "cancelled") {
     return (
@@ -2667,11 +2671,6 @@ function StandingsTable({ standings }: { standings: StandingRow[] }) {
       </table>
     </div>
   );
-}
-
-// Managers see both decks in a dispute; a player sees only their own.
-function canManageSeasonResultsFor({ isPlayer, result, season }: MatchView): boolean {
-  return season.currentUserRole === "commissioner" || (!isPlayer && result?.submissions.some((item) => item.submittedDeck) === true);
 }
 
 // The time is fixed once anyone entered a result, or it is final (#737).

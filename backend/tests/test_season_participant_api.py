@@ -14,6 +14,7 @@ from app.main import app
 from app.modules.audit.models import AuditLog
 from app.modules.auth.dependencies import get_email_sender, require_verified_user
 from app.modules.auth.email import LocalEmailPreviewSender
+from app.modules.auth.models import Role
 from app.modules.auth.rbac import MEMBER_BASELINE_PERMISSIONS
 from app.modules.seasons import membership as season_membership
 from app.modules.seasons import schedules as season_schedules
@@ -1441,7 +1442,20 @@ def test_decline_refuses_an_invite_cancelled_while_waiting_for_the_season_lock(
     assert db.commit_count == 0
 
 
-def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissioner() -> None:
+# The decline tells the season's commissioner while their account holds season_invites.write, or
+# is an Admin's; one whose Commissioner role was removed keeps the seat and isn't told (#902).
+@pytest.mark.parametrize(
+    ("commissioner_roles", "commissioner_keys", "told"),
+    [
+        ([], ["season_invites.write"], True),
+        ([], list(MEMBER_BASELINE_PERMISSIONS), False),
+        ([Role(slug="admin")], [], True),
+    ],
+    ids=["commissioner", "removed-commissioner", "admin-in-the-seat"],
+)
+def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissioner(
+    commissioner_roles: list[Role], commissioner_keys: list[str], told: bool
+) -> None:
     invitee = _user(username="member")
     commissioner = _user(username="commish")
     set_record = _set_record()
@@ -1526,6 +1540,9 @@ def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissi
             [invitee],
             [commissioner],
             [commissioner_participant],
+            # The seat holder's roles and keys.
+            list(commissioner_roles),
+            list(commissioner_keys),
         ]
     )
     declined_at = datetime(2026, 6, 25, 14, 0, tzinfo=UTC)
@@ -1545,8 +1562,9 @@ def test_current_user_invite_id_accept_adds_member_and_decline_notifies_commissi
     assert declined_result.invite is declined_invite
     assert declined_invite.status is SeasonInviteStatus.DECLINED
     assert declined_invite.declined_at == declined_at
-    assert notifications[0].user_id == commissioner.id
-    assert notifications[0].metadata_json == {"invite_id": str(declined_invite.id)}
+    assert [notice.user_id for notice in notifications] == ([commissioner.id] if told else [])
+    if told:
+        assert notifications[0].metadata_json == {"invite_id": str(declined_invite.id)}
     assert decline_audit_events[0].action == "invite.decline"
     assert decline_db.commit_count == 1
 

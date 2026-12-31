@@ -15,8 +15,8 @@ from sqlalchemy.orm import aliased
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
 from app.modules.auth.email import SeasonInviteEmailPreview
-from app.modules.auth.models import GlobalRole
-from app.modules.auth.rbac import has_permission
+from app.modules.auth.models import GlobalRole, Role, UserRole
+from app.modules.auth.rbac import ADMIN_ROLE_SLUG, has_permission, load_user_rbac_state
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import load_included_basic_land_fallback_set
 from app.modules.imports.limits import MAX_DECK_CARDS
@@ -40,7 +40,7 @@ from app.modules.seasons.models import (
     SeasonStatus,
     WeekDay,
 )
-from app.modules.users.models import User
+from app.modules.users.models import User, UserStatus
 from app.modules.vault.models import SeasonCardPoolEntry, SeasonCardPoolWeeklyIntakeEntry
 
 INVITE_TOKEN_TTL = timedelta(days=7)
@@ -1110,6 +1110,51 @@ def _commissioner_with_key(
         and has_permission(actor_permissions, permission_key)
     )
 
+
+async def _load_active_manager_user_ids(
+    db: SeasonDbSession,
+    *,
+    season_id: uuid.UUID,
+    permission_key: str,
+) -> set[uuid.UUID]:
+    """Who hears of a match's manager business: every active Admin, and the season's
+    commissioners whose account holds that business's key. One whose Commissioner role was
+    removed keeps the seat but is a plain player (#902, AID-952)."""
+    seat_holder_ids = [
+        participant.user_id
+        for participant in await _load_active_participants(db, season_id=season_id)
+        if participant.role is SeasonParticipantRole.COMMISSIONER
+    ]
+    result = await db.execute(
+        select(User)
+        .join(UserRole, UserRole.user_id == User.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            Role.is_admin_role.is_(True),
+            UserRole.revoked_at.is_(None),
+            User.status == UserStatus.ACTIVE,
+        )
+    )
+    manager_user_ids = {user.id for user in cast(list[User], result.scalars().all())}
+    # A season has one or two commissioners; an Admin among them is already in.
+    for user_id in seat_holder_ids:
+        if user_id not in manager_user_ids and await _account_holds_key(
+            db, user_id=user_id, permission_key=permission_key
+        ):
+            manager_user_ids.add(user_id)
+    return manager_user_ids
+
+
+async def _account_holds_key(
+    db: SeasonDbSession, *, user_id: uuid.UUID, permission_key: str
+) -> bool:
+    """Whether a commissioner seat holder's account holds the key, as require_permission reads
+    it: an Admin holds every key (#902)."""
+    rbac_state = await load_user_rbac_state(db, user_id=user_id)
+    return ADMIN_ROLE_SLUG in rbac_state.roles or has_permission(
+        rbac_state.permissions, permission_key
+    )
+
 async def _require_season_viewer(
     db: SeasonDbSession,
     *,
@@ -1216,11 +1261,18 @@ async def _notify_active_commissioners(
     body: str | None,
     resource_type: str | None,
     resource_id: uuid.UUID | None,
+    permission_key: str,
     metadata: dict[str, object] | None = None,
 ) -> None:
+    """Tells the season's commissioners whose account holds the key of the notice's business; one
+    whose Commissioner role was removed keeps the seat but isn't told (#902, AID-954)."""
     active_participants = await _load_active_participants(db, season_id=season.id)
     for participant in active_participants:
         if participant.role is not SeasonParticipantRole.COMMISSIONER:
+            continue
+        if not await _account_holds_key(
+            db, user_id=participant.user_id, permission_key=permission_key
+        ):
             continue
         await _notify_user(
             db,

@@ -1129,6 +1129,7 @@ async def submit_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             score=payload.to_score(),
             note=payload.note,
             season_deck_id=payload.season_deck_id,
@@ -1159,6 +1160,7 @@ async def edit_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=payload.entry_version,
             score=payload.to_score(),
             note=payload.note,
@@ -1190,6 +1192,7 @@ async def withdraw_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=entry_version,
             request_id=request_context.request_id,
         )
@@ -1218,6 +1221,7 @@ async def confirm_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=payload.entry_version,
             season_deck_id=payload.season_deck_id,
             request_id=request_context.request_id,
@@ -1247,6 +1251,7 @@ async def dispute_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
             entry_version=payload.entry_version,
             note=payload.note,
             season_deck_id=payload.season_deck_id,
@@ -1274,6 +1279,7 @@ async def get_match_result(
             match_id=match_id,
             actor_user_id=context.user.id,
             actor_global_roles=context.global_roles,
+            actor_permissions=context.permissions,
         )
     except result_services.ResultServiceError as exc:
         _raise_result_api_error(exc)

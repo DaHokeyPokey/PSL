@@ -431,6 +431,11 @@ def _entering(world: SimpleNamespace, *lookups: Any) -> FakeResultsSession:
     )
 
 
+# After the seats and the Admins, a manager notice reads the commissioner seat holder's roles and
+# keys: here the Commissioner role's matches.write, so they still hear of it (#902, AID-952).
+_COMMISSIONER_KEYS: list[list[object]] = [[], ["matches.write"]]
+
+
 def _answering(
     world: SimpleNamespace, result: SeasonMatchResult, *lookups: Any
 ) -> FakeResultsSession:
@@ -583,6 +588,7 @@ def test_an_answer_once_the_deadline_passes_finds_the_entry_confirmed_by_its_dea
         [world.one, world.two],
         participants,
         [],
+        *_COMMISSIONER_KEYS,
     ]
     db = _answering(world, result, *notify_lookups, [])
 
@@ -716,6 +722,7 @@ def test_an_answer_after_the_week_ends_is_kept_while_an_edits_48_hours_run(
         [world.one, world.two],
         participants,
         [],
+        *_COMMISSIONER_KEYS,
         [],
     )
     edited_at = WEEK_ONE_ENDS - timedelta(minutes=2)
@@ -1363,28 +1370,36 @@ def test_editing_or_withdrawing_a_version_the_player_no_longer_has_is_refused(ac
         (SeasonMatchResultStatus.DISPUTED, "two", {"one", "two"}, {"two"}),
         # A member who isn't playing sees the disputed scores but no decks (#494).
         (SeasonMatchResultStatus.DISPUTED, "member", {"one", "two"}, set()),
+        # A commissioner whose Commissioner role was removed sees what a member sees (#902).
+        (SeasonMatchResultStatus.PENDING, "removed", set(), set()),
+        (SeasonMatchResultStatus.DISPUTED, "removed", {"one", "two"}, set()),
     ],
 )
+# Player one may hold a season seat without matches.write: they still see what a player sees (#902).
+@pytest.mark.parametrize("one_keeps_a_seat", [False, True])
 def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
     status: SeasonMatchResultStatus,
     viewer: str,
     shown_submitters: set[str],
     shown_decks: set[str],
+    one_keeps_a_seat: bool,
 ) -> None:
-    users = {name: _user(username=name) for name in ("one", "two", "member", "commissioner", "admin")}
+    names = ("one", "two", "member", "commissioner", "removed", "admin")
+    users = {name: _user(username=name) for name in names}
     season = _season(users["commissioner"].id)
     schedule = _published_schedule(season.id)
+    seated = {"commissioner", "removed", *(["one"] if one_keeps_a_seat else [])}
     participants = {
         name: _participant(
             season_id=season.id,
             user_id=users[name].id,
             role=(
                 SeasonParticipantRole.COMMISSIONER
-                if name == "commissioner"
+                if name in seated
                 else SeasonParticipantRole.MEMBER
             ),
         )
-        for name in ("one", "two", "member", "commissioner")
+        for name in names[:-1]
     }
     match = _match(
         season=season,
@@ -1433,7 +1448,7 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
             [participants[viewer]] if viewer in participants else [],
             [result],
             # The players' time zones, for the same viewers who see pending entries (D-214).
-            *([[]] if viewer != "member" else []),
+            *([[]] if viewer not in {"member", "removed"} else []),
             list(submissions.values()),
             # Looked up only for the decks this viewer may see.
             *([[*deck_cards]] if shown_decks else []),
@@ -1449,6 +1464,10 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
             match_id=match.id,
             actor_user_id=users[viewer].id,
             actor_global_roles=(GlobalRole.ADMIN,) if viewer == "admin" else (),
+            # Every member holds results.write; the Commissioner role adds matches.write.
+            actor_permissions=(
+                ("results.write", "matches.write") if viewer == "commissioner" else ("results.write",)
+            ),
         )
     )
     response = MatchResultResponse.from_context(context).model_dump(mode="json")
@@ -1486,7 +1505,13 @@ def test_match_result_shows_submitted_decks_only_to_allowed_viewers(
     } == {name: f"Deck {name}" if name in shown_decks else None for name in by_submitter}
 
 
-def _result_view(db: FakeResultsSession, world: SimpleNamespace, viewer: User, *roles: GlobalRole) -> Any:
+def _result_view(
+    db: FakeResultsSession,
+    world: SimpleNamespace,
+    viewer: User,
+    *roles: GlobalRole,
+    permissions: tuple[str, ...] = (),
+) -> Any:
     return asyncio.run(
         get_match_result_view(
             db,
@@ -1494,6 +1519,7 @@ def _result_view(db: FakeResultsSession, world: SimpleNamespace, viewer: User, *
             match_id=world.match.id,
             actor_user_id=viewer.id,
             actor_global_roles=roles,
+            actor_permissions=permissions,
         )
     )
 
@@ -1539,6 +1565,8 @@ def test_a_match_with_no_result_answers_no_result_and_whether_it_is_locked(
         ("member", False),
         # Manages another season, and only plays in this one.
         ("other_commissioner", False),
+        # Keeps this season's seat, but the Commissioner role was removed (#902).
+        ("removed_commissioner", False),
     ],
 )
 def test_a_match_shows_its_players_time_zones_only_to_them_and_the_managers(
@@ -1554,7 +1582,15 @@ def test_a_match_shows_its_players_time_zones_only_to_them_and_the_managers(
     }
     if viewer not in viewers:
         member = _user(username=viewer)
-        viewers[viewer] = (member, _participant(season_id=world.season.id, user_id=member.id))
+        seat = (
+            SeasonParticipantRole.COMMISSIONER
+            if viewer == "removed_commissioner"
+            else SeasonParticipantRole.MEMBER
+        )
+        viewers[viewer] = (
+            member,
+            _participant(season_id=world.season.id, user_id=member.id, role=seat),
+        )
     actor, participant = viewers[viewer]
     # The later-match check finds the match's bracket row again.
     playoff_rows = [*world.bracket_lookups, world.bracket_lookups[0]] if world.bracket_lookups else []
@@ -1571,7 +1607,14 @@ def test_a_match_shows_its_players_time_zones_only_to_them_and_the_managers(
         ]
     )
 
-    view = _result_view(db, world, actor, *((GlobalRole.ADMIN,) if viewer == "admin" else ()))
+    view = _result_view(
+        db,
+        world,
+        actor,
+        *((GlobalRole.ADMIN,) if viewer == "admin" else ()),
+        # The Commissioner role's key: the other season's commissioner holds it, the removed one not.
+        permissions=("matches.write",) if viewer in {"commissioner", "other_commissioner"} else (),
+    )
 
     assert (view.player_one.user_id, view.player_one.time_zone) == (
         world.one.id,
@@ -1951,7 +1994,13 @@ def test_confirming_the_entry_confirms_the_result_and_notifies(
     notify_lookups: list[Any] = (
         []
         if world.silent
-        else [[_round(world.match, kind)], [world.one, world.two], participants, [admin]]
+        else [
+            [_round(world.match, kind)],
+            [world.one, world.two],
+            participants,
+            [admin],
+            *_COMMISSIONER_KEYS,
+        ]
     )
     db = _answering(world, result, *notify_lookups, [])
     entry = db.execute_results[5 if regular else 7][0]
@@ -2021,17 +2070,29 @@ def test_confirming_the_entry_confirms_the_result_and_notifies(
     assert db.commit_count == 1
 
 
+# The season's commissioner hears of the dispute only while their account holds matches.write: one
+# whose Commissioner role was removed keeps the seat, with the member keys only (#902, AID-952).
+@pytest.mark.parametrize("commissioner_keys", [["matches.write"], ["results.write"]])
 @pytest.mark.parametrize(("catch_up_state", "kind"), CATCH_UP_CASES)
 def test_disputing_the_entry_records_the_other_side_for_the_commissioner(
-    catch_up_state: str, kind: SeasonScheduleKind
+    catch_up_state: str, kind: SeasonScheduleKind, commissioner_keys: list[str]
 ) -> None:
     world = _two_players(catch_up_state=catch_up_state, kind=kind)
     result = _pending_result(world)
     participants = [world.one_participant, world.two_participant, world.commissioner_participant]
+    told = "matches.write" in commissioner_keys
     notify_lookups: list[Any] = (
         []
         if world.silent
-        else [[_round(world.match, kind)], [world.one, world.two], participants, []]
+        else [
+            [_round(world.match, kind)],
+            [world.one, world.two],
+            participants,
+            # No Admins; then the commissioner's roles and keys.
+            [],
+            [],
+            commissioner_keys,
+        ]
     )
     db = _answering(world, result, *notify_lookups, [])
 
@@ -2080,9 +2141,15 @@ def test_disputing_the_entry_records_the_other_side_for_the_commissioner(
             world.one.id: (
                 f"The results reported for your {week} match vs Player Two disagree and need review."
             ),
-            world.commissioner.id: (
-                f"The results reported for the {week} match Player One vs Player Two disagree and"
-                " need review."
+            **(
+                {
+                    world.commissioner.id: (
+                        f"The results reported for the {week} match Player One vs Player Two"
+                        " disagree and need review."
+                    )
+                }
+                if told
+                else {}
             ),
         }
     )
@@ -2094,7 +2161,13 @@ def test_disputing_the_entry_records_the_other_side_for_the_commissioner(
 
 @pytest.mark.parametrize(
     ("actor_kind", "shows_opponent_deck"),
-    [("commissioner", True), ("admin", True), ("member", False)],
+    [
+        ("commissioner", True),
+        ("admin", True),
+        ("member", False),
+        # Keeps the seat, but the Commissioner role was removed: a plain player here (#902).
+        ("removed commissioner", False),
+    ],
 )
 def test_a_dispute_response_shows_decks_like_the_match_page(
     actor_kind: str, shows_opponent_deck: bool
@@ -2102,7 +2175,7 @@ def test_a_dispute_response_shows_decks_like_the_match_page(
     # A regular catch-up match sends no notifications, so the session answers only the lookups.
     world = _two_players(catch_up_state="in_catch_up")
     # A commissioner or admin can play in the match too; managers see both decks in a dispute (D-115).
-    if actor_kind == "commissioner":
+    if actor_kind.endswith("commissioner"):
         world.two_participant.role = SeasonParticipantRole.COMMISSIONER
     result = _pending_result(world)
     actor_deck = SeasonDeck(
@@ -2136,6 +2209,7 @@ def test_a_dispute_response_shows_decks_like_the_match_page(
             match_id=world.match.id,
             actor_user_id=world.two.id,
             actor_global_roles=(GlobalRole.ADMIN,) if actor_kind == "admin" else (),
+            actor_permissions=("matches.write",) if actor_kind == "commissioner" else (),
             entry_version=ENTERED_AT,
             season_deck_id=actor_deck.id,
             request_id="request-conflict",
@@ -2322,7 +2396,9 @@ def test_commissioner_resolution_notifies_unless_a_regular_catch_up_match(
     )
     notice_lookups: list[list[object]] = [] if silent else [[_round(match, kind)], [one, two]]
     manager_lookups: list[list[object]] = (
-        [] if silent else [[one_participant, two_participant, commissioner_participant], []]
+        []
+        if silent
+        else [[one_participant, two_participant, commissioner_participant], [], *_COMMISSIONER_KEYS]
     )
     # Player One's entry, which Player Two disputed.
     entry = _submission(
@@ -2441,6 +2517,7 @@ def test_a_forfeit_names_the_weekly_adds_it_opens_while_they_are_open(
             [one, two],
             [one_participant, two_participant, commissioner_participant],
             [],
+            *_COMMISSIONER_KEYS,
             # The players' rounds: this round 3 match, forfeit; player one has no round 4 match,
             # a round 5 bye and a round 6 match against someone else, agreed for Jul 10; player
             # two's round 4 match is agreed for Jun 29.
@@ -2639,6 +2716,7 @@ def test_a_reset_or_cancelled_match_tells_each_player_which_match(
             [one, two],
             [one_participant, two_participant, commissioner_participant],
             [],
+            *_COMMISSIONER_KEYS,
         ]
     )
 

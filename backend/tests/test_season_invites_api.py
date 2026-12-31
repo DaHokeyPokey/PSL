@@ -350,7 +350,8 @@ def test_answering_by_email_link_marks_the_invites_notification_read() -> None:
     )
     declined = _invite(season, invitee, commissioner)
     declined_notice = _invite_notification(declined)
-    # Invite, season lock, status re-read, invitee, inviter, commissioners to tell, the notification.
+    # Invite, season lock, status re-read, invitee, inviter, commissioners to tell, the
+    # commissioner's roles and keys (#902), the notification.
     decline_db = FakeSeasonSession(
         execute_results=[
             [declined],
@@ -359,6 +360,8 @@ def test_answering_by_email_link_marks_the_invites_notification_read() -> None:
             [invitee],
             [commissioner],
             [commissioner_row],
+            [],
+            ["season_invites.write"],
             [declined_notice],
         ]
     )

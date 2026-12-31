@@ -8995,6 +8995,28 @@ describe("match page decks played", () => {
     }
   });
 
+  it("shows a dispute to the commissioner without matches.write as to the plain player they are (#902)", async () => {
+    // As the API sends it to a disputing player: the opponent's deck held back (AID-400, AID-950).
+    const hiddenControlDeck = {
+      ...(controlDeck as Record<string, unknown>),
+      season_deck_id: null,
+      season_deck_name: null,
+      submitted_deck: null
+    };
+    renderMatchPage(matchResultEnvelope("disputed", [burnDeck, hiddenControlDeck]), {
+      matchStatus: "scheduled",
+      path: "/seasons/season-1/matches/match-1?from=commissioner",
+      role: "commissioner",
+      user: verifiedUserResponse(["user"], null, ["results.write"])
+    });
+
+    expect(await deckUsedLines()).toEqual(["Planeswalker: Burn", "Member: Shown when the result is confirmed"]);
+    expect(screen.queryByRole("button", { name: "Control" })).toBeNull();
+    expect(
+      screen.queryByText("Commissioners see both decks during a dispute; players see them once it's final.")
+    ).toBeNull();
+  });
+
   it("keeps the resolve step open with the server's reason when results are locked (#538)", async () => {
     const user = userEvent.setup();
     const locked = "Regular-season results can't change once the playoff bracket is published.";

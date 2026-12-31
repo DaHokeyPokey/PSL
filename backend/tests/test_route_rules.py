@@ -60,7 +60,7 @@ from app.modules.auth.dependencies import (
     require_verified_user,
 )
 from app.modules.auth.email import LocalEmailPreviewSender
-from app.modules.auth.models import Role, UserRole
+from app.modules.auth.models import ModulePermission, Role, RolePermission, UserRole
 from app.modules.seasons.models import (
     Notification,
     NotificationStatus,
@@ -723,6 +723,14 @@ COMMISSIONER_READS: dict[str, Read] = {
         _shows(lambda body: (body["season"]["name"], body["season"]["status"])),
         status=SeasonStatus.DRAFT,
     ),
+    # The players' time zones on a match the commissioner isn't playing: like the other manager
+    # fields of the result read, they need matches.write (AID-950). test_results_services.py
+    # checks the pending entries and the dispute decks, which SQLite's naive times can't reach.
+    "get_match_result (the players' time zones)": Read(
+        lambda world: f"/seasons/{world.season.id}/matches/{world.match.id}/result",
+        None,
+        _shows(lambda body: body["player_one"]["time_zone"]),
+    ),
 }
 # The control for the rows #902 gated: what the season's commissioner, with the Commissioner
 # keys, still reads.
@@ -746,6 +754,7 @@ COMMISSIONER_STILL_READS: dict[str, object] = {
     "get_season_rules_version": "Bring sleeves.",
     "list_season_rules_copy_sources": [_SEASON],
     "get_season (draft)": (_SEASON, "draft"),
+    "get_match_result (the players' time zones)": "America/Chicago",
 }
 
 # --- Rule: a published season keeps the fields publishing needs (AID-930) --------------------
@@ -854,7 +863,15 @@ _ENTRY_VERSION = _T0.isoformat()  # the entered result's updated_at
 _BEFORE_THE_SEASON = datetime(2026, 5, 20, 16, 0, tzinfo=UTC)
 _MID_SEASON = datetime(2026, 6, 20, 16, 0, tzinfo=UTC)  # A's Pre-Week 1 is locked
 _AFTER_THE_SEASON = datetime(2026, 10, 1, 16, 0, tzinfo=UTC)  # a season archives after this
-_MODELS = (*_POOL_WORLD_MODELS, SeasonResultSubmissionDeckCard, Role, UserRole)
+# The RBAC tables: a manager notice reads each commissioner seat holder's keys (#902).
+_MODELS = (
+    *_POOL_WORLD_MODELS,
+    SeasonResultSubmissionDeckCard,
+    Role,
+    UserRole,
+    ModulePermission,
+    RolePermission,
+)
 
 _MEMBER_KEYS = frozenset(rbac.MEMBER_BASELINE_PERMISSIONS)
 _COMMISSIONER_KEYS = _MEMBER_KEYS | rbac.COMMISSIONER_BASELINE_PERMISSIONS
@@ -867,8 +884,8 @@ def _world(
     schedule_published: bool = True,
 ) -> SimpleNamespace:
     """Boss runs the season without playing, A and B play, X holds a pending invite, and
-    Stranger is not in it. A owns a season deck, a Season Pool card, a notification and a
-    reopened week 2.
+    Stranger is not in it. A saved a time zone, and owns a season deck, a Season Pool card, a
+    notification and a reopened week 2.
 
     The published regular schedule has two round 1 matches between A and B: `match`, agreed for
     Jun 2 with no result, and `entered`, whose result A entered for B to answer. A draft
@@ -883,6 +900,7 @@ def _world(
         name: _user(username=name, email=f"{name}@example.com")
         for name in ("boss", "a", "b", "x", "stranger")
     }
+    users["a"].timezone = "America/Chicago"
     season = _season(
         set_record.id,
         users["boss"].id,

@@ -175,6 +175,45 @@ def test_commissioner_result_actions_need_matches_write(
     assert len(calls) == int(reaches_service)
 
 
+_VERSION = "2099-06-01T12:00:00Z"
+_SCORE = {"winner_user_id": str(uuid.uuid4()), "player_one_game_wins": 2, "player_two_game_wins": 0}
+_RESULT_RESPONSES: dict[str, tuple[str, str, dict[str, object] | None]] = {
+    "submit_match_result": ("POST", "", _SCORE),
+    "edit_match_result": ("PATCH", "", {**_SCORE, "entry_version": _VERSION}),
+    "withdraw_match_result": ("DELETE", f"?entry_version={_VERSION}", None),
+    "confirm_match_result": ("POST", "/confirm", {"entry_version": _VERSION}),
+    "dispute_match_result": ("POST", "/dispute", {"entry_version": _VERSION}),
+    "get_match_result_view": ("GET", "", None),
+}
+
+
+@pytest.mark.parametrize("service", list(_RESULT_RESPONSES))
+def test_every_result_response_passes_the_callers_keys_to_the_service(
+    monkeypatch: pytest.MonkeyPatch, service: str
+) -> None:
+    # The manager-only fields need matches.write next to the season seat (#902).
+    method, suffix, body = _RESULT_RESPONSES[service]
+    calls: list[dict[str, object]] = []
+
+    async def fake_service(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+        raise result_services.ResultNotFoundError()
+
+    monkeypatch.setattr(result_services, service, fake_service)
+    keys = ("results.read", "results.write", "matches.write")
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[require_verified_user] = lambda: _verified_context(permissions=keys)
+
+    response = TestClient(app).request(
+        method,
+        f"/api/v1/seasons/{uuid.uuid4()}/matches/{uuid.uuid4()}/result{suffix}",
+        json=body,
+    )
+
+    assert response.status_code == 404
+    assert [call["actor_permissions"] for call in calls] == [keys]
+
+
 def test_submit_result_returns_privacy_filtered_submission(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

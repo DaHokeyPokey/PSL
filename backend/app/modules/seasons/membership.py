@@ -886,6 +886,8 @@ async def decline_season_invite(
             body="An invitee declined a season invite.",
             resource_type="season_invite",
             resource_id=invite.id,
+            # The key of sending and cancelling invites (#902).
+            permission_key="season_invites.write",
             metadata={"invite_id": str(invite.id)},
         )
         await _mark_invite_notification_read(db, invite=invite, timestamp=timestamp)
@@ -946,6 +948,8 @@ async def decline_current_user_season_invite(
             body="An invitee declined a season invite.",
             resource_type="season_invite",
             resource_id=invite.id,
+            # The key of sending and cancelling invites (#902).
+            permission_key="season_invites.write",
             metadata={"invite_id": str(invite.id)},
         )
         await write_audit_event(
