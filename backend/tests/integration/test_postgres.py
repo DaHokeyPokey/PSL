@@ -3471,6 +3471,111 @@ def test_dating_a_round_while_a_player_agrees_a_day_leaves_no_day_outside_it_in_
     integration_loop.run_until_complete(race())
 
 
+@pytest.mark.usefixtures("postgres_engine")
+def test_two_settings_saves_from_the_same_version_save_once_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two tabs that loaded the same copy save at once (#909): the second waits on the season
+    lock, then finds the version the first one wrote, so only one save, audit row and round of
+    pack notices go through."""
+    sessionmaker = db_session.get_sessionmaker()
+    first_is_paused, resume = asyncio.Event(), asyncio.Event()
+    clear_agreements = season_lifecycle._clear_agreements_outside_rounds
+
+    # The first save pauses with the season locked and its settings set, before it commits.
+    async def pause_then_clear(*args: Any, **kwargs: Any) -> Any:
+        first_is_paused.set()
+        await resume.wait()
+        return await clear_agreements(*args, **kwargs)
+
+    monkeypatch.setattr(season_lifecycle, "_clear_agreements_outside_rounds", pause_then_clear)
+
+    async def race() -> None:
+        world = await _seed_sandbox_week(sessionmaker)
+        async with sessionmaker() as session:
+            season = await session.get(Season, world.season_id)
+            assert season is not None
+            loaded = season.updated_at
+            settings: dict[str, Any] = {
+                field: getattr(season, field)
+                for field in (
+                    "selected_set_id",
+                    "secondary_selected_set_id",
+                    "season_start_date",
+                    "week_start_day",
+                    "business_timezone",
+                    "season_end_date",
+                    "playoff_start_date",
+                    "playoff_end_date",
+                    "playoff_slots",
+                    "participant_limit",
+                    "include_commissioner_as_member",
+                    "deck_minimum_size",
+                    "initial_pack_count",
+                    "secondary_season_pack_count",
+                    "max_copies_per_card",
+                )
+            }
+            season_packs = season.season_pack_count
+
+        async def save() -> None:
+            async with sessionmaker() as session:
+                await season_services.update_season_settings(
+                    session,
+                    season_id=world.season_id,
+                    actor_user_id=world.commissioner_id,
+                    actor_is_admin=False,
+                    settings_version=loaded,
+                    name=None,
+                    season_pack_count=season_packs + 1,
+                    **settings,
+                )
+
+        first_task = asyncio.create_task(save())
+        await asyncio.wait_for(first_is_paused.wait(), timeout=30)
+        second_task = asyncio.create_task(save())
+        for _ in range(200):
+            if second_task.done() or await _blocked_connection_count(sessionmaker) > 0:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            pytest.fail("The second save neither finished nor waited on the first one's lock.")
+        resume.set()
+        outcomes = await asyncio.gather(first_task, second_task, return_exceptions=True)
+
+        assert [getattr(outcome, "code", outcome) for outcome in outcomes] == [
+            None,
+            "season_settings_stale",
+        ]
+        async with sessionmaker() as session:
+            stored = await session.get(Season, world.season_id)
+            assert stored is not None
+            assert stored.season_pack_count == season_packs + 1
+            assert stored.updated_at != loaded
+            audit_rows = await session.scalar(
+                select(func.count())
+                .select_from(AuditLog)
+                .where(
+                    AuditLog.action == "season.update_settings",
+                    AuditLog.resource_id == world.season_id,
+                )
+            )
+            notices = (
+                await session.scalars(
+                    select(Notification.user_id).where(
+                        Notification.season_id == world.season_id,
+                        Notification.title == "Pack totals changed",
+                    )
+                )
+            ).all()
+        assert audit_rows == 1
+        # One notice for each of the season's two players.
+        assert sorted(notices) == sorted([world.one_id, world.two_id])
+
+    integration_loop.run_until_complete(race())
+
+
 # The seasons below play 9 weeks, then 8 players' playoffs: three 7-day rounds, the last ending
 # 83 days in (#908). With the archive week that reserves 63 + 21 + 7 = 91 days; a ninth player
 # adds a week.

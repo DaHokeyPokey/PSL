@@ -89,7 +89,7 @@ const SETTINGS_STALE = "These settings changed since you opened them. Check them
 function settingsServer(season: Record<string, unknown>) {
   let version = 1;
   const server = {
-    season: { ...seasonDetail(season), settings_version: "2026-05-25T12:00:00.000001Z" },
+    season: { ...seasonDetail(season), settings_version: "2026-05-25T12:00:00.000001Z" } as Record<string, unknown>,
     // Another device's save, or an admin's.
     changeElsewhere(changes: Record<string, unknown>) {
       version += 1;
@@ -101,6 +101,16 @@ function settingsServer(season: Record<string, unknown>) {
         return jsonResponse({ error: { code: "season_settings_stale", message: SETTINGS_STALE } }, { status: 409 });
       }
       server.changeElsewhere(settings);
+      return jsonResponse({ season: server.season });
+    },
+    // The rules have their own table, so a rules save leaves the settings version alone.
+    saveRules(body: unknown): Response {
+      const { rules_text: rulesText } = body as { rules_text: string };
+      server.season = { ...server.season, rules_text: rulesText };
+      return jsonResponse({ rules_text: rulesText, rules_updated_at: "2026-12-01T17:00:00Z", rules_updated_by_name: "Commissioner" });
+    },
+    publish(): Response {
+      server.changeElsewhere({ lifecycle_phase: "scheduled", status: "scheduled" });
       return jsonResponse({ season: server.season });
     }
   };
@@ -7943,6 +7953,176 @@ describe("Commissioner season rules", () => {
       expect(screen.queryByText("Draft saved.")).toBeNull();
       expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
       expect(screen.getByRole("heading", { name: "Friday Sealed" })).toBeTruthy();
+    }
+  );
+
+  // The draft form against a draft as the server keeps it (#909). A new season's name is taken, so a save that would make
+  // one is refused.
+  function draftServerFetch(server: ReturnType<typeof settingsServer>) {
+    return rulesFetchMock({}, (method, path, body) => {
+      if (path === "/api/v1/auth/me") {
+        return verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]);
+      }
+      if (path === "/api/v1/seasons/defaults/create") {
+        return createSeasonDefaultsResponse();
+      }
+      if (path.startsWith("/api/v1/seasons/drafts")) {
+        return draftListResponse(server.season.status === "draft" ? [server.season] : []);
+      }
+      if (path.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+        return upcomingListResponse([server.season]);
+      }
+      if (method === "GET" && path === "/api/v1/seasons/season-1") {
+        return jsonResponse({ season: server.season });
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/settings") {
+        return server.save(body);
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+        return server.saveRules(body);
+      }
+      if (method === "POST" && path === "/api/v1/seasons/season-1/publish") {
+        return server.publish();
+      }
+      if (method === "POST" && path === "/api/v1/seasons") {
+        return jsonResponse(
+          { error: { code: "season_name_taken", message: "Another season already uses this name." } },
+          { status: 409 }
+        );
+      }
+      return copySourceRoutes(method, path, body);
+    });
+  }
+
+  function draftWrites(fetchMock: ReturnType<typeof draftServerFetch>): string[] {
+    return fetchMock.mock.calls
+      .filter(([, init]) => init?.method && init.method !== "GET")
+      .map(([path, init]) => `${init?.method} ${String(path)}`);
+  }
+
+  async function loadSavedDraft(user: ReturnType<typeof userEvent.setup>) {
+    const savedDrafts = (await screen.findByLabelText("Saved drafts")) as HTMLSelectElement;
+    await waitFor(() => expect(savedDrafts.disabled).toBe(false));
+    fireEvent.change(savedDrafts, { target: { value: "season-1" } });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await fireConfirmStep("Load draft");
+  }
+
+  const SETTINGS_SAVE = "PUT /api/v1/seasons/season-1/settings";
+
+  it.each([
+    ["Save draft", "scheduled"],
+    ["Save draft", "active"],
+    ["Save and publish", "scheduled"],
+    ["Save and publish", "active"]
+  ])("sends nothing more for a draft that %s finds %s, published elsewhere (#909)", async (action, status) => {
+    const server = settingsServer(savedRules);
+    const fetchMock = draftServerFetch(server);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderAt("/commissioner/create-season");
+    await loadSavedDraft(user);
+    // Another tab publishes the draft.
+    server.changeElsewhere({ lifecycle_phase: status === "active" ? "regular_season" : "scheduled", status });
+    fireEvent.change(screen.getByLabelText("Season packs"), { target: { value: "14" } });
+    await user.click(screen.getByRole("button", { name: action }));
+    await fireConfirmStep(action);
+
+    const notice = await screen.findByText(/This draft was published elsewhere/);
+    expect(within(notice).getByRole("link", { name: "Manage season" }).getAttribute("href")).toBe(
+      "/commissioner/seasons/season-1/manage"
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(screen.getByLabelText("Saved drafts")).queryByRole("option", { name: "Friday Sealed" })).toBeNull();
+
+    // Neither action has the season any more: each would make a new draft, which the server refuses for its name.
+    for (const next of ["Save draft", "Save and publish"]) {
+      await user.click(await findEnabledButton(next));
+      await fireConfirmStep(next);
+      const refused = await findStepDialog(next);
+      expect(await within(refused).findByText("Another season already uses this name.")).toBeTruthy();
+      await user.click(within(refused).getByRole("button", { name: "Cancel" }));
+    }
+    expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE, "POST /api/v1/seasons", "POST /api/v1/seasons"]);
+    expect(server.season).toMatchObject({ season_pack_count: 15, status });
+  });
+
+  it.each(["Save draft", "Save and publish"])(
+    "keeps rules edited here, unsaved, when %s finds only the settings changed elsewhere (#909)",
+    async (action) => {
+      const server = settingsServer(savedRules);
+      const fetchMock = draftServerFetch(server);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      await loadSavedDraft(user);
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      server.changeElsewhere({ deck_minimum_size: 60 });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+
+      expect(await screen.findByText(SETTINGS_STALE)).toBeTruthy();
+      expect((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).value).toBe("60");
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+      expect(screen.queryByRole("button", { name: "Use the saved rules" })).toBeNull();
+      // The refused attempt sent no rules and no publish.
+      expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE]);
+      // Still unsaved, so leaving warns.
+      fireEvent.click(screen.getByRole("link", { name: "Go to Profile" }));
+      fireEvent.click(within(await findLeaveDialog()).getByRole("button", { name: "Stay" }));
+
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+      await waitFor(() => {
+        expect(draftWrites(fetchMock)).toEqual([
+          SETTINGS_SAVE,
+          SETTINGS_SAVE,
+          "PUT /api/v1/seasons/season-1/rules",
+          ...(action === "Save and publish" ? ["POST /api/v1/seasons/season-1/publish"] : [])
+        ]);
+      });
+      expect(server.season).toMatchObject({ deck_minimum_size: 60, rules_text: "# Draft rules" });
+    }
+  );
+
+  it.each(["Save draft", "Save and publish"])(
+    "says when %s finds the rules changed elsewhere too, and Use the saved rules swaps them in (#909)",
+    async (action) => {
+      const server = settingsServer(savedRules);
+      const fetchMock = draftServerFetch(server);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      await loadSavedDraft(user);
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      server.changeElsewhere({ deck_minimum_size: 60, rules_text: "# Remote rules" });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+
+      const notice = await screen.findByText(/The rules were changed there too/);
+      expect(notice.textContent).toContain(SETTINGS_STALE);
+      expect((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).value).toBe("60");
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+      expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE]);
+
+      await user.click(within(notice).getByRole("button", { name: "Use the saved rules" }));
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Remote rules");
+      expect(screen.queryByText(/The rules were changed there too/)).toBeNull();
+
+      // The saved rules are the draft's own again, so the next save sends no rules.
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+      await waitFor(() => {
+        expect(draftWrites(fetchMock)).toEqual([
+          SETTINGS_SAVE,
+          SETTINGS_SAVE,
+          ...(action === "Save and publish" ? ["POST /api/v1/seasons/season-1/publish"] : [])
+        ]);
+      });
+      expect(server.season).toMatchObject({ deck_minimum_size: 60, rules_text: "# Remote rules" });
     }
   );
 });
