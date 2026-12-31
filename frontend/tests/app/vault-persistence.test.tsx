@@ -5123,7 +5123,16 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
 
     await confirmStep(user, "Create deck");
     expect(await screen.findByRole("region", { name: "Deck Z" })).toBeTruthy();
-    await knownFailure("#972", () => expect(made.length).toBe(1), /expected 2 to be 1/);
+    await knownFailure(
+      "#972",
+      () => {
+        if (made.length === 2) {
+          throw new Error("#972: the retry made a second deck");
+        }
+        expect(made.length, "deck creations").toBe(1);
+      },
+      /#972: the retry made a second deck/
+    );
   });
 
   // The modules keep the season they opened with (#471), which may be archived since: its own read says (#914).

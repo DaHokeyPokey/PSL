@@ -655,7 +655,16 @@ describe("Vault navigation and home", () => {
 
     await confirmStep(user, "Create deck");
     expect(await screen.findByRole("region", { name: "Week Two Aggro" })).toBeTruthy();
-    await knownFailure("#972", () => expect(made.length).toBe(1), /expected 2 to be 1/);
+    await knownFailure(
+      "#972",
+      () => {
+        if (made.length === 2) {
+          throw new Error("#972: the retry made a second deck");
+        }
+        expect(made.length, "deck creations").toBe(1);
+      },
+      /#972: the retry made a second deck/
+    );
   });
 });
 
