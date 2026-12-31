@@ -1775,13 +1775,18 @@ def test_set_agreed_match_time_refuses_a_time_on_another_new_york_date() -> None
 
 
 def _published_match(
-    *, kind: SeasonScheduleKind, first_day: date | None, as_admin: bool = False
+    *,
+    kind: SeasonScheduleKind,
+    first_day: date | None,
+    as_admin: bool = False,
+    status: SeasonStatus = SeasonStatus.ACTIVE,
+    catch_up: bool = True,
 ) -> tuple[SeasonMatch, FakeScheduleQuerySession, Callable[..., ScheduleMatchResult]]:
     """A published round 2 match, and a save of its agreed time by a player or an admin. A
     catch-up season sends no notices, so a save takes no more lookups."""
     player = _user(username="player")
     opponent = _user(username="opponent")
-    season = _season(player.id, status=SeasonStatus.ACTIVE, catch_up=True)
+    season = _season(player.id, status=status, catch_up=catch_up)
     schedule = SeasonSchedule(
         id=uuid.uuid4(),
         season_id=season.id,
@@ -1810,6 +1815,11 @@ def _published_match(
 
     def save(*, on: date | None = None, at: datetime | None = None) -> ScheduleMatchResult:
         round_check: list[list[object]] = [] if on is None and at is None else [[round_record]]
+        # Outside catch-up a save tells the opponent: no commissioner seats, no Admins, then the
+        # notice's round and names.
+        notice: list[list[object]] = (
+            [] if catch_up else [[], [], [round_record], [player, opponent]]
+        )
         db.execute_results = [
             [season],
             [] if as_admin else [_participant(season.id, player.id, 1)],
@@ -1818,6 +1828,7 @@ def _published_match(
             # No result yet.
             [],
             *round_check,
+            *notice,
             [round_record],
             [player, opponent],
         ]
@@ -1928,6 +1939,95 @@ def test_clearing_an_agreed_time_works_outside_its_round() -> None:
 
     assert (cleared.agreed_match_date, cleared.agreed_match_time_at) == (None, None)
     assert db.commit_count == 1
+
+
+def test_set_agreed_match_time_is_refused_on_an_archived_season() -> None:
+    # Outside catch-up, so a save would tell the opponent.
+    match, db, save = _published_match(
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        first_day=date(2099, 6, 1),
+        status=SeasonStatus.ARCHIVED,
+        catch_up=False,
+    )
+
+    with pytest.raises(ScheduleValidationError) as raised:
+        save(on=date(2099, 6, 2))
+
+    assert raised.value.blockers == ("season_archived",)
+    assert (raised.value.status_code, raised.value.code, raised.value.message) == (
+        422,
+        "season_archived",
+        "Matches can't change once the season is archived.",
+    )
+    assert (match.agreed_match_date, match.agreed_match_time_at) == (None, None)
+    # No notice and no audit row.
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
+
+
+def test_set_main_table_match_is_refused_on_an_archived_season() -> None:
+    commissioner = _user(username="commish")
+    player = _user(username="player")
+    opponent = _user(username="opponent")
+    season = _season(commissioner.id, status=SeasonStatus.ARCHIVED)
+    schedule = SeasonSchedule(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        kind=SeasonScheduleKind.REGULAR_SEASON,
+        status=SeasonScheduleStatus.PUBLISHED,
+        version=1,
+    )
+    round_record = SeasonScheduleRound(
+        id=uuid.uuid4(),
+        schedule_id=schedule.id,
+        round_number=2,
+        label="Round 2",
+        round_start_date=date(2099, 6, 1),
+    )
+    match = SeasonMatch(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        schedule_id=schedule.id,
+        round_id=round_record.id,
+        status=SeasonMatchStatus.SCHEDULED,
+        is_bye=False,
+        is_main_table=False,
+        player_one_user_id=player.id,
+        player_two_user_id=opponent.id,
+    )
+    # Without the archived check the mark goes on: the week's matches, the round, the names.
+    db = FakeScheduleQuerySession(
+        execute_results=[
+            [season],
+            [_participant(season.id, commissioner.id, 0)],
+            [schedule],
+            [match],
+            [match],
+            [round_record],
+            [player, opponent],
+        ]
+    )
+
+    with pytest.raises(ScheduleValidationError) as raised:
+        asyncio.run(
+            set_main_table_match(
+                db,
+                season_id=season.id,
+                match_id=match.id,
+                actor_user_id=commissioner.id,
+                actor_global_roles=(),
+                is_main_table=True,
+            )
+        )
+
+    assert (raised.value.status_code, raised.value.code, raised.value.message) == (
+        422,
+        "season_archived",
+        "Matches can't change once the season is archived.",
+    )
+    assert match.is_main_table is False
+    assert db.added == []
+    assert (db.commit_count, db.rollback_count) == (0, 1)
 
 
 def test_set_agreed_match_time_locks_the_season_then_the_match_before_it_reads_the_round() -> None:

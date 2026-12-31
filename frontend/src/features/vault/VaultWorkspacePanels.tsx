@@ -185,6 +185,8 @@ export interface VaultWorkspaceRendererModel {
   isSavingDeck: boolean;
   isSavingProfileVault: boolean;
   isSearchingSourceCards: boolean;
+  // The season is archived, so its decks open and export but never change (#914).
+  isSeasonLocked: boolean;
   isSeasonWorkspace: boolean;
   seasonId: string | null;
   libraryDensity: LibraryDensity;
@@ -334,7 +336,7 @@ export interface VaultWorkspaceRendererModel {
 }
 
 export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel) {
-  const { activeDeck, activeDeckChange, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, paneTabs, vaultColumnChoice, openDeckExportFor, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckRename, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonWorkspace, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckCoverDialog, openDeckExport, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, openSourceExport, ownedCards, paginatedDeckCardStacks, paginatedSearchCards, paginatedVaultCards, paneModule, profileVaultError, vaultNotice, setVaultNotice, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, reloadActiveDeck, reloadProfileVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems, setCatalogs,
+  const { activeDeck, activeDeckChange, activeDeckIdOrFallback, activeDeckStacks, activeDeckSummary, activeDeckTotalCardCount, adjustSourceCardQuantity, allVisibleDeckCardsSelected, allVisibleVaultCardsSelected, availableModulesForPaneHome, paneTabs, vaultColumnChoice, openDeckExportFor, clearModuleManaColors, clearModuleManaValues, clearModuleRarities, clearModuleSetCodes, closeDeckFilter, closeModuleFilter, deckCardSelectionKey, deckDropTargetClassName, deckError, deckExpandedSetGroups, deckFilters, deckFiltersAreActive, deckIsDirty, deckManaFilterOptions, deckManaValueOptions, deckOrder, deckPageSize, deckPagination, deckPaneView, deckRarityOptions, deckRename, deckSearchQuery, deckSelectedCardIds, deckSelectedManaColors, deckSelectedManaValues, deckSelectedRarities, deckSelectedSetCodes, deckSelectionMode, deckSetFilterItems, deckSetFilterQuery, deckSuccess, decks, deleteDeckCardStack, deleteSelectedVaultCards, deleteVaultCard, discardDeckDraft, dropSourceCardsIntoDeck, dropSourceCardsIntoVault, enterDeckDropTarget, enterVaultDropTarget, filteredDeckCardTotal, finishDeckCardDrag, finishSourceCardDrag, handleCopyDeck, handleExportDeck, handleSaveDeck, handleSaveVault, isCopyingDeck, isDeletingDeck, isExportingDeck, isLoadingActiveDeck, isLoadingDecks, isLoadingProfileVault, isSavingDeck, isSavingProfileVault, isSearchingSourceCards, isSeasonLocked, isSeasonWorkspace, libraryDensity, setLibraryDensity, vaultCardView, setVaultCardView, deckLibraryView, setDeckLibraryView, deckLibraryDensity, setDeckLibraryDensity, deckCardView, setDeckCardView, leaveDeckDropTarget, leaveVaultDropTarget, openCreateDeckDialog, openDeck, openDeckCoverDialog, openDeckExport, openDeckFilter, openDeleteDeckDialog, openDeleteSelectedDeckCardsDialog, openImportWizard, openPaneModule, openSourceExport, ownedCards, paginatedDeckCardStacks, paginatedSearchCards, paginatedVaultCards, paneModule, profileVaultError, vaultNotice, setVaultNotice, releaseSourceCardsIntoDeck, releaseSourceCardsIntoVault, reloadActiveDeck, reloadProfileVault, resetDeckFilters, resetModuleFilters, searchModuleCards, searchQuery, selectAllVisibleDeckCards, startDeckCardDrag, startDeckCardPointerDrag, startSourceCardDrag, startSourceCardPointerDrag, toggleDeckCardSelection, toggleDeckExpandedSetGroup, toggleDeckFilter, toggleDeckManaColor, toggleDeckManaValue, toggleDeckRarity, toggleDeckSetCode, toggleDeckSetGroup, toggleModuleExpandedSetGroup, toggleModuleFilter, toggleModuleManaColor, toggleModuleManaValue, toggleModuleRarity, toggleModuleSetCode, toggleModuleSetGroup, toggleSearchCardSelection, toggleVaultCardSelection, updateDeckOrder, updateDeckPage, updateDeckPageSize, updateDeckSearchQuery, updateModuleOrder, updateModulePage, updateModulePageSize, updateModuleSearchQuery, updateModuleSetFilterQuery, vaultFiltersAreActive, vaultIsDirty, vaultPaginationState, vaultSelectionMode, vaultSetFilterItems, setCatalogs,
     searchExpandedSetGroups, searchOpenFilter, searchOrder, searchPageSize, searchPagination,
     searchSelectedCardIds, searchSelectedManaColors, searchSelectedManaValues, searchSelectedRarities,
     searchSelectedSetCodes, searchSetFilterItems, searchSetFilterQuery, searchFiltersAreActive,
@@ -816,6 +818,8 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     const stackSelectionId = (stack: DeckCardStack) => deckCardSelectionKey(activeDeckIdOrFallback, stack.stackKey);
     // A Collection's cards are its sets' saved Vault cards (#283): shown, filtered and exported, never edited here.
     const isCollection = activeDeck?.isCollection ?? false;
+    // So are an archived season's decks' cards, and any while the season isn't read yet (#914).
+    const isReadOnly = isCollection || isSeasonLocked;
 
     if (deckPaneView === "home") {
       return (
@@ -834,6 +838,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
           onLibraryViewChange={setDeckLibraryView}
           isDeletingDeck={isDeletingDeck}
           isLoadingDecks={isLoadingDecks}
+          isSeasonLocked={isSeasonLocked}
           isSeasonWorkspace={isSeasonWorkspace}
           leaveDeckDropTarget={leaveDeckDropTarget}
           openCreateDeckDialog={openCreateDeckDialog}
@@ -853,7 +858,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
       <section
         aria-label={activeDeck?.name ?? "Deck"}
         // A Collection takes no dropped cards; a drop on it is refused with a message (addCardsToDeck).
-        className={["psl-vault-module-panel", isCollection ? null : deckDropTargetClassName(activeDeckIdOrFallback)]
+        className={["psl-vault-module-panel", isReadOnly ? null : deckDropTargetClassName(activeDeckIdOrFallback)]
           .filter(Boolean)
           .join(" ")}
         id="deck-builder-panel"
@@ -898,6 +903,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
             isDirty={deckIsDirty}
             isExporting={isExportingDeck}
             isSaving={isSavingDeck}
+            isSeasonLocked={isSeasonLocked}
             nameDraft={deckRename.activeDeckDraft}
             onNameDraftChange={deckRename.change}
             onRename={() => {
@@ -1015,7 +1021,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
             setFilterQuery={deckSetFilterQuery}
             setSearchAriaLabel="Search deck sets"
           />
-          {deckSelectionMode && !isCollection ? (
+          {deckSelectionMode && !isReadOnly ? (
             <VaultSelectionBar
               allSelected={allVisibleDeckCardsSelected}
               bulkAction={
@@ -1039,7 +1045,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
         </div>
 
         <div
-          className={`psl-deck-builder-surface ${isCollection ? "" : deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
+          className={`psl-deck-builder-surface ${isReadOnly ? "" : deckDropTargetClassName(activeDeckIdOrFallback)}`.trim()}
         >
           <VaultCardResultSurface
             beforeContent={
@@ -1108,7 +1114,7 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               deckCardView === "list"
                 ? (stacks) => (
                     <ActiveDeckList
-                      readOnly={isCollection}
+                      readOnly={isReadOnly}
                       isSelected={(stack) => deckSelectedCardIds.includes(stackSelectionId(stack))}
                       onDelete={(stack) =>
                         deleteDeckCardStack(activeDeckIdOrFallback, stack.stackKey, stackSelectionId(stack))
@@ -1130,12 +1136,12 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
             }
             renderItem={(deckCardStack: DeckCardStack) => {
               const selectionId = stackSelectionId(deckCardStack);
-              if (isCollection) {
+              if (isReadOnly) {
                 const { card } = deckCardStack;
                 return (
                   <VaultSearchCardTile
                     card={card}
-                    finishLabel={"finish" in card ? formatDisplayLabel(String(card.finish)) : undefined}
+                    finishLabel={isCollection && "finish" in card ? formatDisplayLabel(String(card.finish)) : undefined}
                     isSelected={false}
                     key={`${activeDeckIdOrFallback}-${deckCardStack.stackKey}`}
                     onSelect={inspectCard}

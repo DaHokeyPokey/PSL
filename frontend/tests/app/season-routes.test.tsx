@@ -6841,6 +6841,16 @@ describe("season routes", () => {
         "Season participation is closed: Season 5 has started or its schedule is out.",
         "Go to Home"
       ],
+      // Stored expired when its season stopped taking players (an archive, a finalize or a refused answer) while
+      // its 7 days still ran: the season closing is why, not a date (#953). Past its 7 days in a season still
+      // taking players, it says "expired on" (the expired case above).
+      [
+        "an invite that expired when its season's joining closed",
+        { season: { joining_open: false }, status: "expired" },
+        "Joining is closed",
+        "Season participation is closed: Season 5 has started or its schedule is out.",
+        "Go to Home"
+      ],
       [
         "a full season",
         { season: { active_player_count: 10, is_full: true } },
@@ -14607,6 +14617,29 @@ describe("match page redesign (#733)", () => {
       expect(text(await screen.findByText(/^Agreed time saved/))).toBe(
         "Agreed time saved: Tue, Dec 15, 8:00 PM CST (9:00 PM for Troi)."
       );
+    });
+
+    it("leaves the picker out of an archived season's unplayed match, as the server refuses a time then (#914)", async () => {
+      const frozen = "Results can't change once the season is archived.";
+      openMatch({
+        onRequest: (_method, path) =>
+          path === "/seasons/season-1" ? jsonResponse(seasonEnvelope("member", "archived")) : undefined,
+        result: { result: null, locked_reason: frozen }
+      });
+
+      expect(await screen.findByText(frozen)).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Agree a time with Troi" })).toBeNull();
+      expect(screen.queryByRole("radiogroup", { name: "Day" })).toBeNull();
+    });
+
+    it("still shows an active season's unplayed match the picker (#914)", async () => {
+      openMatch({
+        onRequest: (_method, path) =>
+          path === "/seasons/season-1" ? jsonResponse(seasonEnvelope("member", "active")) : undefined
+      });
+
+      await region("Agree a time with Troi");
+      await waitFor(() => expect(names("Day")).toHaveLength(7));
     });
 
     it("draws the picker in the mockup's sizes (frame 1)", async () => {

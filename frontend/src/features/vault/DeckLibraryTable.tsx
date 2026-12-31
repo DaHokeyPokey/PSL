@@ -15,6 +15,8 @@ export interface DeckActionHandlers {
   handleCopyDeck: (deckToCopy: VaultDeck) => void;
   isCopyingDeck: boolean;
   isDeletingDeck: boolean;
+  // An archived season's decks only export (#914), as do those of a season not read yet.
+  isSeasonLocked?: boolean;
   openDeckCoverDialog: (deckToCover: VaultDeck) => void;
   openDeckExport: (deckToExport: VaultDeck) => void;
   openDeleteDeckDialog: (deckToDelete: VaultDeck) => void;
@@ -27,6 +29,7 @@ export function DeckActionButtons({
   handleCopyDeck,
   isCopyingDeck,
   isDeletingDeck,
+  isSeasonLocked = false,
   openDeckCoverDialog,
   openDeckExport,
   openDeleteDeckDialog,
@@ -54,6 +57,15 @@ export function DeckActionButtons({
       {icon}
     </button>
   );
+  const exportAction = action(
+    `Export ${deck.name}`,
+    "Export",
+    <Download aria-hidden="true" className="psl-vault-icon" size={14} />,
+    () => openDeckExport(deck)
+  );
+  if (isSeasonLocked) {
+    return <div className={className}>{exportAction}</div>;
+  }
   return (
     <div className={className}>
       {action(`Rename ${deck.name}`, "Rename", <Pencil aria-hidden="true" className="psl-vault-icon" size={14} />, () =>
@@ -68,9 +80,7 @@ export function DeckActionButtons({
             <ImageIcon aria-hidden="true" className="psl-vault-icon" size={14} />,
             () => openDeckCoverDialog(deck)
           )}
-      {action(`Export ${deck.name}`, "Export", <Download aria-hidden="true" className="psl-vault-icon" size={14} />, () =>
-        openDeckExport(deck)
-      )}
+      {exportAction}
       {action(
         `Copy ${deck.name}`,
         isCopyingDeck ? "Copying…" : "Copy",

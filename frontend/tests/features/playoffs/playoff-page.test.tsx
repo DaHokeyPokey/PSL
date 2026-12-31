@@ -824,6 +824,23 @@ describe("commissioners on a draft bracket (#746)", () => {
     expect(screen.queryByRole("link", { name: "Regular season" })).toBeNull();
   });
 
+  // An archived season's draft is never published (#533), so it takes no new seed order or approval (#914).
+  it.each([
+    ["active", "ready_for_playoffs", true],
+    ["archived", "archived", false]
+  ] as const)("offers the seed order and approval on an %s season's draft: %s, %s (#914)", async (status, phase, canChange) => {
+    vi.setSystemTime(new Date("2026-09-01T16:00:00Z"));
+    renderPage({ options: draft, phase, role: "commissioner", status });
+
+    await screen.findByRole("list", { name: "Steps" });
+    expect([
+      screen.queryByRole("heading", { name: "Seed order" }) !== null,
+      screen.queryByRole("button", { name: "Save seed order" }) !== null,
+      screen.queryByRole("heading", { name: "Approve and publish" }) !== null,
+      screen.queryByRole("button", { name: "Approve playoffs & complete the regular season" }) !== null
+    ]).toEqual([canChange, canChange, canChange, canChange]);
+  });
+
   it("takes a regular-season link back to the bracket while it's a draft", async () => {
     renderPage({ options: draft, path: `${BRACKET_PATH}/regular-season`, role: "commissioner" });
     expect(await screen.findByRole("heading", { name: "Seed order" })).toBeTruthy();
@@ -906,6 +923,21 @@ describe("commissioners after publishing (#746)", () => {
     expect(steps.map((step) => step.className)).toEqual(["is-done", "is-done", "is-done", "is-now", ""]);
     expect(text(steps[3].querySelector("small") as Element)).toBe("Round 2 of 4");
     expect(screen.queryByRole("heading", { name: "Seed order" })).toBeNull();
+  });
+
+  // An archived season is frozen (#533): the server refuses Reopen and Finalize on it (#914).
+  it.each([
+    ["active", "playoffs_active", true],
+    ["archived", "archived", false]
+  ] as const)("offers Reopen and Finalize on an %s season's published bracket: %s, %s (#914)", async (status, phase, canChange) => {
+    renderPage({ phase, role: "commissioner", status });
+
+    await screen.findByRole("list", { name: "Steps" });
+    expect([
+      screen.queryByRole("heading", { name: "After publishing" }) !== null,
+      screen.queryByRole("button", { name: "Reopen playoff approval" }) !== null,
+      screen.queryByRole("button", { name: "Finalize season" }) !== null
+    ]).toEqual([canChange, canChange, canChange]);
   });
 
   it("points a commissioner to archiving once finalized", async () => {

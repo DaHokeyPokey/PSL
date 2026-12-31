@@ -26,6 +26,7 @@ from .shared import (
     NotificationNotFoundError,
     NotificationPage,
     SeasonDbSession,
+    _invite_live,
     _round_name,
     _season_joining_open,
     _user_name,
@@ -143,6 +144,7 @@ async def _load_actionable_invite_ids(
         return frozenset()
     now = utc_now()
     result = await db.execute(select(SeasonInvite).where(SeasonInvite.id.in_(invite_ids)))
+    # The cheap checks first: a page of only expired invites reads no season or schedule.
     live_invites = [
         invite
         for invite in cast(list[SeasonInvite], result.scalars().all())
@@ -153,13 +155,19 @@ async def _load_actionable_invite_ids(
     season_result = await db.execute(
         select(Season).where(Season.id.in_({invite.season_id for invite in live_invites}))
     )
-    # Accept refuses once the season's joining closes, so the invite stops offering it (#637).
-    joining_season_ids = {
-        season.id
+    # Accept refuses once the season's joining closes, so the invite stops offering it (#637);
+    # a published schedule closes it too.
+    joining_seasons = {
+        season.id: season
         for season in cast(list[Season], season_result.scalars().all())
         if await _season_joining_open(db, season=season, now=now)
     }
-    return frozenset(invite.id for invite in live_invites if invite.season_id in joining_season_ids)
+    return frozenset(
+        invite.id
+        for invite in live_invites
+        if invite.season_id in joining_seasons
+        and _invite_live(invite, joining_seasons[invite.season_id], now=now)
+    )
 
 async def mark_notification_read(
     db: SeasonDbSession,

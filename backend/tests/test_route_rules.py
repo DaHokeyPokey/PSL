@@ -12,7 +12,8 @@ worked out with the app's own helpers.
   every route, with no exemptions. These rules hold for each walked route, so they need no row
   per route, only the written exceptions.
 - SEASON_ARCHIVED: an archived season refuses every season write, 422 `season_archived`, or the
-  route's own refusal (D-280), but for the written allow list (D-286).
+  route's own refusal (D-280), but for the written allow list (D-286). A refusal commits
+  nothing, but for a written Audited row's FAILED audit row (AID-957).
 - SEASON_ENDED: a completed or archived season refuses every Season Pool and Weekly Add write,
   during catch-up too, commissioner tools included (D-283); the same request saves while the
   season is active.
@@ -51,6 +52,7 @@ from app.core import security
 from app.core.config import get_settings
 from app.db.session import get_db_session
 from app.main import app, create_app
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth import rbac
 from app.modules.auth.dependencies import (
     get_auth_rate_limiter,
@@ -137,6 +139,21 @@ class Fails:
 
 def fails(reason: str, expected: Any, *, today: Any) -> Fails:
     return Fails(reason=reason, expected=expected, today=today)
+
+
+@dataclass(frozen=True)
+class Audited:
+    """A refusal that commits one FAILED audit row of this action and nothing else."""
+
+    answer: Answer
+    action: str
+
+
+@dataclass(frozen=True)
+class Expires:
+    """A refusal that stores the leftover invite as expired, its only commit (AID-965)."""
+
+    answer: Answer
 
 
 def _param(row_id: str, *values: object) -> Any:
@@ -368,29 +385,30 @@ SIGNED_OUT: dict[str, Answer] = {
 _ARCHIVED = Answer(422, "season_archived")
 _PLAYOFFS_ARCHIVED = Answer(422, "season_already_archived")  # the playoff routes' own (D-280)
 _JOINING_CLOSED = Answer(409, "participation_window_closed")
-# What an expired invite answers today; #953 expires a leftover invite once its season starts.
+# What an expired invite answers; a leftover invite expires once joining closes (#953).
 _INVITE_EXPIRED = Answer(400, "invalid_or_expired_invite")
 
-SEASON_ARCHIVED: dict[str, Answer | Fails] = {
+SEASON_ARCHIVED: dict[str, Answer | Fails | Audited | Expires] = {
     # Season decks (D-281: refused, #914); the allow list keeps the read-only ownership check
     # and the export, how a player keeps a deck after the season (D-286).
-    "create_season_deck": fails("#914: creates a season deck", _ARCHIVED, today=_CREATED),
-    "reorder_season_decks": fails("#914: reorders the season decks", _ARCHIVED, today=_SAVED),
+    "create_season_deck": _ARCHIVED,
+    "reorder_season_decks": _ARCHIVED,
     "check_season_deck_ownership": Answer(200),
-    "save_season_deck_cards": fails("#914: saves a season deck's cards", _ARCHIVED, today=_SAVED),
-    "update_season_deck": fails("#914: renames a season deck", _ARCHIVED, today=_SAVED),
-    "copy_season_deck": fails("#914: copies a season deck", _ARCHIVED, today=_CREATED),
+    # A refused card save keeps its FAILED deck.save audit row, its only commit (AID-957).
+    "save_season_deck_cards": Audited(_ARCHIVED, "deck.save"),
+    "update_season_deck": _ARCHIVED,
+    "copy_season_deck": _ARCHIVED,
     "export_season_deck": Answer(201),
-    "delete_season_deck": fails("#914: deletes a season deck", _ARCHIVED, today=_DELETED),
+    "delete_season_deck": _ARCHIVED,
     # Schedule (D-281 for the draft schedule writes)
-    "replace_draft_schedule": fails("#914: replaces the draft schedule", _ARCHIVED, today=_SAVED),
-    "generate_draft_schedule": fails("#914: generates a draft schedule", _ARCHIVED, today=_CREATED),
-    "shuffle_draft_schedule": fails("#914: shuffles the draft schedule", _ARCHIVED, today=_CREATED),
-    "publish_schedule": fails("#914: publishes a draft schedule", _ARCHIVED, today=_SAVED),
+    "replace_draft_schedule": _ARCHIVED,
+    "generate_draft_schedule": _ARCHIVED,
+    "shuffle_draft_schedule": _ARCHIVED,
+    "publish_schedule": _ARCHIVED,
     # Its own refusal (D-280): an archived season's rounds are all past.
     "edit_published_match": Answer(422, "published_match_edit_blocked"),
-    "set_main_table_match": fails("#914: marks a main table match", _ARCHIVED, today=_SAVED),
-    "set_agreed_match_time": fails("#914: saves an agreed match time", _ARCHIVED, today=_SAVED),
+    "set_main_table_match": _ARCHIVED,
+    "set_agreed_match_time": _ARCHIVED,
     # Results
     "submit_match_result": _ARCHIVED,
     "edit_match_result": _ARCHIVED,
@@ -403,9 +421,7 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     "cancel_match": _ARCHIVED,
     # Playoffs
     "generate_playoff_bracket": _PLAYOFFS_ARCHIVED,
-    "adjust_draft_playoff_seeds": fails(
-        "#914: reorders the draft playoff seeds", _PLAYOFFS_ARCHIVED, today=_SAVED
-    ),
+    "adjust_draft_playoff_seeds": _PLAYOFFS_ARCHIVED,
     "publish_playoff_bracket": _PLAYOFFS_ARCHIVED,
     "finalize_playoff_bracket": _PLAYOFFS_ARCHIVED,
     "reopen_playoff_bracket": _PLAYOFFS_ARCHIVED,
@@ -420,10 +436,9 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     # Members
     "remove_season_participant": Answer(409, "participant_removal_window_closed"),
     "send_season_invite": _JOINING_CLOSED,
-    # Invites end when the season starts (D-285): a leftover invite can't be cancelled.
-    "cancel_season_invite": fails(
-        "#953: cancels a leftover invite", Answer(409, "invite_not_pending"), today=_SAVED
-    ),
+    # Invites end when joining closes (D-285): cancelling a leftover invite stores it as
+    # expired and answers as for an expired one (AID-965).
+    "cancel_season_invite": Expires(Answer(409, "invite_not_pending")),
     # Season Pool and Weekly Add
     "update_card_pool_entry": _ARCHIVED,
     "change_card_pool_finish": _ARCHIVED,
@@ -432,17 +447,13 @@ SEASON_ARCHIVED: dict[str, Answer | Fails] = {
     "reopen_weekly_add_week": _ARCHIVED,
     "close_weekly_add_week": _ARCHIVED,
     # Invites and notifications: looking up an invite and a player's own notifications stay
-    # allowed (D-286); accepting stays refused, and declining a leftover invite is refused too
-    # (D-285).
+    # allowed (D-286); accepting or declining a leftover invite is refused (D-285) and stores
+    # it as expired (AID-965).
     "lookup_season_invite": Answer(200),
-    "accept_season_invite": _JOINING_CLOSED,
-    "decline_season_invite": fails(
-        "#953: declines a leftover invite", _INVITE_EXPIRED, today=_SAVED
-    ),
-    "accept_current_user_season_invite": _JOINING_CLOSED,
-    "decline_current_user_season_invite": fails(
-        "#953: declines a leftover invite", _INVITE_EXPIRED, today=_SAVED
-    ),
+    "accept_season_invite": Expires(_JOINING_CLOSED),
+    "decline_season_invite": Expires(_INVITE_EXPIRED),
+    "accept_current_user_season_invite": Expires(_JOINING_CLOSED),
+    "decline_current_user_season_invite": Expires(_INVITE_EXPIRED),
     "mark_notification_read": Answer(200),
     "archive_notification": Answer(200),
 }
@@ -1340,9 +1351,26 @@ def _send(
 
 
 def _assert_answer(
-    world: SimpleNamespace, response: httpx.Response, expected: Answer | Fails
+    world: SimpleNamespace,
+    response: httpx.Response,
+    expected: Answer | Fails | Audited | Expires,
 ) -> None:
     answer = _answer(response)
+    if isinstance(expected, Expires):
+        assert answer == expected.answer, response.text
+        assert world.db.added == [], world.db.added
+        assert world.db.commit_count == 1, "a refused write saved more than the invite's expiry"
+        assert world.invite.status is SeasonInviteStatus.EXPIRED
+        return
+    if isinstance(expected, Audited):
+        assert answer == expected.answer, response.text
+        written = [
+            (type(row), getattr(row, "action", None), getattr(row, "outcome", None))
+            for row in world.db.added
+        ]
+        assert written == [(AuditLog, expected.action, AuditOutcome.FAILED)], written
+        assert world.db.commit_count == 1, "a refused write saved more than its audit row"
+        return
     assert answer == _expected(expected, answer), response.text
     if answer.status >= 400:
         assert world.db.commit_count == 0, "a refused write saved something"

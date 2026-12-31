@@ -44,6 +44,8 @@ export interface ActiveDeckHeaderProps {
   isDirty: boolean;
   isExporting: boolean;
   isSaving: boolean;
+  /** An archived season's deck, or one whose season isn't read yet, opens and exports but never changes (#914). */
+  isSeasonLocked?: boolean;
   /** The name being typed in place of the deck's name; null while the name shows. */
   nameDraft: DeckNameDraft | null;
   /** Opens the gallery the deck's cover is chosen from (#467). */
@@ -81,6 +83,7 @@ export function ActiveDeckHeader({
   isDirty,
   isExporting,
   isSaving,
+  isSeasonLocked = false,
   nameDraft,
   onChangeCover,
   onCopy,
@@ -187,15 +190,17 @@ export function ActiveDeckHeader({
                 </option>
               ))}
             </select>
-            <button
-              aria-label="Rename deck"
-              className="button psl-button-icon"
-              onClick={onRename}
-              title="Rename deck"
-              type="button"
-            >
-              <Pencil aria-hidden="true" className="psl-vault-icon" size={15} />
-            </button>
+            {isSeasonLocked ? null : (
+              <button
+                aria-label="Rename deck"
+                className="button psl-button-icon"
+                onClick={onRename}
+                title="Rename deck"
+                type="button"
+              >
+                <Pencil aria-hidden="true" className="psl-vault-icon" size={15} />
+              </button>
+            )}
           </>
         ) : (
           <span className="psl-active-deck-placeholder">Deck</span>
@@ -223,7 +228,7 @@ export function ActiveDeckHeader({
               </summary>
               <div className="psl-active-deck-menu-list">
                 {/* A Collection keeps the default cover (#283). */}
-                {isCollection
+                {isCollection || isSeasonLocked
                   ? null
                   : menuItem("Change cover", <ImageIcon aria-hidden="true" className="psl-vault-icon" size={15} />, onChangeCover)}
                 {menuItem("Export", <Download aria-hidden="true" className="psl-vault-icon" size={15} />, onDownload)}
@@ -235,19 +240,26 @@ export function ActiveDeckHeader({
                       { disabled: isExporting }
                     )
                   : null}
-                {menuItem(isCopying ? "Copying…" : "Copy deck", <Copy aria-hidden="true" className="psl-vault-icon" size={15} />, onCopy, {
-                  disabled: isCopying
-                })}
-                <hr />
-                {menuItem(
-                  isDeleting ? "Deleting…" : "Delete deck",
-                  <Trash2 aria-hidden="true" className="psl-vault-icon" size={15} />,
-                  onDelete,
-                  { danger: true, disabled: isDeleting }
+                {isSeasonLocked ? null : (
+                  <>
+                    {menuItem(
+                      isCopying ? "Copying…" : "Copy deck",
+                      <Copy aria-hidden="true" className="psl-vault-icon" size={15} />,
+                      onCopy,
+                      { disabled: isCopying }
+                    )}
+                    <hr />
+                    {menuItem(
+                      isDeleting ? "Deleting…" : "Delete deck",
+                      <Trash2 aria-hidden="true" className="psl-vault-icon" size={15} />,
+                      onDelete,
+                      { danger: true, disabled: isDeleting }
+                    )}
+                  </>
                 )}
               </div>
             </details>
-            {isCollection ? null : (
+            {isCollection || isSeasonLocked ? null : (
               <>
                 <button
                   aria-label="Discard Deck"

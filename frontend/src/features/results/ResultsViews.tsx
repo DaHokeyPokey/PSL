@@ -683,10 +683,12 @@ export function MatchResultPanel({
     round,
     season
   };
-  // Only a player picks a time, or an admin who isn't playing, until a result is entered (#737).
+  // Only a player picks a time, or an admin who isn't playing, until a result is entered (#737) or the season is
+  // archived (#914).
   const isTimeFixed = hasResultEntered(result, entry);
   const isWaitingForPlayer = !match.playerOne || !match.playerTwo;
-  const timeForm = agreedTime && !isTimeFixed && !isWaitingForPlayer ? agreedTime : null;
+  const timeForm =
+    agreedTime && !isTimeFixed && !isWaitingForPlayer && season.status !== "archived" ? agreedTime : null;
   const hasAgreedTime = Boolean(match.agreedMatchDate || match.agreedMatchTimeAt);
   // A failed read can't tell whether a result fixed the saved time, so it doesn't open for a change; one being typed
   // while the result loads stays (#780).

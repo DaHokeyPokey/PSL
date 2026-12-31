@@ -56,8 +56,13 @@ export function useWeeklyAdd(
   const [seasonStartDate, setSeasonStartDate] = useState<string | null>(null);
   // The server locks every week once the season is over; null until the season loads.
   const [hasSeasonEnded, setHasSeasonEnded] = useState<boolean | null>(null);
-  // Counts the season reads, so only the newest one says whether the season is over.
+  // An archived season's decks never change (#914); null until a season read says, and again while a later read is out
+  // or after it failed.
+  const [isSeasonArchived, setIsSeasonArchived] = useState<boolean | null>(null);
+  // Counts the season reads, so only the newest one says whether the season is over or archived.
   const seasonReadRef = useRef(0);
+  // Set when the newest season read failed, so the next Weekly Add answer reads the season again.
+  const seasonReadFailedRef = useRef(false);
   const [seasonSets, setSeasonSets] = useState<VaultSetSearchItem[] | null>(null);
   // Only an active member saves a Weekly Add (#632): the button goes once the season says the viewer is not one.
   // Null while the season loads, so a member's Weekly Add still opens before then.
@@ -121,12 +126,14 @@ export function useWeeklyAdd(
     setSeasonSets(null);
     setSeasonStartDate(null);
     setHasSeasonEnded(null);
+    setIsSeasonArchived(null);
     setIsMember(null);
     setCatchUpLastWeek(null);
     setOpenWeeks([]);
     setLockedWeeks([]);
     shownLocksRef.current = null;
     weekChosenRef.current = windowWeek !== null;
+    seasonReadFailedRef.current = false;
     const seasonRead = ++seasonReadRef.current;
     void loadSeason(seasonId)
       .then((season) => {
@@ -134,7 +141,9 @@ export function useWeeklyAdd(
           setSeasonName(season.name);
           setSeasonStartDate(season.seasonStartDate);
           if (seasonReadRef.current === seasonRead) {
+            seasonReadFailedRef.current = false;
             setHasSeasonEnded(isSeasonOver(season));
+            setIsSeasonArchived(season.status === "archived");
           }
           setIsMember(season.userIsParticipant);
           // The server works out the week, on the clock and dates it closes weeks by (#461).
@@ -155,6 +164,9 @@ export function useWeeklyAdd(
         if (isMounted) {
           setSeasonName(null);
           setSeasonSets([]);
+          if (seasonReadRef.current === seasonRead) {
+            seasonReadFailedRef.current = true;
+          }
         }
       });
 
@@ -283,19 +295,30 @@ export function useWeeklyAdd(
     shownLocksRef.current = locked.map((week) => week.weekNumber);
     setOpenWeeks(open);
     setLockedWeeks(locked);
-    if (shownLocks === null || shownLocksRef.current.every((weekNumber) => shownLocks.includes(weekNumber))) {
+    const hasNewLock =
+      shownLocks !== null && !shownLocksRef.current.every((weekNumber) => shownLocks.includes(weekNumber));
+    // A failed read leaves the season unknown, so this answer reads it again.
+    if (!hasNewLock && !seasonReadFailedRef.current) {
       return;
     }
     // The season's end locks its weeks too, so a new lock gives no reason until the season says whether it is over.
     setHasSeasonEnded(null);
+    // So does archiving: its decks don't change until the season says it isn't archived (#914).
+    setIsSeasonArchived(null);
+    seasonReadFailedRef.current = false;
     const seasonRead = ++seasonReadRef.current;
     void loadSeason(answeredSeasonId).then(
       (season) => {
         if (seasonReadRef.current === seasonRead) {
           setHasSeasonEnded(isSeasonOver(season));
+          setIsSeasonArchived(season.status === "archived");
         }
       },
-      () => undefined
+      () => {
+        if (seasonReadRef.current === seasonRead) {
+          seasonReadFailedRef.current = true;
+        }
+      }
     );
   }
 
@@ -764,6 +787,7 @@ export function useWeeklyAdd(
     dialogs,
     // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
     isDirty: isWeeklyAddOpen && picksDiffer,
+    isSeasonArchived,
     refresh,
     poolReloadKey,
     renderButton,

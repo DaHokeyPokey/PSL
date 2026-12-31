@@ -48,6 +48,7 @@ from app.modules.seasons.shared import (
     MAX_PLAYOFF_PLAYERS,
     _clear_agreement_outside_round,
     _commissioner_with_key,
+    _expire_pending_invites,
     _notify_user,
     derive_playoff_end_date,
     format_display_date,
@@ -1319,6 +1320,7 @@ async def adjust_draft_playoff_seeds(
             actor_user_id=actor_user_id,
             actor_global_roles=actor_global_roles,
         )
+        _refuse_archived_season(season)
         bracket = await _load_bracket(db, season_id=season.id, for_update=True)
         if bracket is None:
             raise PlayoffNotFoundError()
@@ -1903,6 +1905,7 @@ async def finalize_playoff_bracket(
         season.playoffs_finalized_at = timestamp
         season.playoffs_finalized_by_user_id = actor_user_id
         season.status = SeasonStatus.COMPLETED
+        await _expire_pending_invites(db, season_id=season.id)
         await _notify_actor(
             db,
             season=season,
