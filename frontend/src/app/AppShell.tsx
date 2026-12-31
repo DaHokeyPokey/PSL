@@ -2,7 +2,7 @@ import { createContext, Suspense, useCallback, useEffect, useId, useMemo, useRef
 import { Link, matchPath, Outlet, useLocation, useNavigate, type Location } from "react-router-dom";
 
 import { loadCurrentUser, logoutUser, setSessionRequestHandler } from "../api/auth";
-import { ApiClientError, setUnauthenticatedHandler } from "../api/client";
+import { ApiClientError, setUnauthenticatedHandler, setWriteGate } from "../api/client";
 import { loadProfile, loadSignInProfile, type ProfileCurrentSeason } from "../api/profile";
 import type { SandboxStatus } from "../api/sandbox";
 import { listNotifications } from "../api/seasons";
@@ -50,6 +50,23 @@ export const SEASON_LINK_STORAGE_KEY = "psl.nav.lastProfileHadSeason";
 const SIGN_IN_PATHS = ["/login", "/signup", "/reset-password", "/verification-required", "/verify-email"];
 
 const SESSION_ENDED_MESSAGE = "Your session ended. Sign in again.";
+const SESSION_CHECK_FAILED_MESSAGE = "Couldn't check who's signed in. Try again.";
+
+// Who a check of who is signed in found, and the tab's leave-and-return count when it was sent: the writes it lets go
+// (#941). No signed-in player has a null id, so NO_CONFIRMATION lets none go.
+type WriteConfirmation = { epoch: number; userId: string | null };
+const NO_CONFIRMATION: WriteConfirmation = { epoch: 0, userId: null };
+
+// Whoever a session is signed in as, verified or not: the return check and the write gate follow them (#941). Which
+// pages they may open still follows the session's status.
+function signedInUser(session: AuthSessionState): CurrentUser | null {
+  return "user" in session ? (session.user ?? null) : null;
+}
+
+// A write the shell's check of who is signed in refused unsent (#941).
+function isRefusedWrite(error: unknown): boolean {
+  return error instanceof ApiClientError && error.code === "session_check_failed";
+}
 
 export function AppShell() {
   const [session, setSessionState] = useState<AuthSessionState>({ status: "loading" });
@@ -68,10 +85,12 @@ export function AppShell() {
   // How many requests that can end or replace the session are out (a sign-out, a password change or reset, a session
   // check): the step waits for their answers, so no sign-in races one for the cookie (#939).
   const [sessionRequestsOut, setSessionRequestsOut] = useState(0);
+  // The same count, for the return-to-tab check, which reads it before the next render (#941).
+  const sessionRequestsOutRef = useRef(0);
   useEffect(() => {
     setSessionRequestHandler(() => {
-      setSessionRequestsOut((count) => count + 1);
-      return () => setSessionRequestsOut((count) => count - 1);
+      setSessionRequestsOut(++sessionRequestsOutRef.current);
+      return () => setSessionRequestsOut(--sessionRequestsOutRef.current);
     });
     return () => setSessionRequestHandler(null);
   }, []);
@@ -121,25 +140,48 @@ export function AppShell() {
   // Bumped by each session check and each session change, so a check's answer is kept only when nothing newer came
   // since: an older Try again's late failure never replaces a session loaded, signed in or signed out after it (#753).
   const sessionCheckRef = useRef(0);
+  // Bumped by each check of who is signed in, so a return-to-tab check's answer counts only when no newer check started;
+  // a change of signed-in user ends it through the period. A same-player update (a profile save) leaves it be (#941).
+  const identityCheckRef = useRef(0);
+  // Bumped by each leave of the tab and each return to it, so a check is known by the tab's state when it was sent.
+  const tabEpochRef = useRef(0);
+  const lastTabEventRef = useRef<"leave" | "return" | null>(null);
+  const lastReturnEpochRef = useRef(0);
+  // Who the latest check (or sign-in) found signed in, and the tab's state when it was sent: the writes it lets go.
+  const confirmedRef = useRef<WriteConfirmation>(NO_CONFIRMATION);
+  // Whoever this tab is signed in as, verified or not (signedInUser).
+  const tabUserIdRef = useRef<string | null>(null);
   // Paths match as the router matches them: in any case, with or without a trailing slash (#684).
   const isHomePage = matchPath("/home", location.pathname) !== null;
   const isVaultPage = isVaultPath(location.pathname) || isSeasonVaultPath(location.pathname);
   useReloadOnNewBuild(buildKey);
 
   // Every session change goes through here: times show in the user's profile zone, or the browser's
-  // when there is none or no one is signed in. Set before the new session renders.
-  const setSession = useCallback((nextSession: AuthSessionState) => {
+  // when there is none or no one is signed in. Set before the new session renders. A check passes the tab's state when
+  // it was sent, so another player it finds lets writes go only as a check sent then would (#941).
+  const setSession = useCallback((nextSession: AuthSessionState, checkedAtEpoch = tabEpochRef.current) => {
     setViewerTimeZone("user" in nextSession ? (nextSession.user?.timezone ?? null) : null);
     sessionCheckRef.current += 1;
     isSignedInRef.current = nextSession.status === "authenticated";
+    const nextTabUserId = signedInUser(nextSession)?.id ?? null;
+    if (nextTabUserId !== tabUserIdRef.current) {
+      tabUserIdRef.current = nextTabUserId;
+      confirmedRef.current = { epoch: checkedAtEpoch, userId: nextTabUserId };
+      sessionPeriodRef.current += 1;
+    }
     const nextUserId = nextSession.status === "authenticated" ? nextSession.user.id : null;
     if (nextUserId !== menuUserIdRef.current) {
-      // A new signed-in period (or none) starts with no menu profile and no pending menu load.
+      // A new signed-in period (or none) starts with no menu profile and no pending menu load, the user menu shut with
+      // no unread count coming, and no sandbox status, so nothing of the last player's shows for the next (#941).
       menuUserIdRef.current = nextUserId;
       menuLoadRef.current += 1;
+      menuUnreadLoadRef.current += 1;
       sessionPeriodRef.current += 1;
       setMenuProfile(null);
       setMenuProfileFailed(false);
+      setMenuUnreadBadge("");
+      setIsUserMenuOpen(false);
+      setSandboxStatus(undefined);
       // Signing out or another account ends the sign-in step over a kept page; an update to the same user (a profile
       // save) is not a sign-in, so the step stays (#939).
       keepUnsaved(null);
@@ -178,15 +220,153 @@ export function AppShell() {
       cancelAction();
     }
   }, [awaitingRequest, cancelAction, keptUnsaved]);
+  // The same rule for a return to the tab that finds another player (#941), which reads the step when its answer lands.
+  const awaitingRequestRef = useRef(awaitingRequest);
+  useEffect(() => {
+    awaitingRequestRef.current = awaitingRequest;
+  });
 
   const refreshSession = useCallback(async () => {
+    const identityCheckId = ++identityCheckRef.current;
+    confirmedRef.current = NO_CONFIRMATION;
+    const epoch = tabEpochRef.current;
     const checkId = ++sessionCheckRef.current;
     const nextSession = await loadCurrentUser();
     if (sessionCheckRef.current === checkId) {
-      setSession(nextSession);
+      setSession(nextSession, epoch);
+      const checkedUser = signedInUser(nextSession);
+      if (identityCheckRef.current === identityCheckId && checkedUser) {
+        confirmedRef.current = { epoch, userId: checkedUser.id };
+      }
     }
     return nextSession;
   }, [setSession]);
+
+  // Another tab may have signed out and someone else in, whose cookie this tab's requests would carry (#941): each return
+  // to the tab asks who is signed in. One check at a time, not under the sign-in step (which it would close under the
+  // player's typing) nor while a request that can end or replace the session is out; a return while one is out asks
+  // again once it answers, as that answer was true when it was sent. Nobody signed in is a 401, which the handler above
+  // answers as for any request.
+  // A write goes out only for the player who made it, confirmed by the latest check (or the sign-in since), which must
+  // have started after the tab's latest leave (a blur or a hide) and return (a focus or a show) (AID-963); a check
+  // starting voids the last one's confirmation, and one that fails leaves none. Otherwise it waits for the
+  // check that is out, or starts one, and is refused unsent unless that check confirms that player; a refused write
+  // fails with SESSION_CHECK_FAILED_MESSAGE, so the page keeps its edit for a try that checks again.
+  const sessionCheckOutRef = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    async function checkOnce(): Promise<void> {
+      const epoch = tabEpochRef.current;
+      const checkId = ++identityCheckRef.current;
+      // The cookie may have changed since the last check, also with no leave between, so its answer lets no write go.
+      confirmedRef.current = NO_CONFIRMATION;
+      const period = sessionPeriodRef.current;
+      const nextSession = await loadCurrentUser();
+      const nextUser = signedInUser(nextSession);
+      // An answer a newer check or a session change has overtaken confirms no one.
+      if (identityCheckRef.current !== checkId || sessionPeriodRef.current !== period) {
+        return;
+      }
+      // The 401 handler above ends only a verified session, so a tab not verified yet that finds nobody signed in (a 401)
+      // signs out here, its open step closed. A failure (a 500, no network) confirms no one and changes nothing.
+      if (nextSession.status === "unauthenticated" && !isSignedInRef.current) {
+        if (awaitingRequestRef.current) {
+          cancelAction();
+        }
+        setSession({ message: SESSION_ENDED_MESSAGE, status: "unauthenticated" });
+        return;
+      }
+      if (!nextUser) {
+        return;
+      }
+      // Another player, verified or not: one who hasn't verified gets Verify your email.
+      if (nextUser.id !== tabUserIdRef.current) {
+        // Another player gets the page anew, as a sign-in as them through the step does (#939): the edits are dropped.
+        const dropped = currentUnsavedChanges() ? " Changes that weren't saved were dropped." : "";
+        // The shell's own step (Logout's) spoke for the first player, so confirming it can't sign out this one; a step
+        // already running finishes.
+        if (awaitingRequestRef.current) {
+          cancelAction();
+        }
+        setPageKey((key) => key + 1);
+        setSession(nextSession);
+        showSuccess(`Signed in as ${nextUser.username} in another tab.${dropped}`);
+      }
+      confirmedRef.current = { epoch, userId: nextUser.id };
+    }
+
+    function startCheck(): Promise<void> {
+      const check = (async () => {
+        let epoch: number;
+        do {
+          epoch = tabEpochRef.current;
+          await checkOnce();
+        } while (lastReturnEpochRef.current > epoch && tabUserIdRef.current && !keptUnsavedRef.current);
+        sessionCheckOutRef.current = null;
+      })();
+      sessionCheckOutRef.current = check;
+      return check;
+    }
+
+    // Each event of a leave or a return (blur and hide, focus and show) counts once.
+    function onLeave() {
+      if (lastTabEventRef.current !== "leave") {
+        lastTabEventRef.current = "leave";
+        tabEpochRef.current += 1;
+      }
+    }
+    function onReturn() {
+      if (lastTabEventRef.current !== "return") {
+        lastTabEventRef.current = "return";
+        lastReturnEpochRef.current = ++tabEpochRef.current;
+      }
+      if (
+        tabUserIdRef.current &&
+        !keptUnsavedRef.current &&
+        !sessionCheckOutRef.current &&
+        sessionRequestsOutRef.current === 0
+      ) {
+        void startCheck();
+      }
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        onReturn();
+      } else {
+        onLeave();
+      }
+    }
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("blur", onLeave);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    // Not for a signed-out tab's sign-in, nor the sign-in step's, which follows a session the server ended.
+    setWriteGate(() => {
+      const userId = tabUserIdRef.current;
+      if (!userId || keptUnsavedRef.current) {
+        return undefined;
+      }
+      const period = sessionPeriodRef.current;
+      const isConfirmed = () =>
+        sessionPeriodRef.current === period &&
+        confirmedRef.current.epoch === tabEpochRef.current &&
+        confirmedRef.current.userId === userId;
+      if (isConfirmed()) {
+        return undefined;
+      }
+      return (sessionCheckOutRef.current ?? startCheck()).then(() => {
+        if (!isConfirmed()) {
+          throw new ApiClientError(null, {
+            error: { code: "session_check_failed", message: SESSION_CHECK_FAILED_MESSAGE }
+          });
+        }
+      });
+    });
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("blur", onLeave);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      setWriteGate(null);
+    };
+  }, [cancelAction, setSession, showSuccess]);
 
   const loadMenuProfile = useCallback(async (load: () => Promise<MenuProfile>) => {
     const loadId = ++menuLoadRef.current;
@@ -233,10 +413,11 @@ export function AppShell() {
   useEffect(() => {
     let isMounted = true;
     const checkId = ++sessionCheckRef.current;
+    const epoch = tabEpochRef.current;
 
     void loadCurrentUser().then((nextSession) => {
       if (isMounted && sessionCheckRef.current === checkId) {
-        setSession(nextSession);
+        setSession(nextSession, epoch);
       }
     });
 
@@ -246,9 +427,10 @@ export function AppShell() {
   }, [setSession]);
 
   // The sandbox status route needs a signed-in user: check once per signed-in period. Leaving
-  // "authenticated" ends the period, so a late answer is ignored and the next sign-in checks again.
+  // "authenticated" or another player's session (#941) ends the period, so a late answer is ignored and the next
+  // sign-in checks again.
   useEffect(() => {
-    if (session.status !== "authenticated") {
+    if (!authenticatedUserId) {
       return;
     }
     let isCurrent = true;
@@ -260,7 +442,7 @@ export function AppShell() {
     return () => {
       isCurrent = false;
     };
-  }, [session.status]);
+  }, [authenticatedUserId]);
 
   useEffect(() => {
     const theme = "dark";
@@ -426,9 +608,14 @@ export function AppShell() {
     const unsaved = currentUnsavedChanges();
     async function signOut() {
       setIsLoggingOut(true);
+      const period = sessionPeriodRef.current;
       try {
         await logoutUser();
       } catch (error) {
+        // Refused unsent because someone else is signed in now, or nobody (#941): no one of this step's is left to sign out.
+        if (isRefusedWrite(error) && sessionPeriodRef.current !== period) {
+          return null;
+        }
         // Signed out only once the server ended the session; a 401 says it already had (#940).
         if (!(error instanceof ApiClientError && error.status === 401)) {
           throw new Error("Sign out failed. Try again.");
@@ -716,7 +903,8 @@ export function AppShell() {
           </nav>
         ) : null}
         {!isViewerWindow && session.status === "authenticated" && sandboxStatus ? (
-          <SandboxToolbar status={sandboxStatus} />
+          // Keyed by player, so its picks start over with another player's status (#941).
+          <SandboxToolbar key={sandboxStatus.currentUserId} status={sandboxStatus} />
         ) : null}
         {!isViewerWindow && session.status === "authenticated" && sandboxStatus === undefined ? (
           <SandboxToolbarPlaceholder />

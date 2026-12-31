@@ -3,7 +3,7 @@
 import { StrictMode } from "react";
 import { MemoryDataRouter } from "../dataRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { confirmStep, findStepDialog } from "../confirmStep";
 import { readFileSync } from "node:fs";
@@ -662,6 +662,72 @@ describe("sandbox toolbar in the app shell", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(screen.queryByRole("region", { name: "Sandbox tools" })).toBeNull();
+  });
+
+  // Another tab signed out and someone else in: once this tab finds out, the toolbar is the new player's (#941).
+  it("checks the status again for the player another tab signed in (#941)", async () => {
+    stubReload();
+    localStorage.setItem(SANDBOX_OFFSET_STORAGE_KEY, "86400");
+    const users = [
+      { id: "user-1", username: "planeswalker", display_name: "Planeswalker", role_slugs: ["member"] },
+      { id: "user-2", username: "commish", display_name: null, role_slugs: ["member"] }
+    ];
+    let signedInId: string | null = null;
+    let answerNewPlayerStatus: () => void = () => undefined;
+    mockFetch((path) => {
+      if (path === "/api/v1/auth/login") {
+        signedInId = "user-1";
+      }
+      if (path === "/api/v1/auth/login" || path === "/api/v1/auth/me") {
+        const signedIn = users.find((candidate) => candidate.id === signedInId);
+        return signedIn
+          ? jsonResponse({
+              user: {
+                ...signedIn,
+                email: `${signedIn.username}@example.test`,
+                email_verified: true,
+                disabled: false,
+                roles: ["member"],
+                permissions: [],
+                titles: []
+              }
+            })
+          : jsonResponse({ error: { code: "unauthenticated" } }, { status: 401 });
+      }
+      if (path === "/api/v1/sandbox/status") {
+        const status = jsonResponse({ ...statusBody(), current_user_id: signedInId, users });
+        return signedInId === "user-2"
+          ? new Promise<Response>((resolve) => {
+              answerNewPlayerStatus = () => resolve(status);
+            })
+          : status;
+      }
+      return jsonResponse({ error: { code: "not_found", message: "Not Found" } }, { status: 404 });
+    });
+    const switchUserOptions = () =>
+      within(screen.getByLabelText("Switch user"))
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+    const user = userEvent.setup();
+
+    await renderAndSignIn(user);
+    await screen.findByRole("region", { name: "Sandbox tools" });
+    expect(switchUserOptions()).toEqual(["Planeswalker (planeswalker) · you", "commish"]);
+
+    signedInId = "user-2";
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    // The first player's toolbar goes at the switch, before the new player's status answers.
+    await waitFor(() => {
+      expect(screen.queryByLabelText("Switch user")).toBeNull();
+    });
+    await act(async () => answerNewPlayerStatus());
+    await waitFor(() => {
+      expect(switchUserOptions()).toEqual(["Planeswalker (planeswalker)", "commish · you"]);
+    });
+    expect((screen.getByRole("button", { name: "Switch" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("gives the toolbar its own row in the fixed-height vault layout", () => {

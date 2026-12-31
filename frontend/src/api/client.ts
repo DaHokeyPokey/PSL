@@ -11,6 +11,14 @@ export function setUnauthenticatedHandler(handler: (() => () => void) | null): v
   onUnauthenticated = handler;
 }
 
+// The auth session context's check of who is signed in, asked as every write (any method but GET and HEAD) starts: a
+// promise to wait for before it is sent, which rejects to refuse it, or nothing when it may go at once (#941).
+let beforeWrite: (() => Promise<void> | undefined) | null = null;
+
+export function setWriteGate(gate: (() => Promise<void> | undefined) | null): void {
+  beforeWrite = gate;
+}
+
 export type ApiErrorKind =
   | "authentication"
   | "authorization"
@@ -92,6 +100,12 @@ export async function apiDownload(path: string, options: ApiFetchOptions = {}): 
 
 // Sends the request; a response that is not ok becomes an ApiClientError with its error body.
 async function sendApiRequest(path: string, options: ApiFetchOptions): Promise<Response> {
+  const method = (options.method ?? "GET").toUpperCase();
+  // Awaited only when there is something to wait for, so a write goes out as soon as before.
+  const writeAllowed = method !== "GET" && method !== "HEAD" ? beforeWrite?.() : undefined;
+  if (writeAllowed) {
+    await writeAllowed;
+  }
   const headers = buildHeaders(options);
   const url = buildApiUrl(path);
   const request: RequestInit = {
