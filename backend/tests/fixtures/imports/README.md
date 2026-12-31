@@ -2,8 +2,8 @@
 
 Shared, sanitized source files for deck/card import tests (#132). Today the text,
 CSV and XLSX parser tests, the dispatch test and the ManaBox, Moxfield and Archidekt
-compatibility tests read them. Resolver, API, PostgreSQL integration and Playwright
-upload tests (#111, #122, #125) can use them when they are added, referencing them by
+compatibility tests read them, and the resolver test reads `text/phone-names.txt` (#950).
+API, PostgreSQL integration and Playwright upload tests (#111, #122, #125) can use them when they are added, referencing them by
 path (`../backend/tests/fixtures/imports/` from `frontend/`) instead of keeping copies.
 
 ## Fixtures
@@ -18,6 +18,7 @@ text/simple-deck.txt          quantity forms and a set/number hint
 text/sections-deck.txt        Commander, Deck, Sideboard, Companion and Tokens headings
 text/malformed-rows.txt       bad quantities, no name, no quantity, a broken printing hint
 text/unicode-names.txt        accented and ligature card names
+text/phone-names.txt          curly apostrophes and no-break spaces, as a phone copies them
 csv/collection.csv            the generic collection
 csv/reordered-columns.csv     the generic collection, other column order and aliases
 csv/quoted-values.csv         commas, doubled quotes and a line break inside quotes

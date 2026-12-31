@@ -61,6 +61,16 @@ uv run python scripts/export_openapi.py --check
 
 Tests marked `integration` need a throwaway PostgreSQL database and an isolated schema; never point them at production credentials or data. The suite drops its test schema during teardown. Commands: [Local PostgreSQL integration tests](../docs/database/README.md#local-postgresql-integration-tests).
 
+### Dev clone real-data checks
+
+`tests/devclone/` (marker `devclone`) runs a few of the 30 Dec audit's checks on the dev clone's real data. Run them by hand before each `beta` promotion; CI never runs them, and a plain `pytest` run never collects them:
+
+```powershell
+$env:PSL_DEVCLONE = "1"; uv run python -m pytest tests/devclone -m devclone; Remove-Item Env:PSL_DEVCLONE
+```
+
+They read `PSL_DATABASE_URL` (and `PSL_DATABASE_SCHEMA`, default `psl`) from `backend/.env.devclone` at run time and never print it. Before connecting they refuse any target whose port isn't the dev clone's `35432`, because production shares its machine. Everything runs in one outer transaction that is always rolled back; the app's commits become savepoints inside it, so nothing is written.
+
 ## Docker runtime notes
 
 The root `Dockerfile` installs backend dependencies from `pyproject.toml`/`uv.lock`, copies `alembic.ini` and `app/`, and receives the built frontend from the frontend build stage at `/frontend/dist`. `app.main:create_app` serves the API under `/api/v1`, `/healthz` (liveness), `/readyz` (PostgreSQL readiness, used by the image healthcheck), and the built SPA fallback when `/frontend/dist/index.html` exists. The runtime process uses non-root UID/GID `10001:10001`.

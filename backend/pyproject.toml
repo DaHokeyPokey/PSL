@@ -38,6 +38,7 @@ testpaths = ["tests"]
 addopts = "-q"
 markers = [
     "integration: requires an isolated real PostgreSQL database",
+    "devclone: rolled-back real-data checks on the dev clone, by hand only (PSL_DEVCLONE=1 and -m devclone)",
 ]
 
 [tool.ruff]

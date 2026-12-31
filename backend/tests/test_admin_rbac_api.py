@@ -33,6 +33,7 @@ from app.modules.auth.models import (
 from app.modules.auth.services import AuthenticatedSessionContext, AuthRequestContext
 from app.modules.cards.models import ScryfallSyncRun
 from app.modules.users.models import User, UserStatus
+from tests.support.real_world import PLAYERS
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _cancel_cleanup_engine,
@@ -747,6 +748,37 @@ def test_list_admin_members_matches_percent_and_underscore_as_typed(
 
 
 @pytest.mark.parametrize(
+    ("username", "display_name"),
+    [
+        pytest.param(
+            username,
+            display_name,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="#973: the Admin member search casefolds the query but lowercases in SQL",
+            )
+            if "ß" in display_name
+            else [],
+        )
+        for username, display_name in PLAYERS
+    ],
+)
+def test_list_admin_members_finds_a_real_world_display_name_as_typed(
+    username: str, display_name: str
+) -> None:
+    db = _sqlite_admin_db(
+        (User, Role, UserRole, ModulePermission, RolePermission),
+        [_search_user(*player) for player in PLAYERS],
+    )
+
+    page = asyncio.run(
+        admin_services.list_admin_members(db, query=display_name, limit=25, offset=0)
+    )
+
+    assert [view.user.username for view in page.results] == [username]
+
+
+@pytest.mark.parametrize(
     ("query", "expected_actions"),
     [
         ("_", {"card_pool.update_quantity"}),
@@ -787,6 +819,45 @@ def test_list_admin_audit_logs_matches_percent_and_underscore_as_typed(
     )
 
     assert {view.audit_log.action for view in page.results} == expected_actions
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "REQ-STRA",
+        pytest.param(
+            "req-Straße",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="#973: the Admin log search casefolds the query but lowercases in SQL",
+            ),
+        ),
+    ],
+)
+def test_list_admin_audit_logs_finds_a_real_world_request_id_as_typed(query: str) -> None:
+    db = _sqlite_admin_db(
+        (AuditLog, User),
+        [
+            AuditLog(
+                id=uuid.uuid4(),
+                action=action,
+                outcome=AuditOutcome.SUCCEEDED,
+                resource_type="season",
+                request_id=request_id,
+                metadata_json={},
+                created_at=datetime(2026, 7, 4, 12, minute, tzinfo=UTC),
+            )
+            for minute, (action, request_id) in enumerate(
+                [("role.grant", "req-Straße"), ("role.revoke", "req-other")]
+            )
+        ],
+    )
+
+    page = asyncio.run(
+        admin_services.list_admin_audit_logs(db, outcome=None, query=query, limit=25, offset=0)
+    )
+
+    assert [view.audit_log.action for view in page.results] == ["role.grant"]
 
 
 def test_list_admin_audit_logs_requires_admin() -> None:

@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from app.modules.imports import limits
 from app.modules.imports import resolution as resolution_module
 from app.modules.imports.domain import (
     ImportDestination,
+    ImportKind,
     ImportRow,
     ResolutionStatus,
     SourceSection,
@@ -25,6 +27,13 @@ from app.modules.imports.resolution import (
     resolve_exact_printings,
     resolve_for_destination,
     resolve_printings,
+)
+from app.modules.imports.text_parser import parse_text
+from tests.support.real_world import (
+    CARD_NAMES,
+    CURLY_APOSTROPHE,
+    NO_BREAK_SPACE,
+    TYPED_CARD_NAMES,
 )
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
@@ -105,6 +114,11 @@ def catalog() -> Generator[Catalog]:
         "hans": _named(tst.id, "62", "Ach! Hans, Run!"),
         "forbidden": _named(tst.id, "63", "Forbidden Card", is_allowed_for_beta=False),
         "forbidden_blocked_set": _named(blocked.id, "63", "Forbidden Card"),
+        # Real-world names (#950), keyed by name.
+        **{
+            name: _named(tst.id, f"7{number}", name)
+            for number, name in enumerate((*CARD_NAMES, "Lim-Dûl's Vault"))
+        },
     }
     engine = _cancel_cleanup_engine()
     statements: list[str] = []
@@ -495,6 +509,49 @@ def test_a_name_with_one_allowed_printing_resolves_after_case_and_space_folding(
     assert helix.printing.card.name == "Lightning Helix"
     assert helix.printing.set_record.code == "tst"
     assert (helix.candidates, helix.candidate_count) == ((), 0)
+
+
+_FAILS_925 = pytest.mark.xfail(
+    strict=True,
+    reason="#925: a curly apostrophe or a no-break space in a card name finds no card",
+)
+
+
+@pytest.mark.parametrize(
+    ("typed", "name"),
+    [
+        pytest.param(
+            typed,
+            name,
+            marks=[_FAILS_925] if CURLY_APOSTROPHE in typed or NO_BREAK_SPACE in typed else [],
+        )
+        for typed, name in TYPED_CARD_NAMES
+    ],
+)
+def test_a_card_name_as_a_player_types_it_resolves_to_the_card(
+    catalog: Catalog, typed: str, name: str
+) -> None:
+    (resolution,) = _resolve_all(catalog, _named_row(1, typed))
+
+    assert (resolution.status, _code(resolution), _printing_id(resolution)) == (
+        ResolutionStatus.EXACT,
+        None,
+        catalog.printings[name].id,
+    )
+
+
+@_FAILS_925
+def test_a_card_list_copied_from_a_phone_resolves_every_card(catalog: Catalog) -> None:
+    fixture = Path(__file__).parent / "fixtures" / "imports" / "text" / "phone-names.txt"
+    rows = parse_text(fixture.read_text(encoding="utf-8"), kind=ImportKind.DECK).rows
+
+    resolutions = _resolve_all(catalog, *rows)
+
+    assert [_printing_id(r) for r in resolutions] == [
+        catalog.printings["Urza's Saga"].id,
+        catalog.printings["Lightning Bolt"].id,
+        catalog.printings["Lim-Dûl's Vault"].id,
+    ]
 
 
 def test_full_names_and_front_faces_match_but_split_halves_and_back_faces_do_not(

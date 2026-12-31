@@ -931,3 +931,44 @@ describe("profile API", () => {
     expect(profile.avatarUrl).toBeNull();
   });
 });
+
+describe("Vault answers missing a required field (#950)", () => {
+  function answerWith(change: (vault: Record<string, unknown>) => void): void {
+    const envelope = profileVaultEnvelope() as Record<string, Record<string, unknown>>;
+    change(envelope.vault);
+    globalThis.fetch = vi.fn(async () => jsonResponse(envelope)) as unknown as typeof fetch;
+  }
+
+  const firstItem = (vault: Record<string, unknown>) => (vault.items as Record<string, unknown>[])[0];
+
+  it("reads the unchanged answer", async () => {
+    answerWith(() => undefined);
+    await expect(loadProfileVault()).resolves.toMatchObject({ items: [{ personalQuantity: 2 }] });
+  });
+
+  it("refuses a Vault card whose personal quantity is a string", async () => {
+    answerWith((vault) => (firstItem(vault).personal_quantity = "2"));
+    await expect(loadProfileVault()).rejects.toThrow();
+  });
+
+  // An empty Vault read from a broken answer is saved back as every copy set to 0.
+  it.fails("refuses a Vault without its items list (fails until #937)", async () => {
+    answerWith((vault) => delete vault.items);
+    await expect(loadProfileVault()).rejects.toThrow();
+  });
+
+  it.fails("refuses a Vault whose items list is a string (fails until #937)", async () => {
+    answerWith((vault) => (vault.items = "none"));
+    await expect(loadProfileVault()).rejects.toThrow();
+  });
+
+  it.fails("refuses a Vault card without its season holds list (fails until #937)", async () => {
+    answerWith((vault) => delete firstItem(vault).season_holds);
+    await expect(loadProfileVault()).rejects.toThrow();
+  });
+
+  it.fails("refuses the answer to a save without its items list too (fails until #937)", async () => {
+    answerWith((vault) => delete vault.items);
+    await expect(saveProfileVault([], "vault-2-1")).rejects.toThrow();
+  });
+});

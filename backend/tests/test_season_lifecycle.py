@@ -38,6 +38,7 @@ from app.modules.seasons.models import (
 )
 from app.modules.users.models import User, UserStatus
 from app.modules.vault import services as card_pool_services
+from tests.support.real_world import SEASON_NAMES
 from tests.support.season_api_fixtures import (
     LARGEST_PACK_TOTAL_SQL,
     PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
@@ -45,6 +46,7 @@ from tests.support.season_api_fixtures import (
 )
 from tests.support.season_api_fixtures import FakeExecuteResult as LenientExecuteResult
 from tests.support.season_api_fixtures import FakeSeasonSession as LenientSeasonSession
+from tests.test_profile_services import _season_progress_world
 
 
 class FakeScalarResult:
@@ -227,6 +229,39 @@ def test_create_season_rejects_duplicate_name_across_all_seasons() -> None:
     assert exc_info.value.code == "season_name_not_unique"
     assert db.commit_count == 0
     assert db.rollback_count == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(
+            name,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="#913: casefold turns ß into ss but SQL lower keeps ß, so the name never "
+                "matches the season that has it",
+            )
+            if "ß" in name
+            else [],
+        )
+        for name in SEASON_NAMES
+    ],
+)
+def test_a_real_world_season_name_is_taken_by_the_season_with_that_name(name: str) -> None:
+    world = _season_progress_world()
+    world.season.name = name
+    world.db.session.commit()
+
+    with pytest.raises(season_services.SeasonValidationError) as exc_info:
+        asyncio.run(season_shared._validate_unique_season_name(world.db, name=name))
+    # The season's own name never blocks a save of that season.
+    asyncio.run(
+        season_shared._validate_unique_season_name(
+            world.db, name=name, exclude_season_id=world.season.id
+        )
+    )
+
+    assert exc_info.value.code == "season_name_not_unique"
 
 
 def test_update_season_settings_rejects_duplicate_name_across_all_seasons() -> None:
