@@ -367,6 +367,47 @@ def test_a_vault_save_runs_the_same_statements_for_one_new_card_or_five() -> Non
     assert _vault_save_statements(1) == _vault_save_statements(5)
 
 
+def _vault_emptying_deletes(card_count: int) -> int:
+    """The DELETE statements a save runs that takes `card_count` cards out of the Vault."""
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session, models=(vault_models.ProfileVaultEntry, AuditLog)
+    )
+    db = _WritingSession(world.db.session)
+    card_ids = [card.id for card in _cards(world, card_count)]
+    me_id = world.me.id
+    filled = asyncio.run(
+        profile_vault.save_profile_vault(
+            db,
+            user_id=me_id,
+            items=[
+                profile_vault.ProfileVaultSaveItem(card_printing_id=card_id, personal_quantity=1)
+                for card_id in card_ids
+            ],
+            vault_version=profile_vault.profile_vault_version([]),
+        )
+    )
+
+    with _statements(db) as ran:
+        emptied = asyncio.run(
+            profile_vault.save_profile_vault(
+                db, user_id=me_id, items=[], vault_version=filled.version
+            )
+        )
+
+    # The rows are gone, and the emptied Vault reads back as the save answered.
+    assert emptied.items == []
+    assert world.db.session.scalars(select(vault_models.ProfileVaultEntry)).all() == []
+    fresh = asyncio.run(profile_vault.get_profile_vault(db, user_id=me_id))
+    assert (fresh.items, fresh.version) == ([], emptied.version)
+    return sum(statement.lstrip().upper().startswith("DELETE") for statement in ran)
+
+
+def test_a_vault_save_deletes_one_removed_card_or_five_in_the_same_statements() -> None:
+    # One DELETE per removed row, each synced against every loaded row: 5,000 took 90 s (#918).
+    assert _vault_emptying_deletes(1) == _vault_emptying_deletes(5)
+
+
 # Profile league stats.
 
 

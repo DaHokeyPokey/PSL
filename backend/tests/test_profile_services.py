@@ -15,7 +15,7 @@ from typing import Any, cast
 
 import pytest
 from PIL import Image
-from sqlalchemy import event, update
+from sqlalchemy import event, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -2177,6 +2177,50 @@ def test_save_profile_vault_keeps_a_saved_finish_its_printing_no_longer_lists() 
     assert [(item.entry.finish, item.total_quantity) for item in result.items] == [
         (CardFinish.FOIL, 4)
     ]
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed-at-0", "left-out"])
+@pytest.mark.parametrize("held", [False, True], ids=["no-season-copies", "season-copies"])
+def test_a_vault_save_deletes_a_card_it_takes_to_0_unless_a_season_still_holds_copies(
+    listed: bool, held: bool
+) -> None:
+    world = _season_progress_world()
+    _create_cancel_cleanup_sqlite_tables(
+        world.db.session, models=(vault_models.ProfileVaultEntry, AuditLog)
+    )
+    # The world's running season holds 1 Lightning Bolt in the player's pool.
+    card = world.bolt if held else _pool_card(world.main_set, "Island", "250")
+    entry = make_profile_vault_entry(
+        user_id=world.me.id,
+        card_printing_id=card.id,
+        personal_quantity=2,
+        season_floor_quantity=1 if held else 0,
+    )
+    entry_id = entry.id
+    _store_rows(world, card, entry)
+    loaded = asyncio.run(vault_profile_vault.get_profile_vault(world.db, user_id=world.me.id))
+    items = (
+        [vault_profile_vault.ProfileVaultSaveItem(card_printing_id=card.id, personal_quantity=0)]
+        if listed
+        else []
+    )
+
+    saved = asyncio.run(
+        vault_profile_vault.save_profile_vault(
+            world.db, user_id=world.me.id, items=items, vault_version=loaded.version
+        )
+    )
+
+    # Only the season's copies keep the row, at 0 personal copies (#918).
+    kept = [(entry_id, 0, 1)] if held else []
+    stored = world.db.session.scalars(select(vault_models.ProfileVaultEntry)).all()
+    assert [(row.id, row.personal_quantity, row.season_floor_quantity) for row in stored] == kept
+    assert [
+        (item.entry.id, item.entry.personal_quantity, item.entry.season_floor_quantity)
+        for item in saved.items
+    ] == kept
+    fresh = asyncio.run(vault_profile_vault.get_profile_vault(world.db, user_id=world.me.id))
+    assert fresh.version == saved.version
 
 
 def test_the_vault_version_changes_with_a_finish() -> None:
