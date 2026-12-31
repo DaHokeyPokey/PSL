@@ -313,6 +313,14 @@ def test_all_workflow_actions_use_full_sha_and_release_comment() -> None:
             assert action_pattern.match(line), f"unreviewed Action ref at {workflow_path}:{line_number}"
 
 
+def test_no_workflow_triggers_on_pull_request_target() -> None:
+    # GitHub refuses to start pull_request_target on public repositories by default, so such a
+    # run ends in startup_failure on every PR; it would also hand fork code a write token.
+    for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        workflow = _without_comment_lines(workflow_path.read_text(encoding="utf-8"))
+        assert "pull_request_target" not in workflow, workflow_path.name
+
+
 def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publishes() -> None:
     ci = _workflow_text("ci.yml")
     image = _workflow_text("image.yml")
