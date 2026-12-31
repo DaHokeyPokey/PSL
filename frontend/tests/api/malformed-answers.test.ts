@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as admin from "../../src/api/admin";
@@ -329,6 +331,254 @@ for (const [name, read] of readers) {
         // So the refusal came from reading the answer, not from building the request.
         expect(globalThis.fetch).toHaveBeenCalled();
       });
+    }
+  });
+}
+
+// Field by field: each answer is built from the backend's own response schema (the checked-in
+// OpenAPI file, kept current by CI), so "required" means what the backend promises to send.
+interface Schema {
+  $ref?: string;
+  type?: string;
+  enum?: unknown[];
+  const?: unknown;
+  format?: string;
+  properties?: Record<string, Schema>;
+  required?: string[];
+  items?: Schema;
+  anyOf?: Schema[];
+  oneOf?: Schema[];
+  allOf?: Schema[];
+}
+interface Operation {
+  responses: Record<string, { content?: Record<string, { schema: Schema }> }>;
+}
+// From frontend/, where the tests run, as `npm run api:check` reads it.
+const openapi = JSON.parse(readFileSync("../backend/openapi.json", "utf-8")) as {
+  paths: Record<string, Record<string, Operation>>;
+  components: { schemas: Record<string, Schema> };
+};
+
+function resolved(schema: Schema): Schema {
+  if (schema.$ref) {
+    return resolved(openapi.components.schemas[schema.$ref.split("/").pop() ?? ""]);
+  }
+  const options = (schema.anyOf ?? schema.oneOf ?? []).filter((option) => option.type !== "null");
+  if (options.length > 0) {
+    return resolved(options[0]);
+  }
+  if (schema.allOf?.length === 1) {
+    return resolved(schema.allOf[0]);
+  }
+  return schema;
+}
+
+function refName(schema: Schema): string | undefined {
+  const option = (schema.anyOf ?? schema.oneOf ?? []).find((candidate) => candidate.$ref);
+  return (schema.$ref ?? option?.$ref)?.split("/").pop();
+}
+
+// Strings the backend's code limits to a few values while its schema says only "string".
+const valuesTheSchemaLeavesOpen: Record<string, string> = {
+  "AdminAuditLogResponse.outcome": "succeeded",
+  "ProfileCurrentSeasonResponse.state": "current"
+};
+
+// One full answer: every property, never null, one item in each list, booleans false (so no
+// "has more" loops on).
+function example(schema: Schema, depth = 0): unknown {
+  const shape = resolved(schema);
+  if (depth > 12) {
+    return null;
+  }
+  if (shape.const !== undefined) {
+    return shape.const;
+  }
+  if (shape.enum) {
+    return shape.enum[0];
+  }
+  switch (shape.type) {
+    case "object":
+      return Object.fromEntries(
+        Object.entries(shape.properties ?? {}).map(([field, value]) => [
+          field,
+          valuesTheSchemaLeavesOpen[`${refName(schema)}.${field}`] ?? example(value, depth + 1)
+        ])
+      );
+    case "array":
+      return shape.items ? [example(shape.items, depth + 1)] : [];
+    case "integer":
+    case "number":
+      return 1;
+    case "boolean":
+      return false;
+    case "string":
+      return (
+        {
+          uuid: "00000000-0000-4000-8000-000000000001",
+          "date-time": "2026-12-31T12:00:00Z",
+          date: "2026-12-31",
+          uri: "https://example.invalid/card.jpg",
+          email: "player@example.invalid"
+        }[shape.format ?? ""] ?? "text"
+      );
+    default:
+      return null;
+  }
+}
+
+function wrongType(schema: Schema): unknown {
+  switch (resolved(schema).type) {
+    case "array":
+      return "not a list";
+    case "object":
+    case "string":
+      return 7;
+    case "integer":
+    case "number":
+      return "7";
+    case "boolean":
+      return "true";
+    default:
+      return undefined;
+  }
+}
+
+interface Answered {
+  key: string;
+  schema: Schema;
+  status: number;
+}
+
+// The operation a request goes to; a fixed path segment wins over a path parameter.
+function answeredBy(url: string, method: string): Answered {
+  const path = url.split("?")[0];
+  const [template] = Object.keys(openapi.paths)
+    .filter(
+      (candidate) =>
+        openapi.paths[candidate][method.toLowerCase()] !== undefined &&
+        new RegExp(`^${candidate.replace(/\{[^}]+\}/g, "[^/]+")}$`).test(path)
+    )
+    .sort((one, two) => one.split("{").length - two.split("{").length);
+  const operation = openapi.paths[template]?.[method.toLowerCase()];
+  const [status, response] = Object.entries(operation?.responses ?? {}).find(([code]) =>
+    code.startsWith("2")
+  ) ?? ["", undefined];
+  const schema = response?.content?.["application/json"]?.schema;
+  if (!schema) {
+    throw new Error(`No JSON answer in the OpenAPI file for ${method} ${path}.`);
+  }
+  return { key: `${method} ${template}`, schema, status: Number(status) };
+}
+
+type Change = (body: Record<string, unknown>) => void;
+
+// Answers each request from its schema; `change` alters the answers of the first request's operation.
+function answerFromSchema(change?: Change): { first: () => Answered | undefined } {
+  let first: Answered | undefined;
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const answered = answeredBy(String(input), init?.method ?? "GET");
+    first ??= answered;
+    const body = example(answered.schema) as Record<string, unknown>;
+    if (change && answered.key === first.key) {
+      change(body);
+    }
+    return new Response(JSON.stringify(body), {
+      status: answered.status,
+      headers: { "Content-Type": "application/json" }
+    });
+  }) as unknown as typeof fetch;
+  return { first: () => first };
+}
+
+// No full answer can be built from the schema for these; the smoke tests above still cover them.
+const notInTheSchema = new Set([
+  // The sandbox's routes are mounted only in a sandbox, so the OpenAPI file leaves them out.
+  "sandbox.completeSandboxWeek",
+  "sandbox.loadSandboxStatus",
+  "sandbox.updateSandboxClock",
+  // Its snapshot is a free-form object there.
+  "seasons.loadRegularSeasonSnapshotForPlayoff"
+]);
+const schemaReaders = readers.filter(([name]) => !notInTheSchema.has(name));
+
+// Which answer shape each reader reads first, found while the tests are collected. The first
+// reader of a shape stands for the others in the field-by-field cases.
+const shapes = new Map<string, { reader: string; read: () => Promise<unknown>; schema: Schema }>();
+for (const [name, read] of schemaReaders) {
+  const answered = answerFromSchema();
+  await read().catch(() => undefined);
+  const first = answered.first();
+  const shape = first?.schema.$ref?.split("/").pop() ?? first?.key;
+  if (first && shape && !shapes.has(shape) && resolved(first.schema).type === "object") {
+    shapes.set(shape, { reader: name, read, schema: resolved(first.schema) });
+  }
+}
+globalThis.fetch = originalFetch;
+
+describe("every reader reads a full answer built from the backend's schema", () => {
+  it.each(schemaReaders)("%s", async (_name, read) => {
+    answerFromSchema();
+
+    await read();
+    expect(globalThis.fetch).toHaveBeenCalled();
+  });
+});
+
+// Removing these required fields, or giving them the wrong type, still resolves: the reader
+// reads them as empty (a list as [] is #937's bug) or doesn't read them at all.
+const resolvesToday: Record<string, string[]> = {
+  AdminHealthResponse: ["latest_sync_finished_at", "latest_sync_status"],
+  AdminScryfallSyncStatusResponse: ["is_running"],
+  CardPoolBreakdownEnvelope: ["players"],
+  CardSearchResponse: ["items"],
+  CommissionerDashboardResponse: ["current_week_label", "members", "seasons_needing_action"],
+  DeckOwnershipCheckResponse: ["groups", "has_copy_limit_warnings", "has_ownership_warnings"],
+  GlobalCardSearchResponse: ["items"],
+  MatchResultReadEnvelope: ["player_one", "player_two"],
+  NotificationsResponse: ["items"],
+  ProfileDeckCardUsageEnvelope: ["decks"],
+  ProfileDeckListEnvelope: ["decks"],
+  ProfileSeasonDecksEnvelope: ["decks"],
+  SeasonCardUsageEnvelope: ["decks", "record"],
+  SeasonDeckListEnvelope: ["decks"],
+  SeasonDraftListResponse: ["items"],
+  SeasonInviteCandidateSearchResponse: ["items"],
+  SeasonInviteLookupEnvelope: ["invite"],
+  SeasonListResponse: ["items"],
+  SeasonParticipantsResponse: ["items", "pending_invites"],
+  SeasonRulesCopySourcesResponse: ["items"],
+  SeasonRulesResponse: ["rules_text", "rules_updated_at", "rules_updated_by_name"],
+  SeasonRulesVersionDetailResponse: ["created_at", "created_by_name", "id"],
+  SeasonRulesVersionsResponse: ["items"],
+  SetSearchResponse: ["items"],
+  StandingsResponse: ["standings"],
+  WeeklyIntakeEnvelope: ["intake"],
+  WeeklySubmissionSaveEnvelope: ["deck_changes"]
+};
+
+for (const [shape, { reader, read, schema }] of shapes) {
+  describe(`${shape} (read by ${reader})`, () => {
+    for (const field of schema.required ?? []) {
+      const property = schema.properties?.[field] ?? {};
+      const changes: [kind: string, change: Change][] = [
+        ["removed", (body) => delete body[field]],
+        ["wrong type", (body) => (body[field] = wrongType(property))]
+      ];
+      for (const [kind, change] of changes) {
+        if (kind === "wrong type" && wrongType(property) === undefined) {
+          continue;
+        }
+        const failsToday = resolvesToday[shape]?.includes(field);
+        const failsUntil = resolved(property).type === "array" ? "#937" : "#977";
+        const test = failsToday ? it.fails : it;
+
+        test(`refuses ${field} ${kind}${failsToday ? ` (fails until ${failsUntil})` : ""}`, async () => {
+          answerFromSchema(change);
+
+          await expect(read()).rejects.toThrow();
+        });
+      }
     }
   });
 }

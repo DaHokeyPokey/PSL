@@ -18,9 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.vault import profile_vault
 from app.modules.vault.models import ProfileVaultEntry
-from tests.support.devclone import rolled_back_session
+from tests.support.devclone import expected_vault_deletes, rolled_back_session
 
 pytestmark = pytest.mark.devclone
+
+# The rows a Vault save sees: it never loads a row with no copies left.
+_VISIBLE = (ProfileVaultEntry.personal_quantity + ProfileVaultEntry.season_floor_quantity) > 0
 
 
 @contextmanager
@@ -40,6 +43,7 @@ def _statements(session_connection: Any) -> Iterator[list[str]]:
 async def _biggest_vault_owner(session: AsyncSession) -> uuid.UUID:
     owner = await session.scalar(
         select(ProfileVaultEntry.user_id)
+        .where(_VISIBLE)
         .group_by(ProfileVaultEntry.user_id)
         .order_by(func.count().desc(), ProfileVaultEntry.user_id)
         .limit(1)
@@ -71,8 +75,15 @@ def _vault_rows(items: list[Any]) -> list[tuple[object, ...]]:
 async def _empty_the_biggest_vault(database_url: SecretStr, schema: str) -> None:
     async with rolled_back_session(database_url, schema) as session:
         owner = await _biggest_vault_owner(session)
-        personal_only = await _rows(session, owner, ProfileVaultEntry.season_floor_quantity == 0)
-        if personal_only == 0:
+        # Emptying deletes the visible rows with only the player's own copies; a row with season
+        # copies stays, at 0 of their own.
+        removable = await _rows(
+            session,
+            owner,
+            ProfileVaultEntry.personal_quantity > 0,
+            ProfileVaultEntry.season_floor_quantity == 0,
+        )
+        if removable == 0:
             pytest.skip("The biggest real Vault holds only season copies.")
         kept = await _rows(session, owner, ProfileVaultEntry.season_floor_quantity > 0)
         vault = await profile_vault.get_profile_vault(session, user_id=owner)
@@ -84,12 +95,16 @@ async def _empty_the_biggest_vault(database_url: SecretStr, schema: str) -> None
             )
 
         deletes = sum(statement.lstrip().upper().startswith("DELETE") for statement in ran)
-        remaining = await _rows(session, owner)
-    # Fewer than 30,000 rows go in one DELETE; one per row took 90 s for 5,000 (#918).
-    assert (deletes, remaining, len(emptied.items)) == (1, kept, kept)
+        remaining = await _rows(session, owner, _VISIBLE)
+    # One DELETE per 30,000 rows; one per row took 90 s for 5,000 (#918).
+    assert (deletes, remaining, len(emptied.items)) == (
+        expected_vault_deletes(removable),
+        kept,
+        kept,
+    )
 
 
-def test_emptying_the_biggest_real_vault_deletes_its_rows_in_one_statement(
+def test_emptying_the_biggest_real_vault_deletes_its_rows_in_batches(
     devclone_target: tuple[SecretStr, str],
 ) -> None:
     asyncio.run(_empty_the_biggest_vault(*devclone_target))

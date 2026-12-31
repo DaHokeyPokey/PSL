@@ -43,6 +43,8 @@ from app.modules.seasons.models import (
     SeasonParticipantRole,
     SeasonParticipantStatus,
     SeasonPlayoffBracket,
+    SeasonPlayoffBracketStatus,
+    SeasonPlayoffMatch,
     SeasonPlayoffSeed,
     SeasonRulesVersion,
     SeasonSchedule,
@@ -1195,15 +1197,30 @@ def _weekly_add_statements(change: str, card_count: int) -> int:
     return len(ran)
 
 
+class StatementBudgetExceeded(Exception):
+    """Raised only where a size test compares its statement counts, so a strict xfail for a known
+    per-row cost never hides a refused save or a wrong result: those stay plain assertions."""
+
+
+def _within_statement_budget(small: int, large: int) -> None:
+    if large > small:
+        raise StatementBudgetExceeded(
+            f"{small} statements at the small size, {large} at the real size"
+        )
+
+
 @pytest.mark.xfail(
     strict=True,
+    raises=StatementBudgetExceeded,
     reason="#971: a Weekly Add save runs about 8 statements per pick",
 )
 @pytest.mark.parametrize("change", ["additions", "updates", "removals"])
 def test_a_weekly_add_save_runs_the_same_statements_for_one_pick_or_a_thousand(
     change: str,
 ) -> None:
-    assert _weekly_add_statements(change, 1) == _weekly_add_statements(change, _REAL_SIZE)
+    _within_statement_budget(
+        _weekly_add_statements(change, 1), _weekly_add_statements(change, _REAL_SIZE)
+    )
 
 
 def _ended_season_world(
@@ -1229,6 +1246,11 @@ def _ended_season_world(
     )
     world.db.session.execute(delete(vault_models.SeasonCardPoolEntry))
     world.db = _WritingSession(world.db.session)
+    return world, _store_pool(world, world.me.id, card_count)
+
+
+def _store_pool(world: SimpleNamespace, user_id: uuid.UUID, card_count: int) -> list[uuid.UUID]:
+    """The player's only pool: `card_count` cards, two copies each."""
     card_ids = [card.id for card in _cards(world, card_count)]
     _store_rows(
         world,
@@ -1236,7 +1258,7 @@ def _ended_season_world(
             vault_models.SeasonCardPoolEntry(
                 id=uuid.uuid4(),
                 season_id=world.season.id,
-                user_id=world.me.id,
+                user_id=user_id,
                 card_printing_id=card_id,
                 finish=CardFinish.NONFOIL,
                 quantity=2,
@@ -1247,7 +1269,7 @@ def _ended_season_world(
         *(
             vault_models.ProfileVaultEntry(
                 id=uuid.uuid4(),
-                user_id=world.me.id,
+                user_id=user_id,
                 card_printing_id=card_id,
                 finish=CardFinish.NONFOIL,
                 personal_quantity=1,
@@ -1256,7 +1278,7 @@ def _ended_season_world(
             for card_id in card_ids[1::2]
         ),
     )
-    return world, card_ids
+    return card_ids
 
 
 def _vault_copies(world: SimpleNamespace) -> list[tuple[uuid.UUID, int, int]]:
@@ -1268,30 +1290,82 @@ def _vault_copies(world: SimpleNamespace) -> list[tuple[uuid.UUID, int, int]]:
     )
 
 
-def _season_end_statements(end: str, card_count: int) -> int:
-    # The move runs once the season's end is flushed; archive ends an active season past its
-    # playoffs (a completed one had its cards moved by the finalize).
-    world, card_ids = _ended_season_world(
-        SeasonStatus.COMPLETED if end == "move" else SeasonStatus.ACTIVE, card_count
-    )
+def _moved_copies(card_ids: list[uuid.UUID]) -> list[tuple[uuid.UUID, int, int]]:
+    # Two season copies each, on top of the one personal copy every other card had.
+    return sorted((card_id, 3 if number % 2 else 2, 0) for number, card_id in enumerate(card_ids))
+
+
+def _archive_statements(card_count: int) -> int:
+    # Archive ends an active season past its playoffs; a completed one had its cards moved by the
+    # finalize.
+    world, card_ids = _ended_season_world(SeasonStatus.ACTIVE, card_count)
     season_id, me_id = world.season.id, world.me.id
 
     statements, _ = _count(
         world.db,
-        lambda: (
-            vault_services.move_ended_season_cards_to_profile_vaults(
-                world.db, season_id=season_id, timestamp=datetime(2026, 8, 1, tzinfo=UTC)
-            )
-            if end == "move"
-            else season_lifecycle.archive_season(
-                world.db, season_id=season_id, actor_user_id=me_id, actor_is_admin=True
-            )
+        lambda: season_lifecycle.archive_season(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_is_admin=True
         ),
     )
 
-    assert _vault_copies(world) == [
-        (card_id, 3 if number % 2 else 2, 0) for number, card_id in enumerate(card_ids)
-    ]
+    assert world.season.status is SeasonStatus.ARCHIVED
+    assert _vault_copies(world) == _moved_copies(card_ids)
+    return statements
+
+
+def _finalize_statements(card_count: int) -> int:
+    """The statements of finalizing a resolved two-player bracket whose champion has
+    `card_count` pool cards: the whole call, the season's end and the move included."""
+    world, _ = _season_of_players(
+        SeasonStatus.ACTIVE,
+        2,
+        extra_models=(
+            vault_models.ProfileVaultEntry,
+            SeasonInvite,
+            SeasonRulesVersion,
+            SeasonHistoryEvent,
+            SeasonWeeklySnapshot,
+            SeasonFinalSnapshot,
+        ),
+    )
+    world.db.session.execute(delete(vault_models.SeasonCardPoolEntry))
+    season_id, me_id, admin = world.season.id, world.me.id, (GlobalRole.ADMIN,)
+    asyncio.run(
+        playoff_services.generate_playoff_bracket(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_global_roles=admin
+        )
+    )
+    asyncio.run(
+        playoff_services.publish_playoff_bracket(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_global_roles=admin
+        )
+    )
+    bracket = world.db.session.scalars(
+        select(SeasonPlayoffBracket).where(SeasonPlayoffBracket.season_id == season_id)
+    ).one()
+    (final,) = world.db.session.scalars(
+        select(SeasonPlayoffMatch).where(SeasonPlayoffMatch.bracket_id == bracket.id)
+    ).all()
+    # The final's result is in: its first player won.
+    champion = final.player_one_user_id
+    final.winner_user_id, final.loser_user_id = champion, final.player_two_user_id
+    world.db.session.commit()
+    assert champion is not None
+    card_ids = _store_pool(world, champion, card_count)
+
+    statements, _ = _count(
+        world.db,
+        lambda: playoff_services.finalize_playoff_bracket(
+            world.db, season_id=season_id, actor_user_id=me_id, actor_global_roles=admin
+        ),
+    )
+
+    assert (world.season.status, bracket.status, bracket.champion_user_id) == (
+        SeasonStatus.COMPLETED,
+        SeasonPlayoffBracketStatus.FINALIZED,
+        champion,
+    )
+    assert _vault_copies(world) == _moved_copies(card_ids)
     return statements
 
 
@@ -1313,7 +1387,7 @@ def _round_robin(user_ids: list[uuid.UUID]) -> list[schedule_services.ScheduleMa
 
 
 def _season_of_players(
-    status: SeasonStatus, player_count: int
+    status: SeasonStatus, player_count: int, extra_models: tuple[type[Any], ...] = ()
 ) -> tuple[SimpleNamespace, list[User]]:
     """The season, with `player_count` new players as its only members."""
     world = _season_progress_world(status=status)
@@ -1325,6 +1399,7 @@ def _season_of_players(
             Notification,
             SeasonPlayoffBracket,
             SeasonPlayoffSeed,
+            *extra_models,
         ),
     )
     world.db.session.execute(delete(SeasonParticipant))
@@ -1415,8 +1490,15 @@ def _seed_adjustment_statements(player_count: int) -> int:
 
     assert (len(turned), _seeds(world)) == (player_count, list(turned))
     # The flush batches the matches' new sides only while rows in id order change the same
-    # columns, so the UPDATE count follows the random ids; it is left out.
-    return sum(not statement.startswith("UPDATE season_") for statement in ran)
+    # columns, so their UPDATE count follows the random ids; only those are left out. The seed
+    # and schedule participant updates are counted.
+    match_sides = ("UPDATE season_matches ", "UPDATE season_playoff_matches ")
+    counted = [statement for statement in ran if not statement.startswith(match_sides)]
+    updated = {
+        statement.split(" SET ")[0] for statement in counted if statement.startswith("UPDATE")
+    }
+    assert updated == {"UPDATE season_playoff_seeds", "UPDATE season_schedule_participants"}
+    return len(counted)
 
 
 def test_a_seed_change_reads_and_writes_the_same_for_two_seeds_or_the_most() -> None:
@@ -1426,11 +1508,13 @@ def test_a_seed_change_reads_and_writes_the_same_for_two_seeds_or_the_most() -> 
 
 @pytest.mark.xfail(
     strict=True,
+    raises=StatementBudgetExceeded,
     reason="#921: ending a season runs about 6 statements per pool card",
 )
-@pytest.mark.parametrize("end", ["move", "archive"])
+@pytest.mark.parametrize("end", ["finalize", "archive"])
 def test_ending_a_season_runs_the_same_statements_for_one_pool_card_or_a_thousand(
     end: str,
 ) -> None:
-    # Finalizing the playoffs and archiving both end the season with this move.
-    assert _season_end_statements(end, 1) == _season_end_statements(end, _REAL_SIZE)
+    # Finalizing the playoffs and archiving both end the season by moving its cards to the Vaults.
+    statements = _finalize_statements if end == "finalize" else _archive_statements
+    _within_statement_budget(statements(1), statements(_REAL_SIZE))

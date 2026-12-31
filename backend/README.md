@@ -69,7 +69,7 @@ Tests marked `integration` need a throwaway PostgreSQL database and an isolated 
 $env:PSL_DEVCLONE = "1"; uv run python -m pytest tests/devclone -m devclone; Remove-Item Env:PSL_DEVCLONE
 ```
 
-They read `PSL_DATABASE_URL` (and `PSL_DATABASE_SCHEMA`, default `psl`) from `backend/.env.devclone` at run time and never print it. Before connecting they refuse any target whose port isn't the dev clone's `35432`, because production shares its machine. Everything runs in one outer transaction that is always rolled back; the app's commits become savepoints inside it, so nothing is written.
+They read `PSL_DATABASE_URL` (and `PSL_DATABASE_SCHEMA`, default `psl`) from `backend/.env.devclone` at run time and never print it. Before connecting they refuse any target but one explicit `postgresql+asyncpg` host on the dev clone's port `35432` with no query options (no `?host=`, `?port=` or other option), because production shares its machine. Everything runs in one outer transaction that is always rolled back; the app's commits become savepoints inside it, so nothing is written.
 
 ## Docker runtime notes
 

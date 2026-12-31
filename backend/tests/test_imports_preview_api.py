@@ -705,8 +705,14 @@ def test_a_preview_runs_the_same_statements_for_one_row_or_a_thousand(
     )
 
 
+class AnswerTooLarge(Exception):
+    """Raised only at the answer-size comparison, so the strict xfail for #923 never hides a
+    refused or cut-short preview: those stay plain assertions."""
+
+
 @pytest.mark.xfail(
     strict=True,
+    raises=AnswerTooLarge,
     reason="#923: a preview at the 10,000-row cap answers several MiB",
 )
 def test_a_preview_at_the_row_cap_answers_under_two_mib(catalog: Catalog) -> None:
@@ -714,7 +720,8 @@ def test_a_preview_at_the_row_cap_answers_under_two_mib(catalog: Catalog) -> Non
 
     assert len(_preview(response)["rows"]) == 10_000
     # Twice the largest text a preview takes (1 MiB): #950's chosen bound, for #923 to confirm.
-    assert len(response.content) <= 2 * 1024 * 1024
+    if len(response.content) > 2 * 1024 * 1024:
+        raise AnswerTooLarge(f"{len(response.content):,} bytes")
 
 
 def test_openapi_documents_the_raw_file_body() -> None:
