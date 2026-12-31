@@ -16,6 +16,8 @@ from app.modules.seasons.models import (
     Notification,
     NotificationType,
     Season,
+    SeasonInvite,
+    SeasonInviteStatus,
     SeasonMatch,
     SeasonMatchResult,
     SeasonMatchResultStatus,
@@ -97,6 +99,8 @@ class FakePlayoffSession:
         self.execute_results = execute_results
         # Who is in the season, for the read that finds the players to notify.
         self.season_participants: list[SeasonParticipant] = []
+        # The season's pending invites, which finalizing expires (#953).
+        self.pending_invites: list[SeasonInvite] = []
         self.added: list[object] = []
         self.deleted: list[object] = []
         self.flush_count = 0
@@ -112,6 +116,8 @@ class FakePlayoffSession:
     async def execute(self, statement: object) -> FakeExecuteResult:
         if str(statement).startswith(SEASON_WINDOW_LOCK_SQL):
             return FakeExecuteResult([])
+        if "FROM season_invites" in str(statement):
+            return FakeExecuteResult(list(self.pending_invites))
         players_filter = _season_players_filter(statement)
         if players_filter is not None:
             return FakeExecuteResult(
@@ -3162,6 +3168,35 @@ def test_a_playoff_milestone_notifies_the_actor_and_every_active_player_once(
         )
         assert notification.actor_user_id == actor.id
         assert notification.metadata_json == notifications[0].metadata_json
+    assert db.commit_count == 1
+
+
+def test_finalizing_the_playoffs_expires_the_seasons_pending_invites() -> None:
+    actor, season, _, db = _finalize_event()
+    invite = SeasonInvite(
+        id=uuid.uuid4(),
+        season_id=season.id,
+        invitee_user_id=uuid.uuid4(),
+        invited_by_user_id=actor.id,
+        token_hash=f"sha256:{uuid.uuid4()}",
+        status=SeasonInviteStatus.PENDING,
+        expires_at=datetime(2099, 9, 30, 12, 0, tzinfo=UTC),
+        sent_at=datetime(2099, 9, 1, 12, 0, tzinfo=UTC),
+    )
+    db.pending_invites = [invite]
+
+    asyncio.run(
+        finalize_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            now=datetime(2099, 9, 20, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    # Kept as history in the finalize's own commit (#953).
+    assert invite.status is SeasonInviteStatus.EXPIRED
     assert db.commit_count == 1
 
 

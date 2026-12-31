@@ -96,6 +96,7 @@ from .shared import (
     _commissioner_with_key,
     _count_active_members,
     _date_on_or_after_week_day,
+    _expire_pending_invites,
     _has_published_regular_schedule,
     _initial_pack_count_locked,
     _lifecycle_state,
@@ -122,6 +123,7 @@ from .shared import (
     _schedule_rounds_to_redate,
     _season_joining_open,
     _season_lifecycle_window,
+    _season_participation_window_open,
     _user_name,
     _validate_new_sets_keep_pool_cards,
     _validate_season_starts_on_week_start_day,
@@ -1008,7 +1010,7 @@ async def update_season_settings(
                 message="Commissioner member counting cannot be changed once a schedule is published.",
             )
         active_participants = await _load_active_participants(db, season_id=season.id)
-        pending_invites = await _load_live_invites(db, season_id=season.id, now=utc_now())
+        pending_invites = await _load_live_invites(db, season=season, now=utc_now())
         # Invites can't be accepted once joining closes, so they stop holding slots (#637).
         slots_held_by_invites = (
             len(pending_invites)
@@ -1457,6 +1459,7 @@ async def archive_season(
         season.status = SeasonStatus.ARCHIVED
         season.archived_at = timestamp
         season.archived_by_user_id = actor_user_id
+        await _expire_pending_invites(db, season_id=season.id)
         await db.flush()
         if not season_already_ended:
             await move_ended_season_cards_to_profile_vaults(
@@ -1517,6 +1520,9 @@ async def finish_catch_up(
         )
 
         season.catch_up_finished_at = utc_now()
+        # Catch-up held joining open; past the first week's cutoff it now closes (#953).
+        if not _season_participation_window_open(season):
+            await _expire_pending_invites(db, season_id=season.id)
         await db.flush()
         await write_audit_event(
             db,

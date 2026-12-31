@@ -149,6 +149,13 @@ class Audited:
     action: str
 
 
+@dataclass(frozen=True)
+class Expires:
+    """A refusal that stores the leftover invite as expired, its only commit (AID-965)."""
+
+    answer: Answer
+
+
 def _param(row_id: str, *values: object) -> Any:
     """A table row as a pytest param; a Fails value runs as a strict xfail naming its issue,
     taking only KnownDeviation, so the fix fails the suite until it removes the mark."""
@@ -378,10 +385,10 @@ SIGNED_OUT: dict[str, Answer] = {
 _ARCHIVED = Answer(422, "season_archived")
 _PLAYOFFS_ARCHIVED = Answer(422, "season_already_archived")  # the playoff routes' own (D-280)
 _JOINING_CLOSED = Answer(409, "participation_window_closed")
-# What an expired invite answers today; #953 expires a leftover invite once its season starts.
+# What an expired invite answers; a leftover invite expires once joining closes (#953).
 _INVITE_EXPIRED = Answer(400, "invalid_or_expired_invite")
 
-SEASON_ARCHIVED: dict[str, Answer | Fails | Audited] = {
+SEASON_ARCHIVED: dict[str, Answer | Fails | Audited | Expires] = {
     # Season decks (D-281: refused, #914); the allow list keeps the read-only ownership check
     # and the export, how a player keeps a deck after the season (D-286).
     "create_season_deck": _ARCHIVED,
@@ -429,10 +436,9 @@ SEASON_ARCHIVED: dict[str, Answer | Fails | Audited] = {
     # Members
     "remove_season_participant": Answer(409, "participant_removal_window_closed"),
     "send_season_invite": _JOINING_CLOSED,
-    # Invites end when the season starts (D-285): a leftover invite can't be cancelled.
-    "cancel_season_invite": fails(
-        "#953: cancels a leftover invite", Answer(409, "invite_not_pending"), today=_SAVED
-    ),
+    # Invites end when joining closes (D-285): cancelling a leftover invite stores it as
+    # expired and answers as for an expired one (AID-965).
+    "cancel_season_invite": Expires(Answer(409, "invite_not_pending")),
     # Season Pool and Weekly Add
     "update_card_pool_entry": _ARCHIVED,
     "change_card_pool_finish": _ARCHIVED,
@@ -441,17 +447,13 @@ SEASON_ARCHIVED: dict[str, Answer | Fails | Audited] = {
     "reopen_weekly_add_week": _ARCHIVED,
     "close_weekly_add_week": _ARCHIVED,
     # Invites and notifications: looking up an invite and a player's own notifications stay
-    # allowed (D-286); accepting stays refused, and declining a leftover invite is refused too
-    # (D-285).
+    # allowed (D-286); accepting or declining a leftover invite is refused (D-285) and stores
+    # it as expired (AID-965).
     "lookup_season_invite": Answer(200),
-    "accept_season_invite": _JOINING_CLOSED,
-    "decline_season_invite": fails(
-        "#953: declines a leftover invite", _INVITE_EXPIRED, today=_SAVED
-    ),
-    "accept_current_user_season_invite": _JOINING_CLOSED,
-    "decline_current_user_season_invite": fails(
-        "#953: declines a leftover invite", _INVITE_EXPIRED, today=_SAVED
-    ),
+    "accept_season_invite": Expires(_JOINING_CLOSED),
+    "decline_season_invite": Expires(_INVITE_EXPIRED),
+    "accept_current_user_season_invite": Expires(_JOINING_CLOSED),
+    "decline_current_user_season_invite": Expires(_INVITE_EXPIRED),
     "mark_notification_read": Answer(200),
     "archive_notification": Answer(200),
 }
@@ -1349,9 +1351,17 @@ def _send(
 
 
 def _assert_answer(
-    world: SimpleNamespace, response: httpx.Response, expected: Answer | Fails | Audited
+    world: SimpleNamespace,
+    response: httpx.Response,
+    expected: Answer | Fails | Audited | Expires,
 ) -> None:
     answer = _answer(response)
+    if isinstance(expected, Expires):
+        assert answer == expected.answer, response.text
+        assert world.db.added == [], world.db.added
+        assert world.db.commit_count == 1, "a refused write saved more than the invite's expiry"
+        assert world.invite.status is SeasonInviteStatus.EXPIRED
+        return
     if isinstance(expected, Audited):
         assert answer == expected.answer, response.text
         written = [

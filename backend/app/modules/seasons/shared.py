@@ -578,6 +578,18 @@ async def _season_joining_open(
         season, now=now
     ) and not await _has_published_regular_schedule(db, season_id=season.id)
 
+def _invite_live(invite: SeasonInvite, season: Season, *, now: datetime) -> bool:
+    """Whether the invite can still be answered: pending, inside its 7 days, and the season
+    still taking players (#953). Every invite reader and answer goes by this.
+
+    Publishing the schedule closes joining too, but publishing cancels the pending invites.
+    """
+    return (
+        invite.status is SeasonInviteStatus.PENDING
+        and invite.expires_at > now
+        and _season_participation_window_open(season, now=now)
+    )
+
 def _participant_removal_window_open(season: Season, *, now: datetime | None = None) -> bool:
     # In catch-up the start date has passed, so only the published schedule closes removals.
     return (
@@ -950,15 +962,21 @@ async def _load_pending_invites(
 async def _load_live_invites(
     db: SeasonDbSession,
     *,
-    season_id: uuid.UUID,
+    season: Season,
     now: datetime,
 ) -> list[SeasonInvite]:
-    # Expired invites stay PENDING until something closes them, but can no longer be accepted.
+    # A pending invite past its 7 days or its season's joining stays PENDING until a write
+    # touches it, but can no longer be answered.
     return [
         invite
-        for invite in await _load_pending_invites(db, season_id=season_id)
-        if invite.expires_at > now
+        for invite in await _load_pending_invites(db, season_id=season.id)
+        if _invite_live(invite, season, now=now)
     ]
+
+async def _expire_pending_invites(db: SeasonDbSession, *, season_id: uuid.UUID) -> None:
+    # Joining is over for good (#953): the invites stay as history, never to be answered.
+    for invite in await _load_pending_invites(db, season_id=season_id):
+        invite.status = SeasonInviteStatus.EXPIRED
 
 async def _load_pending_invite_results(
     db: SeasonDbSession,
@@ -987,7 +1005,7 @@ async def _load_pending_invite_results(
             actor=invited_by,
         )
         for invite, invitee, invited_by in rows
-        if invite.expires_at > now
+        if _invite_live(invite, season, now=now)
     ]
 
 async def _load_active_participant(
@@ -1042,8 +1060,8 @@ async def _load_invite_by_raw_token(
     db: SeasonDbSession,
     *,
     raw_invite_token: str,
-    now: datetime,
 ) -> SeasonInvite | None:
+    # Past its 7 days too: the answer, under the season lock, stores it as expired (#953).
     token_hash = season_invite_token_hash(raw_invite_token)
     result = await db.execute(
         select(SeasonInvite).where(
@@ -1052,7 +1070,7 @@ async def _load_invite_by_raw_token(
         )
     )
     invite = cast(SeasonInvite | None, result.scalars().first())
-    if invite is None or invite.expires_at <= now:
+    if invite is None:
         return None
     if not secrets_match(raw_invite_token, invite.token_hash, purpose=INVITE_TOKEN_HASH_PURPOSE):
         return None
@@ -1350,7 +1368,7 @@ async def _build_detail_result(
     actor_user_id: uuid.UUID,
 ) -> SeasonDetailResult:
     active_participants = await _load_active_participants(db, season_id=season.id)
-    pending_invites = await _load_live_invites(db, season_id=season.id, now=utc_now())
+    pending_invites = await _load_live_invites(db, season=season, now=utc_now())
     additional_selected_sets = await _load_season_additional_sets(db, season_id=season.id)
     if not additional_selected_sets and season.secondary_selected_set_id is not None:
         legacy_set = await _load_allowed_set(

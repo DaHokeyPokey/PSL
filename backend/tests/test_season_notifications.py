@@ -130,18 +130,29 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
     # open until a schedule is published (#404).
     past_cutoff_invite = make_invite(SeasonInviteStatus.PENDING, now + timedelta(days=1))
     catch_up_invite = make_invite(SeasonInviteStatus.PENDING, now + timedelta(days=1))
+    # An archived season's leftover invite, still stored pending (#953).
+    archived_invite = make_invite(SeasonInviteStatus.PENDING, now + timedelta(days=1))
     seasons = [
         _season_started_weeks_ago(0),
         _season_started_weeks_ago(3),
         _season_started_weeks_ago(3, catch_up=True),
+        _season_started_weeks_ago(0),
     ]
+    seasons[3].status = SeasonStatus.ARCHIVED
     for invite, season in zip(
-        (open_invite, past_cutoff_invite, catch_up_invite), seasons, strict=True
+        (open_invite, past_cutoff_invite, catch_up_invite, archived_invite), seasons, strict=True
     ):
         invite.season_id = season.id
     # In a season still taking players, so only their own state can make them not actionable.
     expired_invite.season_id = replaced_invite.season_id = seasons[0].id
-    invites = [open_invite, expired_invite, replaced_invite, past_cutoff_invite, catch_up_invite]
+    invites = [
+        open_invite,
+        expired_invite,
+        replaced_invite,
+        past_cutoff_invite,
+        catch_up_invite,
+        archived_invite,
+    ]
     db = FakeNotificationSession(
         [
             [
@@ -167,7 +178,15 @@ def test_list_notifications_reports_which_invites_can_still_be_answered() -> Non
     )
 
     items = NotificationsResponse.from_page(page).items
-    assert [item.invite_actionable for item in items] == [True, False, False, False, True, None]
+    assert [item.invite_actionable for item in items] == [
+        True,
+        False,
+        False,
+        False,
+        True,
+        False,
+        None,
+    ]
 
 
 def test_list_notifications_names_each_season_and_sender() -> None:
