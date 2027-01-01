@@ -43,6 +43,7 @@ from tests.support.real_world import SEASON_NAMES
 from tests.support.season_api_fixtures import (
     LARGEST_PACK_TOTAL_SQL,
     PUBLISHED_SCHEDULE_LAST_ROUND_SQL,
+    SEASON_PLAY_STARTED_SQL,
     SEASON_WINDOW_LOCK_SQL,
 )
 from tests.support.season_api_fixtures import FakeExecuteResult as LenientExecuteResult
@@ -86,7 +87,9 @@ class FakeSeasonSession:
     async def execute(self, statement: object) -> FakeExecuteResult:
         if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
             return FakeExecuteResult([0])
-        if str(statement).startswith((PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL)):
+        if str(statement).startswith(
+            (PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL, SEASON_PLAY_STARTED_SQL)
+        ):
             return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
 

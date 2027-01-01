@@ -8282,6 +8282,11 @@
             "title": "Can Archive",
             "type": "boolean"
           },
+          "can_cancel": {
+            "description": "Whether Cancel season would go through now: an upcoming or current season with no results and no Weekly Adds.",
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
           "can_publish": {
             "title": "Can Publish",
             "type": "boolean"
@@ -8586,6 +8591,7 @@
           "can_publish",
           "publish_blockers",
           "can_archive",
+          "can_cancel",
           "auto_archive_due_at",
           "catch_up",
           "catch_up_finished_at",

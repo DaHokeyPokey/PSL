@@ -5083,6 +5083,11 @@ export interface components {
             business_timezone: string;
             /** Can Archive */
             can_archive: boolean;
+            /**
+             * Can Cancel
+             * @description Whether Cancel season would go through now: an upcoming or current season with no results and no Weekly Adds.
+             */
+            can_cancel: boolean;
             /** Can Publish */
             can_publish: boolean;
             /** Catch Up */

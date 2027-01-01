@@ -75,6 +75,8 @@ function seasonDetail(overrides: Record<string, unknown> = {}): Record<string, u
     can_publish: true,
     publish_blockers: [],
     can_archive: false,
+    // Cancel season would go through: no results and no Weekly Adds yet (#910).
+    can_cancel: true,
     auto_archive_due_at: null,
     ...overrides
   };
@@ -1396,13 +1398,19 @@ describe("Commissioner portal routes", () => {
 
     renderAt("/commissioner/seasons/season-1/manage");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel season" }));
+    const cancelSeason = await screen.findByRole("button", { name: "Cancel season" });
+    // Each text names what the cancel deletes, the season decks and Vault cards too (#910).
+    const deletesDecksAndVaultCards = /season decks.*the season's cards in players' Vaults/;
+    expect(cancelSeason.closest(".psl-commissioner-danger-zone")?.textContent).toMatch(deletesDecksAndVaultCards);
+    fireEvent.click(cancelSeason);
     const firstDialog = screen.getByRole("dialog", { name: `Cancel ${kind} Season` });
     expect(within(firstDialog).getByText(/cancel and delete/i)).toBeTruthy();
+    expect(firstDialog.textContent).toMatch(deletesDecksAndVaultCards);
     fireEvent.click(within(firstDialog).getByRole("button", { name: "Continue" }));
 
     const finalDialog = screen.getByRole("dialog", { name: `Cancel ${kind} Season Permanently` });
     expect(within(finalDialog).getByText("This can't be undone in the app.")).toBeTruthy();
+    expect(finalDialog.textContent).toMatch(deletesDecksAndVaultCards);
     const confirm = within(finalDialog).getByRole("button", { name: "Cancel and delete season" });
     expect(confirm.className).toContain("is-danger");
     fireEvent.click(confirm);
@@ -1425,7 +1433,10 @@ describe("Commissioner portal routes", () => {
   ];
 
   // The cancel request stays unanswered until the test answers it.
-  async function renderCancelSeasonPage({ label, path }: (typeof cancelSeasonPages)[number]) {
+  async function renderCancelSeasonPage(
+    { label, path }: (typeof cancelSeasonPages)[number],
+    season: Record<string, unknown> = {}
+  ) {
     const cancel = deferredResponse();
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -1433,13 +1444,21 @@ describe("Commissioner portal routes", () => {
         return verifiedUserResponse(["season_settings.write", "season_lifecycle.write"]);
       }
       if (url.endsWith("/seasons/season-1")) {
-        return seasonEnvelope({ lifecycle_phase: "regular_season", status: "active" });
+        return seasonEnvelope({ lifecycle_phase: "regular_season", status: "active", ...season });
       }
       if (url.includes("/seasons/season-1/participants")) {
         return participantsResponse();
       }
       if (url.includes("/seasons/commissioner/upcoming")) {
-        return upcomingListResponse();
+        return upcomingListResponse([
+          seasonDetail({
+            active_participant_count: 1,
+            lifecycle_phase: "scheduled",
+            name: "Upcoming Season",
+            status: "scheduled",
+            ...season
+          })
+        ]);
       }
       if (url.endsWith("/seasons/season-1/cancel")) {
         return cancel.promise;
@@ -1461,6 +1480,17 @@ describe("Commissioner portal routes", () => {
     }
     return { cancel, cancelRequests, finalStep, openFirstStep, user };
   }
+
+  it.each(cancelSeasonPages)("shows no Cancel season on $label once the season has results or Weekly Adds (#910)", async (page) => {
+    await renderCancelSeasonPage(page, { can_cancel: false });
+
+    // The rest of the season's actions are there.
+    expect(
+      await screen.findByRole("button", { name: page.label === "Upcoming" ? "Edit settings" : "Archive" })
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
+    expect(document.querySelector(".psl-commissioner-danger-zone")).toBeNull();
+  });
 
   it.each(cancelSeasonPages)("keeps the season on Escape at both steps of Cancel $label Season (#729)", async (page) => {
     const { cancel, cancelRequests, finalStep, openFirstStep, user } = await renderCancelSeasonPage(page);
