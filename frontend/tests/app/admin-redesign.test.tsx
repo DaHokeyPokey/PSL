@@ -702,6 +702,8 @@ describe("Admin portal redesign (#712)", () => {
   });
 
   it("shows when database health was checked, refreshes it, and links the latest sync", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-28T19:00:00Z"));
     const fetchMock = serveAdmin();
     renderAt("/admin/health");
 
@@ -712,6 +714,15 @@ describe("Admin portal redesign (#712)", () => {
     const before = healthLoads();
     fireEvent.click(screen.getByRole("button", { name: "Refresh database health" }));
     await waitFor(() => expect(healthLoads()).toBe(before + 1));
+  });
+
+  it("gives the latest sync's day its year when it isn't this year's (#985)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-05T19:00:00Z"));
+    serveAdmin();
+    renderAt("/admin/health");
+
+    expect(await screen.findByText("Succeeded · Dec 2, 2026")).toBeTruthy();
   });
 
   it("puts an unhealthy tile first, with its dot", async () => {

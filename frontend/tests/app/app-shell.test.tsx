@@ -860,6 +860,7 @@ afterEach(() => {
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-psl-theme");
   document.documentElement.removeAttribute("data-theme");
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -2123,6 +2124,8 @@ describe("AppShell", () => {
     [null, "Jun 25, 2026, 8:00 AM EDT"],
     ["America/Los_Angeles", "Jun 25, 2026, 5:00 AM PDT"]
   ])("shows each notification's time in the viewer's zone (%s) and an unread dot (#697)", async (timezone, time) => {
+    // The short time drops the year only within this year, so today is pinned to the notifications' year (#985).
+    vi.useFakeTimers({ now: HOME_NOW, toFake: ["Date"] });
     const server = unreadNotificationServer(2);
     // A read one, should the list ever carry one, has no dot.
     server.unread[1] = { ...server.unread[1], status: "read" };
@@ -2158,6 +2161,7 @@ describe("AppShell", () => {
   // #697: each one leads with who did what, then the server's own sentence as a one-line preview (it names the match
   // from the reader's side), then the season and when.
   it("words each notification by who did what, then its season and time (#697, #707)", async () => {
+    vi.useFakeTimers({ now: HOME_NOW, toFake: ["Date"] });
     const notice = (index: number, fields: Record<string, unknown>) => ({
       id: `notification-${index}`,
       season_id: "season-1",
