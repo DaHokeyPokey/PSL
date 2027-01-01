@@ -230,11 +230,13 @@ The web image starts Uvicorn only. `migrate` and `bootstrap-admin` are explicit 
 
 1. Pull the pinned image (`docker compose --profile ops pull`), with the target environment's own settings loaded.
 2. Check the migration target with the [non-secret target check](docs/database/README.md#beta-compose) and stop unless it shows the intended database. Development and acceptance environments must never use the production database.
-3. Run `migrate` and confirm it succeeded. **If it fails, do not start the web service.**
-4. Run `bootstrap-admin` only when an initial Admin is needed. It skips user changes when an active Admin already exists.
-5. Start the web service (`docker compose up -d PSL`).
+3. Stop the running web service (`docker compose stop PSL`), so no image serves while the schema changes.
+4. Run `migrate` and confirm it succeeded. **If it fails, do not start the web service.**
+5. Run `bootstrap-admin` only when an initial Admin is needed. It skips user changes when an active Admin already exists.
+6. Start the web service (`docker compose up -d PSL`).
+7. Check that `/readyz` says ready. It answers 503 `not_ready` while the database is at any revision other than the image's migration head.
 
-Exact commands and recovery steps: [Deployment sequence and recovery](docs/database/README.md#deployment-sequence-and-recovery) and [Migration failure recovery](docs/database/README.md#migration-failure-recovery).
+Exact commands and recovery steps: [Deployment sequence and recovery](docs/database/README.md#deployment-sequence-and-recovery) and [Migration failure recovery](docs/database/README.md#migration-failure-recovery). PSL's Unraid server (container `PSL_App`, no Compose) follows the same order: [Unraid](docs/database/README.md#unraid).
 
 ### Container runtime
 
@@ -247,7 +249,7 @@ The included Compose file is an app-only beta runtime. PostgreSQL, the HTTPS rev
 
 - `Dockerfile` builds the React frontend and the FastAPI backend into one image that runs one Uvicorn worker on container port `8000` as non-root UID/GID `10001:10001`.
 - `compose.yaml` defines service/container `PSL` from `PSL_IMAGE` (default `ghcr.io/dahokeypokey/psl:latest`) on loopback-only host port `127.0.0.1:8000`, with restart policy `unless-stopped`, all capabilities dropped, and `no-new-privileges`.
-- `/healthz` is liveness only. `/readyz` checks PostgreSQL readiness and is what the image healthcheck probes.
+- `/healthz` is liveness only. `/readyz` checks that PostgreSQL answers and is at the image's migration head, and is what the image healthcheck probes.
 - The app sends HSTS outside local environments; it only takes effect when the proxy serves HTTPS and keeps the header.
 - Behind Cloudflare, the proxy sees Cloudflare's address, not the player's. The proxy must take the client address from `CF-Connecting-IP`, trusting that header only from Cloudflare's published IP ranges, and pass it on as `X-Forwarded-For`; otherwise every player at one Cloudflare location shares one sign-in rate limit and one audit `ip_hash`. The app does not read `CF-Connecting-IP` itself. Nginx Proxy Manager snippet and the checks to run afterwards: [Client address behind Cloudflare](docs/software/README.md#client-address-behind-cloudflare).
 - Auth throttling uses PostgreSQL-backed counters. Every web worker must share the same database and stable `PSL_AUTH_RATE_LIMIT_KEY`; missing limiter configuration fails closed.
