@@ -255,16 +255,19 @@ def _correct(
     *,
     card: CardPrinting | None = None,
 ) -> None:
-    """Boss sets how many copies of the card, the world's by default, B's pool has."""
+    """Boss sets how many copies of the card, the world's by default, B's pool has, from a page
+    that loaded the current count."""
+    card = card or world.card
     asyncio.run(
         vault_services.update_card_pool_entry(
             world.db,
             season_id=world.season.id,
             actor_user_id=world.players["boss"],
             owner_user_id=world.players["b"],
-            card_printing_id=(card or world.card).id,
+            card_printing_id=card.id,
             finish=finish,
             quantity=quantity,
+            expected_quantity=_pool_by_finish(world, card).get(finish, 0),
             now=_NOW,
         )
     )
@@ -302,12 +305,14 @@ def _change_finish(world: SimpleNamespace, from_finish: CardFinish, to_finish: C
     )
 
 
-def _pool_by_finish(world: SimpleNamespace) -> dict[CardFinish, int]:
-    """B's copies of the world's card in each finish."""
+def _pool_by_finish(
+    world: SimpleNamespace, card: CardPrinting | None = None
+) -> dict[CardFinish, int]:
+    """B's copies of the card, the world's by default, in each finish."""
     rows = world.db.session.execute(
         select(SeasonCardPoolEntry.finish, SeasonCardPoolEntry.quantity).where(
             SeasonCardPoolEntry.user_id == world.players["b"],
-            SeasonCardPoolEntry.card_printing_id == world.card.id,
+            SeasonCardPoolEntry.card_printing_id == (card or world.card).id,
         )
     )
     return {finish: quantity for finish, quantity in rows}

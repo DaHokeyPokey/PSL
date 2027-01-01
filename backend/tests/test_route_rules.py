@@ -1242,7 +1242,9 @@ REQUESTS: dict[str, SeasonRequest] = {
     "cancel_season_invite": SeasonRequest("boss", schedule_published=False),
     # Season Pool and Weekly Add: A's.
     "update_card_pool_entry": SeasonRequest(
-        "boss", lambda world: {**_a_card(world), "finish": "nonfoil", "quantity": 3}
+        # A's 2 copies, as the page loaded them (#970).
+        "boss",
+        lambda world: {**_a_card(world), "finish": "nonfoil", "quantity": 3, "expected_quantity": 2},
     ),
     "change_card_pool_finish": SeasonRequest(
         "a",
@@ -1755,6 +1757,7 @@ VERSIONED_SAVES: dict[str, list[str]] = {
     "dispute_match_result": ["entry_version"],
     "update_season_settings": ["settings_version"],
     "update_season_rules": ["rules_version"],
+    "update_card_pool_entry": ["expected_quantity"],
 }
 _NOTHING_WRITTEN = "nothing written"
 _WRITTEN = "written over the newer save"
@@ -1765,7 +1768,8 @@ def _version_fields(route: APIRoute) -> list[str]:
     names = [param.name for param in route.dependant.query_params]
     for param in route.dependant.body_params:
         names += list(getattr(param.field_info.annotation, "model_fields", {}))
-    return sorted(name for name in names if "version" in name)
+    # A pool quantity save's version is the count it was shown (#970).
+    return sorted(name for name in names if "version" in name or name == "expected_quantity")
 
 
 @dataclass(frozen=True)
@@ -1904,14 +1908,9 @@ def _settings_page(world: SimpleNamespace) -> dict[str, object]:
     return {**_settings(world, max_copies_per_card=4), "settings_version": version}
 
 
-def _pool_save(world: SimpleNamespace, copies: int) -> httpx.Response:
-    return _save(
-        world, "update_card_pool_entry", {**_a_card(world), "finish": "nonfoil", "quantity": copies}
-    )
-
-
-def _nothing_to_load(world: SimpleNamespace) -> None:
-    return None
+def _pool_save(world: SimpleNamespace, seen: int, copies: int) -> httpx.Response:
+    body = {**_a_card(world), "finish": "nonfoil", "quantity": copies, "expected_quantity": seen}
+    return _save(world, "update_card_pool_entry", body)
 
 
 def _settled_with_as_edit(world: SimpleNamespace) -> bool:
@@ -2044,15 +2043,10 @@ STALE_SAVES: dict[str, StaleSave] = {
     ),
     # The commissioner's page loaded A's 2 copies; another tab sets 3, then the page takes one out.
     "update_card_pool_entry": StaleSave(
-        _nothing_to_load,
-        lambda world, _: _pool_save(world, copies=3),
-        lambda world, _: _pool_save(world, copies=1),
-        fails(
-            "#970: the pool entry quantity save takes no version",
-            (409, _NOTHING_WRITTEN),
-            today=(200, _WRITTEN),
-        ),
-        saved_old_copy=lambda world: _pool_copies(world) == 1,
+        _pool_copies,
+        lambda world, seen: _pool_save(world, seen, copies=3),
+        lambda world, seen: _pool_save(world, seen, copies=1),
+        "card_pool_entry_stale",
     ),
 }
 
@@ -2081,7 +2075,7 @@ def test_every_save_that_sends_a_version_has_a_stale_save_row() -> None:
     assert walked == VERSIONED_SAVES
     marked = {name for name, row in STALE_SAVES.items() if isinstance(row.refusal, Fails)}
     assert set(STALE_SAVES) - marked == set(VERSIONED_SAVES)
-    assert marked == {"resolve_match_result", "update_card_pool_entry"}
+    assert marked == {"resolve_match_result"}
 
 
 @pytest.mark.parametrize(

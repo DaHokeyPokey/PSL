@@ -557,6 +557,7 @@ export function ManageSeasonSection({
                 onInspect={setInspectedCard}
                 onModeChange={setCorrectionMode}
                 onPoolQuantitySaved={handlePoolQuantitySaved}
+                onPoolQuantityStale={() => setPoolReloads((count) => count + 1)}
                 onQueryChange={setSelectedSetQuery}
                 onSeasonVaultOwnerChange={setChosenVaultOwnerId}
                 onSearch={handleSelectedSetSearch}
@@ -699,6 +700,7 @@ function SelectedSetBrowser({
   onInspect,
   onModeChange,
   onPoolQuantitySaved,
+  onPoolQuantityStale,
   onQueryChange,
   onSeasonVaultOwnerChange,
   onSearch,
@@ -722,6 +724,7 @@ function SelectedSetBrowser({
   onInspect: (card: CardSearchItem) => void;
   onModeChange: (mode: CorrectionMode) => void;
   onPoolQuantitySaved: (entry: CardPoolEntry) => void;
+  onPoolQuantityStale: () => void;
   onQueryChange: (query: string) => void;
   onSeasonVaultOwnerChange: (ownerUserId: string) => void;
   onSearch: (event: FormEvent<HTMLFormElement>) => void;
@@ -836,6 +839,7 @@ function SelectedSetBrowser({
           canEditPool={canEditPool && !needsAdmin}
           onInspect={onInspect}
           onPoolQuantitySaved={onPoolQuantitySaved}
+          onPoolQuantityStale={onPoolQuantityStale}
           onWeeklyAddAdjusted={onWeeklyAddAdjusted}
           ownerUserId={seasonVaultOwnerId}
           pool={seasonVaultOwnerPool}
@@ -861,6 +865,7 @@ function SelectedSetResults({
   canEditPool,
   onInspect,
   onPoolQuantitySaved,
+  onPoolQuantityStale,
   onWeeklyAddAdjusted,
   ownerUserId,
   pool,
@@ -873,6 +878,7 @@ function SelectedSetResults({
   // Opens the card's details, with what the row leaves out: its picture, rules text and finishes.
   onInspect: (card: CardSearchItem) => void;
   onPoolQuantitySaved: (entry: CardPoolEntry) => void;
+  onPoolQuantityStale: () => void;
   onWeeklyAddAdjusted: (entry: CardPoolEntry) => void;
   ownerUserId: string;
   pool: CardPoolEntry[] | null;
@@ -914,6 +920,7 @@ function SelectedSetResults({
         <SelectedSetQuantityControls
           card={card}
           onSaved={onPoolQuantitySaved}
+          onStale={onPoolQuantityStale}
           ownerUserId={ownerUserId}
           pool={pool}
           seasonId={seasonId}

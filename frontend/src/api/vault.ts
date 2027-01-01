@@ -79,6 +79,8 @@ export interface UpdateCardPoolEntryRequest {
   ownerUserId?: string;
   finish: CardFinish;
   quantity: number;
+  // The owner's stored copies as the page showed them, 0 for none: any other count is refused as stale (#970).
+  expectedQuantity: number;
 }
 
 export interface CommissionerWeeklyAdjustmentRequest {
@@ -264,6 +266,7 @@ export async function loadCardPoolBreakdown(seasonId: string, week: number): Pro
 
 export async function updateCardPoolEntry({
   cardPrintingId,
+  expectedQuantity,
   finish,
   ownerUserId,
   seasonId,
@@ -276,7 +279,8 @@ export async function updateCardPoolEntry({
         card_printing_id: cardPrintingId,
         finish,
         owner_user_id: ownerUserId,
-        quantity
+        quantity,
+        expected_quantity: expectedQuantity
       },
       method: "PUT"
     }
