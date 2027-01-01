@@ -37,7 +37,7 @@ from app.modules.decks.models import (
 from app.modules.imports import routes
 from app.modules.seasons.models import SeasonParticipantStatus
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
-from tests.support.import_fakes import FakeImportRateLimiter
+from tests.support.import_fakes import FakeImportRateLimiter, SlotsThatSeeTransactions
 from tests.support.season_api_fixtures import (
     _create_cancel_cleanup_sqlite_tables,
     _season_deck,
@@ -223,6 +223,22 @@ def test_each_source_and_format_downloads_a_file_of_its_type(
         f'attachment; filename="{STEMS[source]}{suffix}"'
     )
     assert response.content
+
+
+@pytest.mark.parametrize("source", list(STEMS))
+def test_an_export_takes_its_import_slot_before_reading_its_rows(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    # As the app's sessions do (`app/db/session.py`): a commit keeps loaded rows, so reading
+    # the signed-in user after the limiter's commit opens no new transaction.
+    monkeypatch.setattr(world.db.session, "expire_on_commit", False)
+    slots = SlotsThatSeeTransactions(world.db.session)
+    monkeypatch.setattr(routes, "_import_parse_slots", slots)
+
+    assert _export(world, source).status_code == 200
+    # Slot, then connection: loading the rows is part of the heavy job, and a request never
+    # waits for a slot holding a pool connection the slot holders need (#923).
+    assert slots.transaction_open == [False]
 
 
 def test_each_export_holds_only_the_owners_cards(world: SimpleNamespace) -> None:

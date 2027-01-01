@@ -51,7 +51,7 @@ from app.modules.seasons.models import (
 from app.modules.users.models import User
 from app.modules.vault.models import ProfileVaultEntry, SeasonCardPoolEntry
 from tests.fixtures.imports.xlsx import workbooks
-from tests.support.import_fakes import FakeImportRateLimiter
+from tests.support.import_fakes import FakeImportRateLimiter, SlotsThatSeeTransactions
 from tests.support.season_api_fixtures import (
     SQLiteSeasonSession,
     _create_cancel_cleanup_sqlite_tables,
@@ -683,18 +683,20 @@ async def _export() -> Response:
     async def receive() -> Message:
         raise AssertionError("an export reads no request body")
 
-    return await routes._export_file(
-        cast(AsyncSession, SimpleNamespace(commit=commit)),
-        _request(receive),
-        _verified_context(),
-        rows=[],
-        export_format=ExportFormat.CSV,
-        title="PSL Vault",
-        deck=False,
-        action="profile.vault_export",
-        resource_type="user",
-        resource_id=uuid.uuid4(),
-    )
+    async with routes._ImportSlot() as slot:
+        return await routes._export_file(
+            slot,
+            cast(AsyncSession, SimpleNamespace(commit=commit)),
+            _request(receive),
+            _verified_context(),
+            rows=[],
+            export_format=ExportFormat.CSV,
+            title="PSL Vault",
+            deck=False,
+            action="profile.vault_export",
+            resource_type="user",
+            resource_id=uuid.uuid4(),
+        )
 
 
 def test_four_exports_at_once_build_at_most_two_together(
@@ -750,6 +752,26 @@ def test_an_export_cancelled_mid_build_frees_its_slot_when_the_build_ends(
         return held, slots._value
 
     assert asyncio.run(cancel_mid_build()) == (1, routes.IMPORT_PARSE_MAX_CONCURRENCY)
+
+
+@pytest.mark.parametrize("destination", ["profile_vault", "season_weekly_add"])
+def test_a_preview_waits_for_an_import_slot_with_no_read_transaction_open(
+    catalog: Catalog,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    destination: str,
+) -> None:
+    weekly_add = destination == "season_weekly_add"
+    season_id = request.getfixturevalue("season").id if weekly_add else None
+    slots = SlotsThatSeeTransactions(catalog.session)
+    monkeypatch.setattr(routes, "_import_parse_slots", slots)
+
+    _preview(_post_text(destination, "1 Opt", season_id=season_id))
+    _preview(_post_file(b"1 Opt\n", "cards.txt", destination=destination, season_id=season_id))
+
+    # Slot, then connection: a request never waits for a slot holding a pool connection that
+    # the two slot holders need for their card lookups (#923).
+    assert slots.transaction_open == [False, False]
 
 
 def test_a_preview_reads_only_the_card_columns_its_answer_shows(catalog: Catalog) -> None:

@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Callable, Coroutine, Set
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Protocol, Self
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.routing import APIRoute
@@ -45,14 +45,8 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.schemas import ProfileDeckEnvelope
 from app.modules.imports import limits
 from app.modules.imports.dispatch import parse_import_source
-from app.modules.imports.domain import ImportDestination, ImportKind, ParseResult
-from app.modules.imports.exports import (
-    ExportFile,
-    ExportFormat,
-    ExportRow,
-    build_export,
-    deck_rows,
-)
+from app.modules.imports.domain import ImportDestination, ImportKind
+from app.modules.imports.exports import ExportFormat, ExportRow, build_export, deck_rows
 from app.modules.imports.resolution import resolve_for_destination
 from app.modules.imports.schemas import (
     ImportCommitRequest,
@@ -223,7 +217,7 @@ async def _season_set_ids(
             message="Choose a season to import into.",
         )
     try:
-        return await card_pool_services.get_weekly_add_import_set_ids(
+        set_ids = await card_pool_services.get_weekly_add_import_set_ids(
             db,
             season_id=season_id,
             actor_user_id=context.user.id,
@@ -231,6 +225,10 @@ async def _season_set_ids(
         )
     except card_pool_services.CardPoolServiceError as exc:
         raise ApiError(status_code=exc.status_code, code=exc.code, message=exc.message) from exc
+    # End the read transaction, so the preview waits for its import slot (and reads the
+    # body) holding no pool connection (#923).
+    await db.commit()
+    return set_ids
 
 
 class _CappedBodyRoute(APIRoute):
@@ -402,13 +400,34 @@ def _release_import_parse_slot(task: asyncio.Task[Any]) -> None:
     _import_parse_slots.release()
 
 
-def _free_import_slot(thread: asyncio.Task[Any] | None) -> None:
-    """Free the caller's slot once; a thread cannot be stopped, so one still running frees it
-    when it finishes, even if the request was cancelled (#584)."""
-    if thread is None or thread.done():
-        _import_parse_slots.release()
-    else:
-        thread.add_done_callback(_release_import_parse_slot)
+class _ImportSlot:
+    """One import slot, held for a whole heavy job (#584, #923).
+
+    Enter it with no read transaction open: a request must never wait for a slot while it
+    holds a pool connection the slot holders need (slot, then connection). It frees once on
+    leaving the block, or, if the job's thread is still running then (the request was
+    cancelled), when that thread finishes: a thread cannot be stopped.
+    """
+
+    def __init__(self) -> None:
+        self._thread: asyncio.Task[Any] | None = None
+
+    async def __aenter__(self) -> Self:
+        await _import_parse_slots.acquire()
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        if self._thread is None or self._thread.done():
+            _import_parse_slots.release()
+        else:
+            self._thread.add_done_callback(_release_import_parse_slot)
+
+    async def run_in_thread[**P, T](
+        self, func: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+    ) -> T:
+        """Run CPU-bound work off the event loop."""
+        self._thread = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+        return await asyncio.shield(self._thread)
 
 
 async def _preview(
@@ -421,22 +440,16 @@ async def _preview(
     worksheet: int | None = None,
     season_set_ids: Set[uuid.UUID] | None = None,
 ) -> ImportPreviewEnvelope:
-    # Parsing a large workbook is CPU-bound; keep it off the event loop. The card lookup and
-    # answer build are heavy too, so the slot is held until the answer is built (#923).
-    await _import_parse_slots.acquire()
-    parse: asyncio.Task[ParseResult | SheetChoice] | None = None
-    try:
-        parse = asyncio.create_task(
-            asyncio.to_thread(
-                parse_import_source,
-                kind=_KINDS[destination],
-                text=text,
-                data=data,
-                filename=filename,
-                sheet_index=worksheet,
-            )
+    # The parse, card lookup and answer build are all heavy, so one slot covers them (#923).
+    async with _ImportSlot() as slot:
+        parsed = await slot.run_in_thread(
+            parse_import_source,
+            kind=_KINDS[destination],
+            text=text,
+            data=data,
+            filename=filename,
+            sheet_index=worksheet,
         )
-        parsed = await asyncio.shield(parse)
         if isinstance(parsed, SheetChoice):
             preview = ImportPreviewResponse.worksheet_required(
                 destination=destination, filename=filename, choice=parsed
@@ -459,8 +472,6 @@ async def _preview(
             resolutions=resolutions,
         )
         return ImportPreviewEnvelope(preview=preview)
-    finally:
-        _free_import_slot(parse)
 
 
 # Exports (#274, AID-490): each under its source's own path, so a router without the
@@ -510,26 +521,28 @@ async def download_profile_vault(
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """The caller's own Profile Vault, every card, as a file."""
-    try:
-        result = await profile_vault.get_profile_vault(db, user_id=context.user.id)
-    except profile_vault.ProfileVaultServiceError as exc:
-        raise _api_error(exc) from exc
-    rows = [
-        ExportRow.of(item.card, item.set_record, item.total_quantity, item.entry.finish)
-        for item in result.items
-    ]
-    return await _export_file(
-        db,
-        request,
-        context,
-        rows=rows,
-        export_format=export_format,
-        title="PSL Vault",
-        deck=False,
-        action="profile.vault_export",
-        resource_type="user",
-        resource_id=context.user.id,
-    )
+    async with _ImportSlot() as slot:
+        try:
+            result = await profile_vault.get_profile_vault(db, user_id=context.user.id)
+        except profile_vault.ProfileVaultServiceError as exc:
+            raise _api_error(exc) from exc
+        rows = [
+            ExportRow.of(item.card, item.set_record, item.total_quantity, item.entry.finish)
+            for item in result.items
+        ]
+        return await _export_file(
+            slot,
+            db,
+            request,
+            context,
+            rows=rows,
+            export_format=export_format,
+            title="PSL Vault",
+            deck=False,
+            action="profile.vault_export",
+            resource_type="user",
+            resource_id=context.user.id,
+        )
 
 
 @export_router.get(
@@ -546,31 +559,35 @@ async def download_profile_deck(
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """One of the caller's own profile decks as a file; a Collection as its Vault rows (#283)."""
-    try:
-        result = await profile_decks.get_profile_deck(db, user_id=context.user.id, deck_id=deck_id)
-    except profile_decks.ProfileDeckServiceError as exc:
-        raise _api_error(exc) from exc
-    collection = result.collection
-    return await _export_file(
-        db,
-        request,
-        context,
-        rows=(
-            deck_rows(result.groups)
-            if collection is None
-            else [
-                ExportRow.of(item.card, item.set_record, item.quantity, item.finish)
-                for item in collection.cards
-            ]
-        ),
-        export_format=export_format,
-        title=result.deck.name,
-        deck=collection is None,
-        action="profile_deck.export",
-        resource_type="profile_deck",
-        resource_id=result.deck.id,
-        target={"deck_id": str(result.deck.id)},
-    )
+    async with _ImportSlot() as slot:
+        try:
+            result = await profile_decks.get_profile_deck(
+                db, user_id=context.user.id, deck_id=deck_id
+            )
+        except profile_decks.ProfileDeckServiceError as exc:
+            raise _api_error(exc) from exc
+        collection = result.collection
+        return await _export_file(
+            slot,
+            db,
+            request,
+            context,
+            rows=(
+                deck_rows(result.groups)
+                if collection is None
+                else [
+                    ExportRow.of(item.card, item.set_record, item.quantity, item.finish)
+                    for item in collection.cards
+                ]
+            ),
+            export_format=export_format,
+            title=result.deck.name,
+            deck=collection is None,
+            action="profile_deck.export",
+            resource_type="profile_deck",
+            resource_id=result.deck.id,
+            target={"deck_id": str(result.deck.id)},
+        )
 
 
 @export_router.get(
@@ -587,42 +604,44 @@ async def download_season_pool(
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """The caller's own Season Pool, every row it shows (included basic lands too), as a file."""
-    rows: list[ExportRow] = []
-    offset = 0
-    while True:
-        try:
-            page = await card_pool_services.list_card_pool(
-                db,
-                season_id=season_id,
-                owner_user_id=context.user.id,
-                actor_user_id=context.user.id,
-                actor_global_roles=context.global_roles,
-                limit=_POOL_EXPORT_PAGE,
-                offset=offset,
+    async with _ImportSlot() as slot:
+        rows: list[ExportRow] = []
+        offset = 0
+        while True:
+            try:
+                page = await card_pool_services.list_card_pool(
+                    db,
+                    season_id=season_id,
+                    owner_user_id=context.user.id,
+                    actor_user_id=context.user.id,
+                    actor_global_roles=context.global_roles,
+                    limit=_POOL_EXPORT_PAGE,
+                    offset=offset,
+                )
+            except card_pool_services.CardPoolServiceError as exc:
+                raise _season_api_error(exc) from exc
+            rows.extend(
+                ExportRow.of(item.card, item.set_record, item.entry.quantity, item.entry.finish)
+                for item in page.results
             )
-        except card_pool_services.CardPoolServiceError as exc:
-            raise _season_api_error(exc) from exc
-        rows.extend(
-            ExportRow.of(item.card, item.set_record, item.entry.quantity, item.entry.finish)
-            for item in page.results
+            if not page.has_more:
+                break
+            offset += page.limit
+        return await _export_file(
+            slot,
+            db,
+            request,
+            context,
+            rows=rows,
+            export_format=export_format,
+            title=f"{page.season.name} season pool",
+            deck=False,
+            action="card_pool.export",
+            resource_type="season",
+            resource_id=page.season.id,
+            season_id=page.season.id,
+            target={"season_id": str(page.season.id)},
         )
-        if not page.has_more:
-            break
-        offset += page.limit
-    return await _export_file(
-        db,
-        request,
-        context,
-        rows=rows,
-        export_format=export_format,
-        title=f"{page.season.name} season pool",
-        deck=False,
-        action="card_pool.export",
-        resource_type="season",
-        resource_id=page.season.id,
-        season_id=page.season.id,
-        target={"season_id": str(page.season.id)},
-    )
 
 
 @export_router.get(
@@ -640,31 +659,33 @@ async def download_season_deck(
     db: AsyncSession = Depends(get_db_session),
 ) -> Response:
     """One of the caller's own season decks as a file."""
-    try:
-        result = await deck_services.get_season_deck(
+    async with _ImportSlot() as slot:
+        try:
+            result = await deck_services.get_season_deck(
+                db,
+                season_id=season_id,
+                owner_user_id=context.user.id,
+                actor_user_id=context.user.id,
+                deck_id=deck_id,
+                actor_global_roles=context.global_roles,
+            )
+        except deck_services.SeasonDeckServiceError as exc:
+            raise _season_api_error(exc) from exc
+        return await _export_file(
+            slot,
             db,
-            season_id=season_id,
-            owner_user_id=context.user.id,
-            actor_user_id=context.user.id,
-            deck_id=deck_id,
-            actor_global_roles=context.global_roles,
+            request,
+            context,
+            rows=deck_rows(result.groups),
+            export_format=export_format,
+            title=result.deck.name,
+            deck=True,
+            action="season_deck.export",
+            resource_type="season_deck",
+            resource_id=result.deck.id,
+            season_id=result.season.id,
+            target={"season_id": str(result.season.id), "deck_id": str(result.deck.id)},
         )
-    except deck_services.SeasonDeckServiceError as exc:
-        raise _season_api_error(exc) from exc
-    return await _export_file(
-        db,
-        request,
-        context,
-        rows=deck_rows(result.groups),
-        export_format=export_format,
-        title=result.deck.name,
-        deck=True,
-        action="season_deck.export",
-        resource_type="season_deck",
-        resource_id=result.deck.id,
-        season_id=result.season.id,
-        target={"season_id": str(result.season.id), "deck_id": str(result.deck.id)},
-    )
 
 
 def _season_api_error(
@@ -674,6 +695,7 @@ def _season_api_error(
 
 
 async def _export_file(
+    slot: _ImportSlot,
     db: AsyncSession,
     request: Request,
     context: AuthenticatedSessionContext,
@@ -688,19 +710,11 @@ async def _export_file(
     season_id: uuid.UUID | None = None,
     target: dict[str, str] | None = None,
 ) -> Response:
-    """Build the file, audit the export (D-167) and send the file as an attachment."""
-    # Writing a workbook is CPU-bound; keep it off the event loop, in an import slot (AID-997).
-    await _import_parse_slots.acquire()
-    build: asyncio.Task[ExportFile] | None = None
-    try:
-        build = asyncio.create_task(
-            asyncio.to_thread(
-                build_export, rows, export_format=export_format, title=title, deck=deck
-            )
-        )
-        exported = await asyncio.shield(build)
-    finally:
-        _free_import_slot(build)
+    """Build the file in the route's import slot, taken before it read the rows (AID-997,
+    #923), audit the export (D-167) and send the file as an attachment."""
+    exported = await slot.run_in_thread(
+        build_export, rows, export_format=export_format, title=title, deck=deck
+    )
     await write_audit_event(
         db,
         action=action,
