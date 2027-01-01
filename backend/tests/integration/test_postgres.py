@@ -7278,24 +7278,62 @@ async def _raise_the_reduced_card_to_three(sessionmaker: Any, world: SimpleNames
         )
 
 
+async def _season_pool_and_picks(
+    sessionmaker: Any, world: SimpleNamespace
+) -> tuple[bool, dict[UUID, int], dict[UUID, int]]:
+    """Whether the season is still there, with the player's pool and net Weekly Add picks."""
+    async with sessionmaker() as session:
+        season = await session.get(Season, world.season_id)
+        pool = await session.execute(
+            select(SeasonCardPoolEntry.card_printing_id, SeasonCardPoolEntry.quantity).where(
+                SeasonCardPoolEntry.season_id == world.season_id,
+                SeasonCardPoolEntry.user_id == world.one_id,
+            )
+        )
+        picks = await session.execute(
+            select(
+                SeasonCardPoolWeeklyIntakeEntry.card_printing_id,
+                func.sum(SeasonCardPoolWeeklyIntakeEntry.quantity_delta),
+            )
+            .where(
+                SeasonCardPoolWeeklyIntakeEntry.season_id == world.season_id,
+                SeasonCardPoolWeeklyIntakeEntry.user_id == world.one_id,
+            )
+            .group_by(SeasonCardPoolWeeklyIntakeEntry.card_printing_id)
+        )
+        return season is not None, dict(pool.tuples().all()), dict(picks.tuples().all())
+
+
 @pytest.mark.usefixtures("postgres_engine")
 @pytest.mark.parametrize(
-    ("other_writer", "vault_after"),
+    ("other_writer", "picked_before", "vault_after"),
     [
-        # The season and its pool are gone; the added card keeps its 1 personal copy.
-        (_cancel_the_sandbox_season, lambda world: {world.added: (1, 0)}),
+        # A Weekly Add is play (#910): the cancel waits for the submission, then is refused.
+        (
+            _cancel_the_sandbox_season,
+            2,
+            lambda world: {world.reduced: (0, 1), world.added: (1, 1)},
+        ),
+        # The season's first Weekly Add: the cancel that waited for it sees it too.
+        (
+            _cancel_the_sandbox_season,
+            0,
+            lambda world: {world.reduced: (0, 1), world.added: (1, 1)},
+        ),
         # The edit raises the reduced card; the added card keeps its personal and season copy.
         (
             _raise_the_reduced_card_to_three,
+            2,
             lambda world: {world.reduced: (0, 3), world.added: (1, 1)},
         ),
     ],
-    ids=["season-cancel", "direct-pool-edit"],
+    ids=["season-cancel", "season-cancel-against-the-first-weekly-add", "direct-pool-edit"],
 )
 def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
     monkeypatch: pytest.MonkeyPatch,
     other_writer: Any,
+    picked_before: int,
     vault_after: Any,
 ) -> None:
     # Review R4 on #277: the submission's Vault prelock against a cancel that holds the
@@ -7330,8 +7368,9 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
                 now=world.now,
             )
 
-    async def race() -> dict[_VaultKey, tuple[int, int]]:
-        # Week 1 already added 2 of the reduced card; the player owns 1 of the added card.
+    async def race() -> tuple[object, dict[_VaultKey, tuple[int, int]]]:
+        # Week 1 already added 2 of the reduced card, or nothing yet; the player owns 1 of the
+        # added card.
         async with sessionmaker.begin() as session:
             set_id = await session.scalar(
                 select(CardPrinting.set_id).where(CardPrinting.id == world.reduced)
@@ -7340,34 +7379,54 @@ def test_a_two_card_weekly_submission_and_another_season_writer_both_finish_in_p
                 update(Season).where(Season.id == world.season_id).values(selected_set_id=set_id)
             )
             session.add(_vault_entry(world.one_id, world.added, 1, 0))
-        await submit(week_one(reduced=2), _picks_version())
+        if picked_before:
+            await submit(week_one(reduced=picked_before), _picks_version())
         assert await _vault_quantities(sessionmaker, world.one_id) == {
-            world.reduced: (0, 2),
+            **({world.reduced: (0, picked_before)} if picked_before else {}),
             world.added: (1, 0),
         }
 
         monkeypatch.setattr(
             vault_services, "_lock_profile_vault_entries", pause_after_the_first_vault_prelock
         )
-        # Reduce the first card from 2 to 1 and add the second; the negative delta goes first.
+        # Reduce the first card to 1 and add the second; a negative delta goes first.
         submitting = asyncio.create_task(
-            submit(week_one(reduced=1, added=1), _picks_version({world.reduced: 2}))
+            submit(
+                week_one(reduced=1, added=1),
+                _picks_version({world.reduced: picked_before} if picked_before else None),
+            )
         )
         await asyncio.wait_for(submission_locked_the_vault.wait(), timeout=30)
         writing = asyncio.create_task(other_writer(sessionmaker, world))
         await _wait_for_a_blocked_connection(sessionmaker)
         resume_submission.set()
-        await asyncio.gather(submitting, writing)
-        return await _vault_quantities(sessionmaker, world.one_id)
+        outcomes: list[object] = [
+            *await asyncio.gather(submitting, writing, return_exceptions=True)
+        ]
+        submitted, written = outcomes
+        if isinstance(submitted, BaseException):
+            raise submitted
+        return written, await _vault_quantities(sessionmaker, world.one_id)
 
     world = integration_loop.run_until_complete(_seed_sandbox_week(sessionmaker))
     world.reduced, world.added = integration_loop.run_until_complete(
         _seed_vault_floor_printings(sessionmaker, 2)
     )
-    vault = integration_loop.run_until_complete(race())
+    written, vault = integration_loop.run_until_complete(race())
 
     # The submission ran first and the other writer after it, with no deadlock.
     assert vault == vault_after(world)
+    if other_writer is _cancel_the_sandbox_season:
+        # Only the cancel is refused, and the season keeps its pool and Weekly Add.
+        assert isinstance(written, season_shared.SeasonValidationError)
+        assert written.code == "season_cancel_not_allowed"
+        assert integration_loop.run_until_complete(_season_pool_and_picks(sessionmaker, world)) == (
+            True,
+            {world.reduced: 1, world.added: 1},
+            {world.reduced: 1, world.added: 1},
+        )
+    elif isinstance(written, BaseException):
+        raise written
 
 
 _VAULT_FLOOR_REPAIR_REVISION = "20261128_0031"

@@ -46,6 +46,8 @@ function season(overrides: Json = {}): Json {
     auto_archive_due_at: null,
     business_timezone: "America/New_York",
     can_archive: false,
+    // Cancel season would go through: no results and no Weekly Adds yet (#910).
+    can_cancel: true,
     can_publish: true,
     current_user_role: "commissioner",
     deck_minimum_size: 40,
@@ -1491,7 +1493,7 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     expect(cancel.className).toBe("button is-danger is-outlined");
     expect(style(zone, ["border", "border-color"])).toContain("var(--danger-border)");
     expect(shownText(zone, DESKTOP_VIEWPORT)).toBe(
-      "Cancel season Deletes Season 4 · Star Trek with its members, matches and records. This can't be undone in the app. Cancel season"
+      "Cancel season Deletes Season 4 · Star Trek with its members, matches, season decks, records and the season's cards in players' Vaults. This can't be undone in the app. Cancel season"
     );
     expect(shownText(zone, PHONE_VIEWPORT)).toBe("Cancel season This can't be undone in the app. Cancel season");
     expect(phoneStyle(cancel, "width")).toBe("100%");
@@ -1508,7 +1510,9 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
     await user.click(screen.getByRole("button", { name: "Continue" }));
     const final = screen.getByRole("dialog", { name: "Cancel Current Season Permanently" });
     expect(
-      within(final).getByText("Canceling will delete Season 4 · Star Trek, release all members, and remove its schedule.")
+      within(final).getByText(
+        "Canceling will delete Season 4 · Star Trek, release all members, and remove its schedule, its season decks and the season's cards in players' Vaults."
+      )
     ).toBeTruthy();
     expect(within(final).getAllByRole("button").map((button) => [button.textContent, button.className])).toEqual([
       ["Back", "button is-ghost"],

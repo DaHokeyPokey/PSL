@@ -132,6 +132,8 @@ export interface SeasonDetail extends SeasonSettingsPayload, SeasonRulesState {
   canPublish: boolean;
   publishBlockers: string[];
   canArchive: boolean;
+  // Whether Cancel season would go through now: upcoming or current, with no results and no Weekly Adds (#910).
+  canCancel: boolean;
   autoArchiveDueAt: string | null;
   // A season published after its start date opens in catch-up until the commissioner finishes it.
   catchUp: boolean;
@@ -1539,6 +1541,7 @@ function normalizeSeasonDetail(value: ApiSchema<"SeasonDetailResponse">): Season
     canPublish: readBoolean(season, "can_publish"),
     publishBlockers: readStringArray(season, "publish_blockers"),
     canArchive: readBoolean(season, "can_archive"),
+    canCancel: readBoolean(season, "can_cancel"),
     autoArchiveDueAt: readNullableString(season, "auto_archive_due_at"),
     catchUp: readBoolean(season, "catch_up"),
     catchUpFinishedAt: readNullableString(season, "catch_up_finished_at"),

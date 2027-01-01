@@ -74,6 +74,7 @@ def test_commissioner_draft_list_returns_scoped_drafts(
             can_archive=False,
             auto_archive_due_at=None,
         ),
+        can_cancel=False,
     )
     calls: list[dict[str, object]] = []
 
@@ -149,6 +150,7 @@ def test_commissioner_upcoming_list_returns_scoped_scheduled_future_seasons(
             can_archive=False,
             auto_archive_due_at=None,
         ),
+        can_cancel=True,
     )
     calls: list[dict[str, object]] = []
 
@@ -289,6 +291,7 @@ def _catch_up_detail(commissioner_id: uuid.UUID, *, finished: bool) -> SeasonDet
             can_archive=False,
             auto_archive_due_at=None,
         ),
+        can_cancel=True,
     )
 
 
@@ -454,6 +457,7 @@ def test_commissioner_focus_returns_season_for_current_commissioner(
             can_archive=False,
             auto_archive_due_at=None,
         ),
+        can_cancel=True,
     )
     calls: list[dict[str, object]] = []
 
@@ -518,6 +522,7 @@ def test_commissioner_focus_passes_admin_flag_for_admin_users(
             can_archive=False,
             auto_archive_due_at=None,
         ),
+        can_cancel=True,
     )
     calls: list[dict[str, object]] = []
 
@@ -584,6 +589,7 @@ def test_commissioner_dashboard_returns_current_summary_and_member_cards(
             can_archive=False,
             auto_archive_due_at=None,
         ),
+        can_cancel=True,
     )
     catch_up_season = _season(set_record.id, commissioner.id, name="Catch-up Season")
     calls: list[dict[str, object]] = []

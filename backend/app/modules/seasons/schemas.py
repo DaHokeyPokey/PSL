@@ -271,6 +271,10 @@ class SeasonDetailResponse(BaseModel):
     can_publish: bool
     publish_blockers: list[str]
     can_archive: bool
+    can_cancel: bool = Field(
+        description="Whether Cancel season would go through now: an upcoming or current season "
+        "with no results and no Weekly Adds."
+    )
     auto_archive_due_at: date | None
     # A season published after its start date opens in catch-up until the commissioner finishes it.
     catch_up: bool
@@ -345,6 +349,7 @@ class SeasonDetailResponse(BaseModel):
             can_publish=result.lifecycle.can_publish,
             publish_blockers=list(result.lifecycle.publish_blockers),
             can_archive=result.lifecycle.can_archive,
+            can_cancel=result.can_cancel,
             auto_archive_due_at=result.lifecycle.auto_archive_due_at,
             catch_up=bool(season.catch_up),
             catch_up_finished_at=season.catch_up_finished_at,
