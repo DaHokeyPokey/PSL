@@ -119,7 +119,17 @@ def test_sandbox_status_stays_off_outside_local_environments_even_if_validation_
     tmp_path: Path,
     clock_db: FakeClockDb,
 ) -> None:
-    unvalidated = Settings.model_construct(environment="production", sandbox_enabled=True)
+    # Everything else passes the production start-up checks (#904), so only the switch is wrong.
+    unvalidated = Settings.model_construct(
+        environment="production",
+        sandbox_enabled=True,
+        frontend_base_url="https://psl.example.test",
+        auth_rate_limit_key="test-" + "rate-limit-key",
+        email_provider="resend",
+        resend_api_key="test-" + "resend-api-key",
+        email_from="noreply@psl.example.test",
+    )
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "172.18.0.1")
     sandbox_app = _build_app(monkeypatch, tmp_path, unvalidated)
     sandbox_app.dependency_overrides[require_verified_user] = _verified_context
 

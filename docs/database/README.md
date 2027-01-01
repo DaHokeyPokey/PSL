@@ -28,7 +28,7 @@ Relevant backend settings use the `PSL_` prefix:
 - `PSL_SQL_ECHO` - optional SQLAlchemy SQL echo.
 - `PSL_AUTH_RATE_LIMIT_MAX_ATTEMPTS` - maximum attempts per endpoint/client key; defaults to `10`.
 - `PSL_AUTH_RATE_LIMIT_WINDOW_SECONDS` - fixed-window duration; defaults to `60` seconds.
-- `PSL_AUTH_RATE_LIMIT_KEY` - stable secret-manager value for HMAC client-key generation. Use identical value for every app worker; required in production-like environments.
+- `PSL_AUTH_RATE_LIMIT_KEY` - stable secret-manager value for HMAC client-key generation. Use identical value for every app worker; required in production-like environments, where the web app refuses to start without it.
 
 `backend/.env` is local-only and must not be read, printed, committed, or used as documentation content.
 
