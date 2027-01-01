@@ -391,13 +391,23 @@ export function ManageSeasonSection({
     setPoolReloads((count) => count + 1);
   }
 
-  // The server's new row shows at once, so a slow or failed reload never leaves the old count for Save to write back.
-  function handleWeeklyAddAdjusted(entry: CardPoolEntry) {
+  // The server's new row shows at once, so a slow or failed reload never leaves the old count for Save to write back,
+  // nor a finish the save emptied to pick again (#920).
+  function showPoolEntry(entry: CardPoolEntry) {
     setOwnerPool((current) =>
       current?.ownerUserId === entry.ownerUserId
         ? { ...current, entries: withPoolEntry(current.entries, entry) }
         : current
     );
+  }
+
+  function handlePoolQuantitySaved(entry: CardPoolEntry) {
+    showPoolEntry(entry);
+    handlePoolChanged("Quantity saved.");
+  }
+
+  function handleWeeklyAddAdjusted(entry: CardPoolEntry) {
+    showPoolEntry(entry);
     // An adjusted Weekly Add is play, so the server refuses Cancel season from now on (#910).
     setSeason((current) => (current ? { ...current, canCancel: false } : current));
     handlePoolChanged("Weekly Add adjusted.");
@@ -546,7 +556,7 @@ export function ManageSeasonSection({
                 onBrowse={() => void loadSelectedSetCards("")}
                 onInspect={setInspectedCard}
                 onModeChange={setCorrectionMode}
-                onPoolQuantitySaved={() => handlePoolChanged("Quantity saved.")}
+                onPoolQuantitySaved={handlePoolQuantitySaved}
                 onPoolQuantityStale={() => setPoolReloads((count) => count + 1)}
                 onQueryChange={setSelectedSetQuery}
                 onSeasonVaultOwnerChange={setChosenVaultOwnerId}
@@ -713,7 +723,7 @@ function SelectedSetBrowser({
   onBrowse: () => void;
   onInspect: (card: CardSearchItem) => void;
   onModeChange: (mode: CorrectionMode) => void;
-  onPoolQuantitySaved: () => void;
+  onPoolQuantitySaved: (entry: CardPoolEntry) => void;
   onPoolQuantityStale: () => void;
   onQueryChange: (query: string) => void;
   onSeasonVaultOwnerChange: (ownerUserId: string) => void;
@@ -867,7 +877,7 @@ function SelectedSetResults({
   canEditPool: boolean;
   // Opens the card's details, with what the row leaves out: its picture, rules text and finishes.
   onInspect: (card: CardSearchItem) => void;
-  onPoolQuantitySaved: () => void;
+  onPoolQuantitySaved: (entry: CardPoolEntry) => void;
   onPoolQuantityStale: () => void;
   onWeeklyAddAdjusted: (entry: CardPoolEntry) => void;
   ownerUserId: string;
@@ -902,6 +912,7 @@ function SelectedSetResults({
           onAdjusted={onWeeklyAddAdjusted}
           ownerName={weeklyAdd.ownerName}
           ownerUserId={ownerUserId}
+          pool={pool}
           seasonId={seasonId}
           weekNumber={weeklyAdd.weekNumber}
         />

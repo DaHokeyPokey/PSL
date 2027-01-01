@@ -8951,17 +8951,18 @@ describe("Commissioner Manage Season", () => {
     oracle_text: "({T}: Add {W}.)"
   };
 
+  // A card's own finishes win: a card sync can list fewer (#920).
   function selectedSetCardsResponse(cards: Record<string, unknown>[] = [helpfulHunter]): Response {
     return jsonResponse({
       items: cards.map((card) => ({
+        finishes: ["nonfoil", "foil"],
         ...card,
         power: "1",
         toughness: "1",
         colors: ["W"],
         color_identity: ["W"],
         keywords: [],
-        layout: "normal",
-        finishes: ["nonfoil", "foil"]
+        layout: "normal"
       })),
       pagination: { limit: 25, offset: 0, has_more: false }
     });
@@ -10290,6 +10291,268 @@ describe("Commissioner Manage Season", () => {
       { ...sent, card_printing_id: "card-2", quantity: 1, expected_quantity: 0 }
     ]);
     expect(screen.queryByText(staleMessage)).toBeNull();
+  });
+
+  // #920: a card sync listed Helpful Hunter as non-foil only (or hunterFinishes) after Member's foil pick locked;
+  // Savannah Lions is a second row. A small server keeps Member's stored copies ("card-1:foil") as saves and
+  // adjustments leave them; a row at 0 is deleted, as the server does. With failReload, every pool read after a write
+  // fails.
+  function droppedFoilFetchMock(
+    stored: Record<string, number>,
+    { failReload = false, hunterFinishes = ["nonfoil"] } = {}
+  ) {
+    const nonfoilOnly = { ...helpfulHunter, finishes: hunterFinishes };
+    const savannahLions = { ...helpfulHunter, id: "card-3", name: "Savannah Lions", collector_number: "30" };
+    const cardOf = (cardId: string) =>
+      [nonfoilOnly, savannahLions].find((card) => card.id === cardId) ?? expect.unreachable(`Unknown card ${cardId}`);
+    let hasWritten = false;
+    const store = (cardId: string, finish: string, quantity: number) => {
+      hasWritten = true;
+      if (quantity > 0) {
+        stored[`${cardId}:${finish}`] = quantity;
+      } else {
+        delete stored[`${cardId}:${finish}`];
+      }
+      return poolEntry(cardOf(cardId), finish, quantity);
+    };
+    return manageFetchMock({
+      extra: (method, path, body) => {
+        if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards") || path.startsWith("/api/v1/cards/search?")) {
+          return selectedSetCardsResponse([nonfoilOnly, savannahLions]);
+        }
+        if (method === "GET" && path.startsWith("/api/v1/seasons/season-1/card-pools/user-2?")) {
+          if (failReload && hasWritten) {
+            return jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 });
+          }
+          return cardPoolResponse(
+            Object.entries(stored).map(([key, quantity]) => {
+              const [cardId, finish] = key.split(":");
+              return poolEntry(cardOf(cardId), finish, quantity);
+            })
+          );
+        }
+        if (method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries") {
+          const {
+            card_printing_id: cardId,
+            expected_quantity: seen,
+            finish,
+            quantity
+          } = body as {
+            card_printing_id: string;
+            expected_quantity: number;
+            finish: string;
+            quantity: number;
+          };
+          // A save from any count but the stored one is refused, as the server does (#970).
+          if (seen !== (stored[`${cardId}:${finish}`] ?? 0)) {
+            return jsonResponse({ error: { code: "card_pool_entry_stale", message: staleMessage } }, { status: 409 });
+          }
+          return jsonResponse({ entry: store(cardId, finish, quantity) });
+        }
+        if (method === "POST" && path === "/api/v1/seasons/season-1/card-pool/weekly-adjustments") {
+          const { card_printing_id: cardId, finish, quantity_delta: delta } = body as {
+            card_printing_id: string;
+            finish: string;
+            quantity_delta: number;
+          };
+          const held = stored[`${cardId}:${finish}`] ?? 0;
+          return jsonResponse({ intake: { id: "intake-1" }, entry: store(cardId, finish, held + delta) });
+        }
+        return undefined;
+      }
+    });
+  }
+
+  type CorrectionView = "Correct the pool" | "Adjust a Weekly Add";
+
+  function finishChoices(): string[] {
+    const select = screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement;
+    return Array.from(select.options, (option) => option.value);
+  }
+
+  // Member's Helpful Hunter row in a Card pool corrections view, once Member's pool offers the held dropped finish,
+  // which is then picked: foil, or `dropped` after the `choices` offered.
+  async function openDroppedFoil(
+    user: ReturnType<typeof userEvent.setup>,
+    view: CorrectionView,
+    { choices = ["nonfoil", "foil"], dropped = "foil" } = {}
+  ) {
+    renderAt("/commissioner/seasons/season-1/manage");
+    await screen.findByRole("button", { name: "Browse set" });
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    if (view === "Adjust a Weekly Add") {
+      const views = screen.getByRole("group", { name: "Card pool corrections view" });
+      await user.click(within(views).getByRole("button", { name: view }));
+    }
+    await user.click(screen.getByRole("button", { name: /^Browse sets?$/ }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await waitFor(() => expect(finishChoices()).toEqual(choices));
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), dropped);
+  }
+
+  // Sets Member's foil copies to 0, or takes one out of the week's Weekly Add.
+  async function lowerDroppedFoil(user: ReturnType<typeof userEvent.setup>, view: CorrectionView) {
+    if (view === "Correct the pool") {
+      await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+      await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "0");
+      await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+      await confirmStep(user, "Save quantity");
+      expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+      return;
+    }
+    await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "-1");
+    await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+  }
+
+  it.each([
+    ["Correct the pool", "PUT", "/card-pool/entries", { quantity: 0, expected_quantity: 1 }],
+    ["Adjust a Weekly Add", "POST", "/card-pool/weekly-adjustments", { quantity_delta: -1 }]
+  ] as const)("lets %s lower a held finish a card sync dropped (#920)", async (view, method, pathEnd, change) => {
+    const fetchMock = droppedFoilFetchMock({ "card-1:foil": 1 });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openDroppedFoil(user, view);
+    if (view === "Correct the pool") {
+      // The box starts at the held copies.
+      expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("1");
+    }
+    await lowerDroppedFoil(user, view);
+
+    expect(requestBodies(fetchMock, method, pathEnd)).toEqual([
+      expect.objectContaining({ card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", ...change })
+    ]);
+  });
+
+  it.each([
+    ["Correct the pool", "Quantity for Helpful Hunter", "2", "Save Helpful Hunter quantity"],
+    ["Adjust a Weekly Add", "Quantity change for Helpful Hunter", "1", "Adjust Helpful Hunter"]
+  ] as const)("sends no increase of a held finish a card sync dropped in %s (#920)", async (view, box, typed, save) => {
+    const fetchMock = droppedFoilFetchMock({ "card-1:foil": 1 });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openDroppedFoil(user, view);
+    await user.clear(screen.getByLabelText(box));
+    await user.type(screen.getByLabelText(box), typed);
+    await user.click(screen.getByRole("button", { name: save }));
+
+    expect(screen.getByText("Helpful Hunter no longer comes in Foil, so its copies can only go down.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([]);
+    expect(requestBodies(fetchMock, "POST", "/card-pool/weekly-adjustments")).toEqual([]);
+  });
+
+  it.each(["Correct the pool", "Adjust a Weekly Add"] as const)(
+    "offers no foil once %s leaves none of a finish a card sync dropped (#920)",
+    async (view) => {
+      globalThis.fetch = droppedFoilFetchMock({ "card-1:foil": 1, "card-1:nonfoil": 2 }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      await openDroppedFoil(user, view);
+      await lowerDroppedFoil(user, view);
+
+      await waitFor(() => expect(finishChoices()).toEqual(["nonfoil"]));
+      expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
+      if (view === "Correct the pool") {
+        // The box shows the non-foil copies, not the 0 just saved for foil.
+        expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("2");
+      }
+    }
+  );
+
+  it("drops an unsaved adjustment with its finish when another row's reload takes that finish away (#920)", async () => {
+    // Helpful Hunter lists non-foil and foil; Member also holds an etched copy a card sync dropped.
+    const stored: Record<string, number> = { "card-1:etched": 1 };
+    const fetchMock = droppedFoilFetchMock(stored, { hunterFinishes: ["nonfoil", "foil"] });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const changeBox = () => screen.getByLabelText("Quantity change for Helpful Hunter") as HTMLInputElement;
+    const adjustButton = () => screen.getByRole("button", { name: "Adjust Helpful Hunter" }) as HTMLButtonElement;
+
+    await openDroppedFoil(user, "Adjust a Weekly Add", { choices: ["nonfoil", "foil", "etched"], dropped: "etched" });
+    await user.type(changeBox(), "-1");
+    // Another session takes out the last etched copy; adjusting Savannah Lions reloads Member's whole pool.
+    delete stored["card-1:etched"];
+    await user.type(screen.getByLabelText("Quantity change for Savannah Lions"), "1");
+    await user.click(screen.getByRole("button", { name: "Adjust Savannah Lions" }));
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+
+    await waitFor(() => expect(finishChoices()).toEqual(["nonfoil", "foil"]));
+    // The -1 was typed for etched, so non-foil starts blank, and Adjust waits for a new change.
+    expect(changeBox().value).toBe("");
+    expect(adjustButton().disabled).toBe(true);
+    // Picking foil carries the blank shown, never the hidden etched -1.
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+    expect(changeBox().value).toBe("");
+    expect(adjustButton().disabled).toBe(true);
+    await user.type(changeBox(), "2");
+    expect(adjustButton().disabled).toBe(false);
+    await user.click(adjustButton());
+    await confirmStep(user, "Adjust");
+
+    await waitFor(() =>
+      expect(requestBodies(fetchMock, "POST", "/card-pool/weekly-adjustments")).toEqual([
+        expect.objectContaining({ card_printing_id: "card-3", finish: "nonfoil", quantity_delta: 1 }),
+        expect.objectContaining({ card_printing_id: "card-1", finish: "foil", quantity_delta: 2 })
+      ])
+    );
+  });
+
+  it("takes a dropped finish set to 0 out of the choices at once, even when the pool reload fails (#920)", async () => {
+    globalThis.fetch = droppedFoilFetchMock(
+      { "card-1:foil": 1, "card-1:nonfoil": 2 },
+      { failReload: true }
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openDroppedFoil(user, "Correct the pool");
+    await lowerDroppedFoil(user, "Correct the pool");
+    expect(await screen.findByText("This player's card pool couldn't be loaded.")).toBeTruthy();
+
+    // The save's answer took foil out of the cached pool, so no increase of it can be picked.
+    expect(finishChoices()).toEqual(["nonfoil"]);
+    expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
+    expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("2");
+  });
+
+  it("sends the shown finish's count, never a dropped finish's draft base, once a reload takes that finish away (#920, #970)", async () => {
+    const stored: Record<string, number> = { "card-1:foil": 1, "card-1:nonfoil": 2 };
+    const fetchMock = droppedFoilFetchMock(stored);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const hunterBox = () => screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement;
+
+    await openDroppedFoil(user, "Correct the pool");
+    // A draft for the 1 dropped foil copy, left unsaved.
+    await user.clear(hunterBox());
+    await user.type(hunterBox(), "0");
+    // Another session takes out the foil copy; saving Savannah Lions reloads Member's whole pool without it.
+    delete stored["card-1:foil"];
+    await user.clear(screen.getByLabelText("Quantity for Savannah Lions"));
+    await user.type(screen.getByLabelText("Quantity for Savannah Lions"), "1");
+    await user.click(screen.getByRole("button", { name: "Save Savannah Lions quantity" }));
+    await confirmStep(user, "Save quantity");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+
+    await waitFor(() => expect(finishChoices()).toEqual(["nonfoil"]));
+    // The box stands in with non-foil's 2 copies, and a save from it says it saw those 2.
+    expect(hunterBox().value).toBe("2");
+    await user.clear(hunterBox());
+    await user.type(hunterBox(), "1");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
+
+    await waitFor(() => expect(stored["card-1:nonfoil"]).toBe(1));
+    expect(screen.queryByText(staleMessage)).toBeNull();
+    const sent = { owner_user_id: "user-2", finish: "nonfoil" };
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([
+      { ...sent, card_printing_id: "card-3", quantity: 1, expected_quantity: 0 },
+      { ...sent, card_printing_id: "card-1", quantity: 1, expected_quantity: 2 }
+    ]);
   });
 
   it("shows the server's reason when a pool rule refuses the quantity (#537, #539)", async () => {

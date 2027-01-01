@@ -19,12 +19,15 @@ export function SelectedSetQuantityControls({
   // The owner's pool; null while it loads.
   pool: CardPoolEntry[] | null;
   seasonId: string;
-  onSaved: () => void;
+  // The pool row the server answered with: the owner's new count for the printing and finish.
+  onSaved: (entry: CardPoolEntry) => void;
   // Reloads the owner's pool after a save from a count that changed since it loaded (#970).
   onStale: () => void;
 }) {
-  const finishes = availableFinishes(card.finishes);
-  const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const listedFinishes = availableFinishes(card.finishes);
+  const finishes = [...listedFinishes, ...heldDroppedFinishes(card, pool, listedFinishes)];
+  const [chosenFinish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const finish = offeredFinish(chosenFinish, finishes);
   // What was typed; null shows the owner's current count for the finish (#548).
   const [typedQuantity, setTypedQuantity] = useState<string | null>(null);
   // The count the typed draft started from, which its save says it saw (#970). A reload set off by another row never
@@ -39,7 +42,10 @@ export function SelectedSetQuantityControls({
     (entry) => entry.card.id === card.id && entry.finish === finish && !entry.includedBasicLand
   );
   const heldQuantity = heldEntry?.quantity ?? 0;
-  const quantity = typedQuantity ?? (pool ? String(heldQuantity) : "");
+  // A count typed for a finish no longer offered doesn't carry over to the one shown instead.
+  const quantity = (finish === chosenFinish ? typedQuantity : null) ?? (pool ? String(heldQuantity) : "");
+  // The count a save from this box says it saw: its draft's base, which belongs to the finish it was typed for (#970).
+  const expectedQuantity = (finish === chosenFinish ? draftBase : null) ?? heldQuantity;
   // Until the pool loads there is no count to start a draft from or send (#970).
   const isLoading = pool === null;
 
@@ -61,9 +67,12 @@ export function SelectedSetQuantityControls({
       setLocalError("Quantity must be a whole number zero or greater.");
       return;
     }
+    if (!listedFinishes.includes(finish) && parsedQuantity > heldQuantity) {
+      setLocalError(droppedFinishError(card, finish));
+      return;
+    }
 
     setLocalError(null);
-    const expectedQuantity = draftBase ?? heldQuantity;
     // Saving confirms first; an error stays in the confirm step (#361).
     confirmAction({
       confirmLabel: "Save quantity",
@@ -84,8 +93,8 @@ export function SelectedSetQuantityControls({
           setTypedQuantity(String(entry.quantity));
           setDraftBase(entry.quantity);
           setSavedFinish(entry.finish);
-          // The page says "Quantity saved." and reloads the owner's pool, which every box reads.
-          onSaved();
+          // The page puts the new count in the owner's pool, says "Quantity saved." and reloads the pool.
+          onSaved(entry);
           return null;
         } catch (caught) {
           // A stale tab tried to edit the user's own pool: put the form back without an error.
@@ -132,8 +141,10 @@ export function SelectedSetQuantityControls({
         disabled={isLoading}
         min={0}
         onChange={(event) => {
-          // A draft's first keystroke keeps the count it started from.
-          setDraftBase((base) => base ?? heldQuantity);
+          // Typing keeps the finish shown, also when it stands in for one no longer offered.
+          setFinish(finish);
+          // A draft's first keystroke keeps the count it started from; a stand-in finish starts a new draft.
+          setDraftBase(expectedQuantity);
           setTypedQuantity(event.target.value);
         }}
         step={1}
@@ -162,6 +173,7 @@ export function WeeklyAddAdjustmentControls({
   onAdjusted,
   ownerName,
   ownerUserId,
+  pool,
   seasonId,
   weekNumber
 }: {
@@ -170,17 +182,23 @@ export function WeeklyAddAdjustmentControls({
   onAdjusted: (entry: CardPoolEntry) => void;
   ownerName: string;
   ownerUserId: string;
+  // The owner's pool; null while it loads.
+  pool: CardPoolEntry[] | null;
   seasonId: string;
   // The stored week: 1 is Pre-Week 1.
   weekNumber: number;
 }) {
-  const finishes = availableFinishes(card.finishes);
-  const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const listedFinishes = availableFinishes(card.finishes);
+  const finishes = [...listedFinishes, ...heldDroppedFinishes(card, pool, listedFinishes)];
+  const [chosenFinish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const finish = offeredFinish(chosenFinish, finishes);
   const [typedDelta, setTypedDelta] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
-  const quantityDelta = Number(typedDelta);
+  // A change typed for a finish no longer offered doesn't carry over to the one shown instead.
+  const delta = finish === chosenFinish ? typedDelta : "";
+  const quantityDelta = Number(delta);
 
   if (finishes.length === 0) {
     return null;
@@ -190,6 +208,10 @@ export function WeeklyAddAdjustmentControls({
     event.preventDefault();
     if (!Number.isInteger(quantityDelta) || quantityDelta === 0) {
       setLocalError("Quantity change must be a whole number other than 0.");
+      return;
+    }
+    if (!listedFinishes.includes(finish) && quantityDelta > 0) {
+      setLocalError(droppedFinishError(card, finish));
       return;
     }
 
@@ -227,16 +249,29 @@ export function WeeklyAddAdjustmentControls({
   return (
     <form className="psl-commissioner-pool-controls" onSubmit={handleAdjust}>
       {confirmElements}
-      <FinishField card={card} finish={finish} finishes={finishes} onChange={setFinish} />
+      <FinishField
+        card={card}
+        finish={finish}
+        finishes={finishes}
+        onChange={(nextFinish) => {
+          // A picked finish keeps the change shown, never one hidden with a finish no longer offered.
+          setTypedDelta(delta);
+          setFinish(nextFinish);
+        }}
+      />
 
       <input
         aria-label={`Quantity change for ${card.name}`}
         className="input is-small"
-        onChange={(event) => setTypedDelta(event.target.value)}
+        onChange={(event) => {
+          // Typing keeps the finish shown, also when it stands in for one no longer offered.
+          setFinish(finish);
+          setTypedDelta(event.target.value);
+        }}
         placeholder="Change"
         step={1}
         type="number"
-        value={typedDelta}
+        value={delta}
       />
 
       {localError ? <p className="help is-danger">{localError}</p> : null}
@@ -285,6 +320,26 @@ function availableFinishes(finishes: string[]): CardFinish[] {
   return finishes.filter((finish): finish is CardFinish =>
     finish === "etched" || finish === "foil" || finish === "nonfoil"
   );
+}
+
+// A finish a later card sync dropped from the printing while the owner still holds stored copies in it (#920).
+// Those copies can go down, never up; the server refuses adding any. An included basic land is never stored.
+function heldDroppedFinishes(card: CardSearchItem, pool: CardPoolEntry[] | null, listed: CardFinish[]): CardFinish[] {
+  return (pool ?? [])
+    .filter(
+      (entry) =>
+        entry.card.id === card.id && entry.quantity > 0 && !entry.includedBasicLand && !listed.includes(entry.finish)
+    )
+    .map((entry) => entry.finish);
+}
+
+// The chosen finish, or the first one offered once a reloaded pool no longer holds it.
+function offeredFinish(chosen: CardFinish, finishes: CardFinish[]): CardFinish {
+  return finishes.includes(chosen) ? chosen : (finishes[0] ?? chosen);
+}
+
+function droppedFinishError(card: CardSearchItem, finish: CardFinish): string {
+  return `${card.name} no longer comes in ${formatFinish(finish)}, so its copies can only go down.`;
 }
 
 function formatFinish(finish: CardFinish): string {
