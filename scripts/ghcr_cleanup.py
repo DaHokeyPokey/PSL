@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 DEFAULT_RETENTION_COUNT = 0
 _MAX_EXTRA_MANIFESTS = 1000
 _RUN_BUDGET_SECONDS = 5 * 60 * 60  # Leave time to report before the hosted runner's six-hour cutoff.
-_DEPLOYED_TAGS = ("beta", "latest")
+_DEPLOYED_TAGS = ("latest",)
 _CHANNEL_TAGS = ("nightly", *_DEPLOYED_TAGS)
 PACKAGE_OWNER = "dahokeypokey"
 PACKAGE_NAME = "psl"
@@ -1241,8 +1241,8 @@ def _authorized_deletion(args: argparse.Namespace, deployed_digests: frozenset[s
     if event_name == "workflow_dispatch":
         return os.environ.get("GHCR_DELETE_CONFIRMATION") == DELETE_CONFIRMATION
     if event_name == "schedule":
-        # Unattended deletion needs a deployed digest (current beta/latest or the protection
-        # file); otherwise stay report-only.
+        # Unattended deletion needs a deployed digest (current latest or the protection file);
+        # otherwise stay report-only.
         return _scheduled_deletion_enabled() and bool(deployed_digests)
     return False
 
@@ -1326,7 +1326,7 @@ def run(args: argparse.Namespace) -> int:
         and not deployed_digests
     ):
         print(
-            "SKIP     scheduled deletion  no beta or latest tag and no deployed digest configured;"
+            "SKIP     scheduled deletion  no latest tag and no deployed digest configured;"
             " running report-only"
         )
     for decision in initial.plan.decisions:

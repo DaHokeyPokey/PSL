@@ -292,7 +292,6 @@ def test_failed_diff_runs_full(
     ("event", "ref"),
     [
         ("push", "refs/heads/nightly"),
-        ("push", "refs/heads/beta"),
         ("push", "refs/heads/main"),
         ("push", "refs/heads/hotfix/x"),
         ("push", "refs/heads/Feature/x"),

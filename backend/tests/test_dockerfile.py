@@ -329,7 +329,7 @@ def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publis
     label_sync = _workflow_text("label-sync.yml")
     publication = _workflow_job(image, "docker-image")
 
-    # Each publishing branch owns one channel. Beta and nightly must not share a queue.
+    # Each publishing branch owns one channel. Nightly and main must not share a queue.
     assert (
         "    concurrency:\n"
         "      group: ghcr-${{ github.ref_name }}\n"
@@ -337,7 +337,7 @@ def test_workflow_concurrency_cancels_same_branch_runs_and_queues_channel_publis
     ) in publication
     assert image.count("concurrency:") == 1
     # Only feature and hotfix pushes share a per-ref group and cancel a superseded run. Every
-    # other run (each nightly, beta or main push, a rerun, a dispatch) gets its own group, so
+    # other run (each nightly or main push, a rerun, a dispatch) gets its own group, so
     # nothing cancels it: each of those commits keeps its own complete result.
     assert (
         "concurrency:\n"
@@ -360,7 +360,7 @@ def test_ci_validates_all_development_and_release_branch_pushes() -> None:
     workflow = _without_comment_lines(_workflow_text("ci.yml"))
     push = workflow.partition("  push:\n    branches:\n")[2].partition("\n\n")[0]
     branches = {line.strip().removeprefix("- ").strip("'\"") for line in push.splitlines()}
-    assert branches == {"feature/**", "hotfix/**", "nightly", "beta", "main"}
+    assert branches == {"feature/**", "hotfix/**", "nightly", "main"}
 
 
 def test_push_and_pull_request_ci_never_builds_starts_or_publishes_an_image() -> None:
@@ -502,13 +502,16 @@ def test_deploy_docs_define_channels_and_digest_rollback() -> None:
     docs = "\n".join((root_readme, software_docs, database_docs))
 
     for expected in (
-        "ghcr.io/dahokeypokey/psl:beta",
+        "ghcr.io/dahokeypokey/psl:nightly",
         "ghcr.io/dahokeypokey/psl:latest",
         "feature/*",
         "pull request",
         "immutable digest",
     ):
         assert expected in docs
+    # D-310: two channels, nightly and main. No beta branch or :beta image is left to deploy.
+    assert "psl:beta" not in docs
+    assert "`beta`" not in docs
 
 
 def test_ci_docs_name_the_manual_image_run_and_no_removed_job() -> None:
@@ -814,17 +817,18 @@ def test_image_run_starts_only_on_request_and_runs_the_suite_first() -> None:
     ("ref", "status"),
     [
         ("refs/heads/nightly", 0),
-        ("refs/heads/beta", 0),
         ("refs/heads/main", 0),
+        # D-310: beta is no longer a channel, so it is refused like any other branch.
+        ("refs/heads/beta", 1),
         ("refs/heads/feature/x", 1),
         ("refs/heads/Main", 1),
         ("refs/heads/nightly-old", 1),
         ("refs/tags/v1.0.0", 1),
     ],
 )
-def test_image_run_refuses_every_ref_but_the_three_channels(ref: str, status: int) -> None:
+def test_image_run_refuses_every_ref_but_the_two_channels(ref: str, status: int) -> None:
     job = _workflow_job(_workflow_text("image.yml"), "ref")
-    script = _step_script(job, "Refuse any branch but nightly, beta and main")
+    script = _step_script(job, "Refuse any branch but nightly and main")
     bash = shutil.which("bash")
     assert bash, "bash runs the ref guard in CI"
 
@@ -844,7 +848,6 @@ def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:
     tags = _workflow_step(checks, "Create image metadata").partition("          tags: |\n")[2]
     assert {line.strip() for line in tags.splitlines() if line.strip()} == {
         "type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}",
-        "type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}",
         "type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}",
     }
     assert "latest=false" in checks
@@ -910,8 +913,9 @@ NEWER_SHA = "2" * 40
     ("ref", "remote_tip", "succeeds", "output"),
     [
         pytest.param("refs/heads/nightly", TIP_SHA, True, "stale=false\n", id="current"),
-        pytest.param("refs/heads/beta", NEWER_SHA, True, "stale=true\n", id="stale"),
+        pytest.param("refs/heads/main", NEWER_SHA, True, "stale=true\n", id="stale"),
         pytest.param("refs/heads/feature/x", TIP_SHA, False, "", id="other-branch"),
+        pytest.param("refs/heads/beta", TIP_SHA, False, "", id="beta-is-no-channel"),
         pytest.param("refs/heads/Nightly", TIP_SHA, False, "", id="case-differs"),
         # A failed or empty lookup must stop the run, not read as "current" or "stale".
         pytest.param("refs/heads/nightly", "fail", False, "", id="lookup-fails"),
@@ -962,7 +966,7 @@ def test_a_stale_image_run_ends_green_with_a_notice_and_publishes_nothing(
     assert written == output
     assert ("::notice::" in result.stdout) == (output == "stale=true\n")
     if output == "stale=true\n":
-        assert "::notice::A newer commit is on beta; nothing was published." in result.stdout
+        assert "::notice::A newer commit is on main; nothing was published." in result.stdout
 
 
 CHECKED_ID = "sha256:" + "a" * 64
@@ -975,10 +979,11 @@ DIGESTS = f"ghcr.io/dahokeypokey/psl@{PUSHED_DIGEST}"
     [
         pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:nightly", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:nightly", True, id="nightly"),
-        pytest.param("refs/heads/beta", "ghcr.io/dahokeypokey/psl:beta", CHECKED_ID, CHECKED_ID, DIGESTS,
-                     "ghcr.io/dahokeypokey/psl:beta", True, id="beta"),
         pytest.param("refs/heads/main", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:latest", True, id="main"),
+        # D-310: beta is no longer a channel, so nothing is tagged or pushed for it.
+        pytest.param("refs/heads/beta", "ghcr.io/dahokeypokey/psl:beta", CHECKED_ID, CHECKED_ID, DIGESTS,
+                     None, False, id="beta-is-no-channel"),
         # A wrong or compromised checker output cannot move another channel or repository.
         pytest.param("refs/heads/nightly", "ghcr.io/dahokeypokey/psl:latest", CHECKED_ID, CHECKED_ID, DIGESTS,
                      "ghcr.io/dahokeypokey/psl:nightly", True, id="checker-claims-latest"),

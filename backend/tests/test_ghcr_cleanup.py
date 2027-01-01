@@ -73,27 +73,43 @@ def test_tagged_versions_are_always_retained() -> None:
     assert "tagged" in plan.decision_for(tagged.id).reason
 
 
-def test_current_beta_and_latest_digests_are_retained_even_when_untagged() -> None:
-    beta = version(1, 1, image_digest=digest("b"))
+def test_current_nightly_and_latest_digests_are_retained_even_when_untagged() -> None:
+    nightly = version(1, 1, image_digest=digest("n"))
     latest = version(2, 2, image_digest=digest("l"))
 
     plan = classify_versions(
-        [beta, latest],
+        [nightly, latest],
         retention_count=0,
-        current_tag_digests={beta.digest, latest.digest},
+        current_tag_digests={nightly.digest, latest.digest},
     )
 
-    assert plan.decision_for(beta.id).action is DecisionAction.KEEP
+    assert plan.decision_for(nightly.id).action is DecisionAction.KEEP
     assert plan.decision_for(latest.id).action is DecisionAction.KEEP
-    assert all("current" in plan.decision_for(item.id).reason for item in (beta, latest))
+    assert all("current" in plan.decision_for(item.id).reason for item in (nightly, latest))
+
+
+def test_leftover_beta_image_is_no_channel_and_is_kept_only_for_its_tag() -> None:
+    # D-310: beta is no channel. Its last image is not a current channel digest; the rule that
+    # keeps every tagged version still keeps it, like any other non-moving tag.
+    leftover = version(1, 1, tags=("beta",), image_digest=digest("b"))
+    latest = version(2, 2, tags=("latest",), image_digest=digest("l"))
+    resolution = resolve_current_tag_digests([leftover, latest])
+
+    plan = classify_versions(
+        [leftover, latest], retention_count=0, current_tag_digests=resolution.digests
+    )
+
+    assert resolution.digests == frozenset({latest.digest})
+    assert plan.decision_for(leftover.id).action is DecisionAction.KEEP
+    assert plan.decision_for(leftover.id).reason == "tagged: beta"
 
 
 def test_default_retention_keeps_channels_but_no_extra_history() -> None:
     channels = [
         version(index, index, tags=(tag,))
-        for index, tag in enumerate(("nightly", "beta", "latest"), start=1)
+        for index, tag in enumerate(("nightly", "latest"), start=1)
     ]
-    old = version(4, 4)
+    old = version(3, 3)
 
     plan = classify_versions([*channels, old])
 
@@ -123,12 +139,12 @@ def test_history_order_is_deterministic_when_created_at_ties() -> None:
 
 
 def test_package_metadata_fixture_resolves_moving_tags_by_digest() -> None:
-    beta = parse_package_version(
+    nightly = parse_package_version(
         {
             "id": 1,
-            "name": digest("b"),
+            "name": digest("n"),
             "created_at": "2026-01-01T00:00:00Z",
-            "metadata": {"container": {"tags": ["beta"]}},
+            "metadata": {"container": {"tags": ["nightly"]}},
         }
     )
     latest = parse_package_version(
@@ -140,11 +156,11 @@ def test_package_metadata_fixture_resolves_moving_tags_by_digest() -> None:
         }
     )
 
-    resolution = resolve_current_tag_digests([beta, latest])
+    resolution = resolve_current_tag_digests([nightly, latest])
 
     assert resolution.complete
-    assert resolution.digests == frozenset({beta.digest, latest.digest})
-    assert all(item.metadata_complete for item in (beta, latest))
+    assert resolution.digests == frozenset({nightly.digest, latest.digest})
+    assert all(item.metadata_complete for item in (nightly, latest))
 
 
 def test_package_metadata_without_tags_fails_safe() -> None:
@@ -200,7 +216,7 @@ def test_ambiguous_metadata_fails_safe() -> None:
     assert not plan.deletion_candidates
 
 
-@pytest.mark.parametrize("tag", ["nightly", "beta", "latest"])
+@pytest.mark.parametrize("tag", ["nightly", "latest"])
 def test_ambiguous_current_tag_resolution_blocks_deletion(tag: str) -> None:
     old = version(3, 3)
     versions = [version(1, 1, tags=(tag,)), version(2, 2, tags=(tag,)), old]
@@ -274,7 +290,7 @@ def test_conditional_inventory_rechecks_every_page_and_sees_new_tags() -> None:
         }
         for i in range(1, 102)
     ]
-    tagged = dict(items[-1], metadata={"container": {"tags": ["beta"]}})
+    tagged = dict(items[-1], metadata={"container": {"tags": ["nightly"]}})
     opener = Mock(
         side_effect=[
             package_response(items[:100], 'W/"page1"'),
@@ -290,7 +306,7 @@ def test_conditional_inventory_rechecks_every_page_and_sees_new_tags() -> None:
 
     assert len(before) == len(after) == 101
     assert before[:-1] == after[:-1]
-    assert before[-1].tags == () and after[-1].tags == ("beta",)
+    assert before[-1].tags == () and after[-1].tags == ("nightly",)
     assert [call.args[0].get_header("If-none-match") for call in opener.call_args_list] == [
         None, None, 'W/"page1"', '"page2"',
     ]
@@ -932,9 +948,10 @@ def scheduled_run_fakes(
     *,
     file_deployed: frozenset[str] = frozenset(),
     latest: str | None = None,
-    beta: str | None = None,
+    leftover_beta: str | None = None,
 ) -> None:
-    moving_tags = {"beta": beta, "latest": latest}
+    # The registry still answers the leftover :beta tag after D-310, but beta is no channel.
+    registry_tags = {"latest": latest, "beta": leftover_beta}
 
     def snapshot(*args: object) -> Snapshot:
         deployed = args[4]
@@ -942,9 +959,9 @@ def scheduled_run_fakes(
         return Snapshot(
             versions=versions,
             plan=classify_versions(versions, retention_count=0, deployed_digests=deployed),
-            # Match FakeRegistry, as the real snapshot resolves beta/latest from the registry;
+            # Match FakeRegistry, as the real snapshot resolves latest from the registry;
             # otherwise the per-delete guard reports "package state changed".
-            current_tag_digests=frozenset(item for item in moving_tags.values() if item),
+            current_tag_digests=frozenset({latest} if latest else ()),
             protected_digests=frozenset(),
             deployed_digests=deployed,
             related_digests=frozenset(),
@@ -974,7 +991,7 @@ def scheduled_run_fakes(
             pass
 
         def resolve_tag(self, tag: str) -> str | None:
-            return moving_tags.get(tag)
+            return registry_tags.get(tag)
 
     monkeypatch.setattr("scripts.ghcr_cleanup.GitHubPackagesClient", FakePackages)
     monkeypatch.setattr("scripts.ghcr_cleanup.GHCRRegistryClient", FakeRegistry)
@@ -1018,21 +1035,26 @@ def test_enabled_scheduled_run_without_deployed_digest_reports_why_it_is_dry_run
     assert deleted == []
     assert "execution mode: dry-run" in output
     assert "scheduled deletion enabled: true" in output
-    assert "no beta or latest tag and no deployed digest configured; running report-only" in output
+    assert "no latest tag and no deployed digest configured; running report-only" in output
 
 
-def test_enabled_scheduled_run_treats_current_beta_and_latest_as_deployed(
+def test_enabled_scheduled_run_treats_only_current_latest_as_deployed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # Production pulls :latest or :beta, so an empty protection file still lets the weekly run delete.
-    # The package list carries the tags too, as the real snapshot requires.
+    # Production pulls :latest, so an empty protection file still lets the weekly run delete.
+    # The package list carries the tags too, as the real snapshot requires. The leftover :beta
+    # image stays for its tag but is no longer a deployed digest (D-310).
     latest = version(1, 1, tags=("latest",), image_digest=digest("l"))
-    beta = version(2, 2, tags=("beta",), image_digest=digest("b"))
+    leftover = version(2, 2, tags=("beta",), image_digest=digest("b"))
     old = version(3, 3)
     deleted: list[int] = []
     scheduled_environment(monkeypatch, enabled="true")
     scheduled_run_fakes(
-        monkeypatch, (latest, beta, old), deleted, latest=latest.digest, beta=beta.digest
+        monkeypatch,
+        (latest, leftover, old),
+        deleted,
+        latest=latest.digest,
+        leftover_beta=leftover.digest,
     )
 
     result = run(cleanup_args())
@@ -1041,9 +1063,7 @@ def test_enabled_scheduled_run_treats_current_beta_and_latest_as_deployed(
     assert result == 0
     assert deleted == [old.id]
     assert "execution mode: destructive" in output
-    assert (
-        f"configured deployed digests: {' '.join(sorted((latest.digest, beta.digest)))}" in output
-    )
+    assert f"configured deployed digests: {latest.digest}\n" in output
 
 
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1644,9 +1664,9 @@ def test_scheduled_run_keeps_initial_nightly_and_its_oci_graph_when_tag_disappea
 def test_scheduled_run_with_empty_protection_file_deletes_behind_current_tags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The beta/latest digests found at start authorize every refresh, revalidation and guard.
+    # The latest digest found at start authorizes every refresh, revalidation and guard.
     packages, named = historical_closure_fixture(monkeypatch, [file_protection()])
-    for tag, name in (("latest", "newest"), ("beta", "deployed")):
+    for tag, name in (("latest", "newest"), ("nightly", "deployed")):
         item = named[name]
         replace_version(
             packages,
@@ -1904,7 +1924,7 @@ def test_ambiguous_version_between_deletions_stops_group(
     assert "ambiguous" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("tag", ["nightly", "beta", "latest"])
+@pytest.mark.parametrize("tag", ["nightly", "latest"])
 def test_member_gaining_a_channel_tag_between_deletions_is_kept(
     monkeypatch: pytest.MonkeyPatch, tag: str
 ) -> None:

@@ -1,6 +1,6 @@
 """The 30 Dec audit's Vault checks, on the dev clone's real data and always rolled back (#950).
 
-Run by hand before each `beta` promotion; see tests/devclone/conftest.py.
+Run by hand before each `main` promotion; see tests/devclone/conftest.py.
 """
 
 from __future__ import annotations

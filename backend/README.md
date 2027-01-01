@@ -63,7 +63,7 @@ Tests marked `integration` need a throwaway PostgreSQL database and an isolated 
 
 ### Dev clone real-data checks
 
-`tests/devclone/` (marker `devclone`) runs a few of the 30 Dec audit's checks on the dev clone's real data. Run them by hand before each `beta` promotion; CI never runs them, and a plain `pytest` run never collects them:
+`tests/devclone/` (marker `devclone`) runs a few of the 30 Dec audit's checks on the dev clone's real data. Run them by hand before each `main` promotion; CI never runs them, and a plain `pytest` run never collects them:
 
 ```powershell
 $env:PSL_DEVCLONE = "1"; uv run python -m pytest tests/devclone -m devclone; Remove-Item Env:PSL_DEVCLONE

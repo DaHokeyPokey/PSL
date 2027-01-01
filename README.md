@@ -187,9 +187,9 @@ To play a whole season in an afternoon against a throwaway database, see [Testin
 
 ### CI and quality gates
 
-Target feature pull requests at `nightly`, the default branch. Promote reviewed batches from `nightly` to `beta`, then from `beta` to `main`. Both promotions require owner approval. Start `hotfix/**` branches from `main` and sync approved fixes back through `beta` to `nightly`.
+Target feature pull requests at `nightly`, the default branch. Promote reviewed batches from `nightly` straight to `main`; each promotion requires owner approval. Start `hotfix/**` branches from `main` and merge approved fixes from `main` back into `nightly`.
 
-`ci.yml` validates pushes to those three permanent branches, `feature/**` and `hotfix/**`, plus manual runs. No push or pull request builds, starts or publishes an image.
+`ci.yml` validates pushes to those two permanent branches, `feature/**` and `hotfix/**`, plus manual runs. No push or pull request builds, starts or publishes an image.
 
 <details>
 <summary><strong>What CI checks</strong></summary>
@@ -207,10 +207,8 @@ Pull requests never publish. For a same-repository `feature/**` pull request int
 ```mermaid
 flowchart LR
     n["image.yml --ref nightly"]:::branch --> nightly["ghcr.io/dahokeypokey/psl:nightly<br/>integration"]:::image
-    b["image.yml --ref beta"]:::branch --> beta["ghcr.io/dahokeypokey/psl:beta<br/>release candidate"]:::image
     m["image.yml --ref main"]:::branch --> latest["ghcr.io/dahokeypokey/psl:latest<br/>stable release"]:::image
     nightly -.->|pin the digest| deploy["Deploy the pinned<br/>PSL_IMAGE=...@sha256:digest"]:::deploy
-    beta -.->|pin the digest| deploy
     latest -.->|pin the digest| deploy
 
     classDef branch fill:#57606a,stroke:#424a53,color:#ffffff
@@ -219,9 +217,9 @@ flowchart LR
     classDef deploy fill:#1a7f37,stroke:#116329,color:#ffffff
 ```
 
-- Only the manual image run (`image.yml`) builds and publishes an image, from `nightly`, `beta` or `main` in the canonical repository. Start it on request with `gh workflow run image.yml --ref nightly` (or `beta`, `main`); it refuses any other branch. Pushes never publish.
+- Only the manual image run (`image.yml`) builds and publishes an image, from `nightly` or `main` in the canonical repository. Start it on request with `gh workflow run image.yml --ref nightly` (or `main`); it refuses any other branch. Pushes never publish.
 - The run checks that commit with the full validation suite, builds the image once, checks that image (the Compose sequence with `migrate` and a ready `/readyz`, migrations inside the image, a PostgreSQL outage, the avatar volume and the production CSP), then pushes that same image. **Publishing does not deploy.** See the [controlled rollout checklist](docs/software/README.md#controlled-rollout).
-- Tags move: `nightly`, `beta` and `latest` are moving selectors, not rollback identifiers. Pin `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` to the immutable digest in the publication summary for both migration and web startup.
+- Tags move: `nightly` and `latest` are moving selectors, not rollback identifiers. Pin `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` to the immutable digest in the publication summary for both migration and web startup.
 - Before rollback, confirm schema compatibility and [protect the known-good digest](docs/software/README.md#ghcr-history-retention-and-cleanup) in `.github/ghcr-protection.json` on `main`.
 
 ### Deployment sequence
