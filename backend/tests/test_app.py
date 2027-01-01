@@ -1,11 +1,13 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Generator
 from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
 
 import pytest
+from alembic.script import ScriptDirectory
 from fastapi import Body, FastAPI, Request
 from fastapi.dependencies.models import Dependant
 from fastapi.responses import StreamingResponse
@@ -25,11 +27,32 @@ from app.modules.imports import routes as import_routes
 from tests.support.import_fakes import FakeImportRateLimiter
 from tests.support.season_api_fixtures import _verified_context
 
+_MIGRATIONS_DIR = Path(app_main.__file__).resolve().parent / "db" / "migrations"
+_MIGRATION_HEAD = ScriptDirectory(str(_MIGRATIONS_DIR)).get_current_head()
+
+
+class _FakeResult:
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+    def scalar_one_or_none(self) -> object:
+        return self.value
+
 
 class _FakeDatabaseSession:
-    def __init__(self, *, error: Exception | None = None, delay: float = 0.0) -> None:
+    def __init__(
+        self,
+        *,
+        error: Exception | None = None,
+        delay: float = 0.0,
+        revision: str | None = _MIGRATION_HEAD,
+        revision_error: Exception | None = None,
+    ) -> None:
         self.error = error
         self.delay = delay
+        # What the alembic_version query answers, or raises (a database never migrated).
+        self.revision = revision
+        self.revision_error = revision_error
         self.statements: list[object] = []
 
     async def __aenter__(self) -> _FakeDatabaseSession:
@@ -43,12 +66,17 @@ class _FakeDatabaseSession:
     ) -> None:
         return None
 
-    async def execute(self, statement: object) -> None:
+    async def execute(self, statement: object) -> _FakeResult:
         self.statements.append(statement)
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.error is not None:
             raise self.error
+        if "alembic_version" in str(statement):
+            if self.revision_error is not None:
+                raise self.revision_error
+            return _FakeResult(self.revision)
+        return _FakeResult(1)
 
 
 class _FakeSessionmaker:
@@ -88,8 +116,77 @@ def test_readyz_reports_database_ready(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
-    assert len(session.statements) == 1
-    assert str(session.statements[0]) == "SELECT 1"
+    assert [str(statement) for statement in session.statements] == [
+        "SELECT 1",
+        "SELECT version_num FROM alembic_version",
+    ]
+
+
+def test_readyz_is_not_ready_while_the_database_is_behind_the_code_and_recovers(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    session = _FakeDatabaseSession(revision="20261209_0046")
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+    client = TestClient(app_main.create_app())
+    caplog.set_level(logging.WARNING, logger="app.main")
+
+    first = client.get("/readyz")
+    second = client.get("/readyz")
+
+    assert (first.status_code, first.json()) == (503, {"status": "not_ready"})
+    assert (second.status_code, second.json()) == (503, {"status": "not_ready"})
+    # One warning naming both revisions, not one per health-check poll.
+    warnings = [record.getMessage() for record in caplog.records if record.name == "app.main"]
+    assert len(warnings) == 1
+    assert "20261209_0046" in warnings[0]
+    assert str(_MIGRATION_HEAD) in warnings[0]
+
+    session.revision = _MIGRATION_HEAD  # `alembic upgrade head` finished.
+    recovered = client.get("/readyz")
+
+    assert (recovered.status_code, recovered.json()) == (200, {"status": "ready"})
+
+
+@pytest.mark.parametrize("revision", ["20991231_9999", None], ids=["ahead", "empty_table"])
+def test_readyz_is_not_ready_when_the_database_is_ahead_or_has_no_revision(
+    monkeypatch: pytest.MonkeyPatch,
+    revision: str | None,
+) -> None:
+    session = _FakeDatabaseSession(revision=revision)
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready"}
+
+
+def test_readyz_is_not_ready_without_an_alembic_version_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session = _FakeDatabaseSession(
+        revision_error=RuntimeError('relation "alembic_version" does not exist'),
+    )
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 503
+    assert response.json() == {"status": "not_ready"}
+    assert "alembic_version" not in response.text
+
+
+def test_readyz_compares_with_the_newest_migration_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    newest = max(path.stem for path in (_MIGRATIONS_DIR / "versions").glob("*.py"))
+    newest_revision = "_".join(newest.split("_")[:2])  # 20261228_0047_weekly_add_... -> id
+    assert _MIGRATION_HEAD == newest_revision
+    session = _FakeDatabaseSession(revision=newest_revision)
+    monkeypatch.setattr(app_main, "get_sessionmaker", lambda: _FakeSessionmaker(session))
+
+    response = TestClient(app).get("/readyz")
+
+    assert response.status_code == 200
 
 
 def test_readyz_reports_database_failure_without_internal_details(

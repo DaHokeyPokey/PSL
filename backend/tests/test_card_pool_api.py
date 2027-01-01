@@ -3782,6 +3782,65 @@ def test_catch_up_lists_every_week_up_to_the_current_one_as_open(
     assert calls == {"_weekly_intake_allowance_for_owner": 3, "_load_owner_season_pool_total": 1}
 
 
+_AFTER_THE_PLAYOFFS = datetime(2026, 9, 20, 16, 0, tzinfo=UTC)
+
+
+def _ended_in_catch_up_world() -> SimpleNamespace:
+    """A _bye_world season that ended while still in catch-up: its cards are Vault copies."""
+    world = _bye_world()
+    world.db.session.execute(
+        update(Season).values(
+            status=SeasonStatus.COMPLETED, catch_up=True, catch_up_finished_at=None
+        )
+    )
+    world.db.session.commit()
+    return world
+
+
+def test_an_ended_season_in_catch_up_takes_no_weekly_add_save() -> None:
+    world = _ended_in_catch_up_world()
+
+    # Catch-up would keep Pre-Week 1 open, but the pool moved to the Vaults at the end (#919).
+    with pytest.raises(CardPoolValidationError) as exc_info:
+        asyncio.run(
+            card_pool_services.upsert_weekly_submission(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.players["a"],
+                week_number=1,
+                items=[
+                    {
+                        "card_printing_id": world.card.id,
+                        "finish": CardFinish.NONFOIL,
+                        "quantity": 1,
+                    }
+                ],
+                version=card_pool_services.weekly_submission_version({}),
+                now=_AFTER_THE_PLAYOFFS,
+            )
+        )
+
+    assert exc_info.value.code == "weekly_intake_window_closed"
+
+
+def test_an_ended_season_in_catch_up_lists_its_opened_weeks_as_locked() -> None:
+    world = _ended_in_catch_up_world()
+
+    allowance = asyncio.run(
+        get_weekly_intake_allowance(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["a"],
+            week_number=1,
+            now=_AFTER_THE_PLAYOFFS,
+        )
+    )
+
+    # Pre-Week 1, and A's weeks its round 1 result and round 2 bye opened (#919).
+    assert allowance.open_weeks == ()
+    assert [week.week_number for week in allowance.locked_weeks] == [1, 2, 3]
+
+
 def test_record_weekly_intake_rejects_season_card_cap_overage() -> None:
     actor = _user()
     set_record = _set_record()

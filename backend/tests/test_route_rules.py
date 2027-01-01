@@ -483,10 +483,7 @@ _INTAKE_CLOSED = Answer(422, "weekly_intake_window_closed")
 SEASON_ENDED: dict[str, Ended] = {
     "update_card_pool_entry": Ended(_POOL_ENDED, _POOL_ENDED),
     "change_card_pool_finish": Ended(_POOL_ENDED, _POOL_ENDED),
-    "upsert_weekly_submission": Ended(
-        _INTAKE_CLOSED,
-        fails("#919: a Weekly Add saves during catch-up", _INTAKE_CLOSED, today=_SAVED),
-    ),
+    "upsert_weekly_submission": Ended(_INTAKE_CLOSED, _INTAKE_CLOSED),
     "record_commissioner_weekly_adjustment": Ended(_POOL_ENDED, _POOL_ENDED),
     "reopen_weekly_add_week": Ended(_POOL_ENDED, _POOL_ENDED),
     "close_weekly_add_week": Ended(_POOL_ENDED, _POOL_ENDED),

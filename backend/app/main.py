@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -6,10 +7,11 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from alembic.script import ScriptDirectory
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
+from sqlalchemy import select, text
 from starlette.convertors import PathConvertor, register_url_convertor
 from starlette.staticfiles import PathLike
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -29,7 +31,10 @@ from app.modules.sandbox.middleware import SandboxClockMiddleware
 from app.modules.sandbox.routes import router as sandbox_router
 from app.modules.sandbox.services import sandbox_is_enabled
 
+logger = logging.getLogger(__name__)
+
 _DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+_MIGRATIONS_DIR = Path(__file__).resolve().parent / "db" / "migrations"
 _LOCAL_ENVIRONMENTS = frozenset({"local", "development", "test"})
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _DATABASE_READINESS_TIMEOUT_SECONDS = 1.0
@@ -207,6 +212,9 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     settings = get_settings()
     reject_unsafe_web_start_settings(settings)
     is_local_environment = settings.environment.strip().casefold() in _LOCAL_ENVIRONMENTS
+    # Read once at start-up: /readyz is not ready while the database is at another revision (#892).
+    migration_head = ScriptDirectory(str(_MIGRATIONS_DIR)).get_current_head()
+    warned_revisions: set[str | None] = set()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -323,11 +331,29 @@ def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
             async with asyncio.timeout(_DATABASE_READINESS_TIMEOUT_SECONDS):
                 async with get_sessionmaker()() as session:
                     await session.execute(select(1))
+                    # A database never migrated has no alembic_version table: this raises.
+                    database_revision = (
+                        await session.execute(text("SELECT version_num FROM alembic_version"))
+                    ).scalar_one_or_none()
         except Exception:
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"status": "not_ready"},
             )
+        if database_revision != migration_head:
+            # Behind or ahead alike (D-307). One warning per revision, not one per poll.
+            if database_revision not in warned_revisions:
+                warned_revisions.add(database_revision)
+                logger.warning(
+                    "Database migration revision %r is not this code's head %r; not ready.",
+                    database_revision,
+                    migration_head,
+                )
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"status": "not_ready"},
+            )
+        warned_revisions.clear()
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content={"status": "ready"},
