@@ -64,7 +64,7 @@ flowchart LR
 ```
 
 - **Season rules** on the season page show the set, dates, pack counts, deck minimum, copy limit and the commissioner's written rules.
-- **Weekly Add** opens as soon as a result is entered, without waiting for confirmation. Check the deadline in Weekly Add. If you agreed on a date but no time for your next match, add your cards before that date begins in New York. A bye week opens and locks with the week before it.
+- **Weekly Add** opens as soon as a result is entered, without waiting for confirmation. Check the deadline in Weekly Add. If you agreed on a date but no time for your next match, add your cards before that date begins in New York. A bye week usually opens and locks with the week before it. If your previous match was cancelled or you had no match that round, check Weekly Add for your bye pack and its deadline.
 - **Season decks** use only cards from your Season Pool. **Export to Profile** copies a season deck into your profile Decks.
 
 ## What you can do
