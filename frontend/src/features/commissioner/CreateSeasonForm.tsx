@@ -7,6 +7,7 @@ import {
   SeasonCreatePayload,
   SeasonDetail,
   type CreateSeasonDefaults,
+  type SeasonRulesState,
   createSeason,
   deleteSeasonDraft,
   loadAllCommissionerDraftSeasons,
@@ -18,9 +19,14 @@ import {
 } from "../../api/seasons";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { isSeasonSettingsStale, safeSeasonError } from "../seasons/seasonErrors";
+import {
+  isSeasonRulesStale,
+  isSeasonSettingsStale,
+  RULES_MATCH_SAVED_COPY,
+  safeSeasonError
+} from "../seasons/seasonErrors";
 import { numberField, SEASON_SETTING_DEFAULTS, seasonDateErrors } from "../seasons/seasonSettings";
-import { SeasonRulesEditor } from "./SeasonRulesEditor";
+import { SeasonRulesEditor, UseSavedRulesButton } from "./SeasonRulesEditor";
 import {
   CalendarFields,
   DeckAndPackFields,
@@ -176,6 +182,9 @@ export function CreateSeasonForm({
   const isFormDirty =
     JSON.stringify(form) !==
     JSON.stringify(activeDraft ? formFromSeason(activeDraft) : formWithCreateDefaults(createDefaults));
+  // "Yours match the saved copy" stops being true once the rules differ from the reloaded draft's (#969).
+  const shownError =
+    error === RULES_MATCH_SAVED_COPY && form.rulesText !== (activeDraft?.rulesText ?? "") ? null : error;
   const leaveWarning = useUnsavedChangesWarning(isFormDirty, "this form");
   const canPublishSeason =
     session.status === "authenticated" &&
@@ -291,20 +300,28 @@ export function CreateSeasonForm({
       savedDraftRef.current = createdSeason;
       return createdSeason;
     }
-    const savedSeason = await updateSeasonDraft(draftId, payload, savedDraftRef.current?.settingsVersion ?? null);
-    savedDraftRef.current = savedSeason;
-    // A saved draft's rules have their own endpoint, which keeps every version.
-    if (form.rulesText === (savedSeason.rulesText ?? "")) {
+    // The rules the editor started from: the settings answer can carry newer ones saved elsewhere, so the draft keeps
+    // these until this form saves or reloads its rules (#969).
+    const loaded = savedDraftRef.current;
+    const savedSeason = await updateSeasonDraft(draftId, payload, loaded?.settingsVersion ?? null);
+    savedDraftRef.current = loaded ? { ...savedSeason, ...rulesOf(loaded) } : savedSeason;
+    // A saved draft's rules have their own endpoint, which keeps every version. Rules not edited here are never sent:
+    // they would put an older copy back over one saved elsewhere.
+    if (form.rulesText === (savedSeason.rulesText ?? "") || form.rulesText === (loaded?.rulesText ?? "")) {
       return savedSeason;
     }
     try {
-      const withRules = { ...savedSeason, ...(await saveSeasonRules(draftId, form.rulesText)) };
+      const withRules = {
+        ...savedSeason,
+        ...(await saveSeasonRules(draftId, form.rulesText, loaded?.rulesVersion ?? null))
+      };
       // Before any publish, so a stale save after a failed one compares the editor with the rules now saved (#909).
       savedDraftRef.current = withRules;
       return withRules;
-    } catch {
+    } catch (caught) {
       setDrafts((current) => upsertDraft(current, savedSeason));
-      throw new RulesNotSavedError();
+      // Saved elsewhere since the form loaded them: the caller reloads the draft and keeps this text (#969).
+      throw isSeasonRulesStale(caught) ? caught : new RulesNotSavedError();
     }
   }
 
@@ -319,12 +336,15 @@ export function CreateSeasonForm({
     setError(null);
   }
 
-  // Saved elsewhere since the form loaded the draft (#909): the form shows the draft as it is now, so no old value goes
-  // back. False for any other refusal, or when the draft can't be loaded again.
+  // Saved elsewhere since the form loaded the draft (#909), or its rules (#969): the form shows the draft as it is now, so
+  // no old value goes back. False for any other refusal, or when the draft can't be loaded again.
   async function reopenStaleDraft(caught: unknown, draftId: string | null): Promise<boolean> {
-    if (!isSeasonSettingsStale(caught) || draftId === null) {
+    const rulesStale = isSeasonRulesStale(caught);
+    if (!(isSeasonSettingsStale(caught) || rulesStale) || draftId === null) {
       return false;
     }
+    // Read here, where both checks have narrowed the refusal.
+    const refusal = caught.userMessage;
     const reloaded = await loadSeason(draftId).catch(() => null);
     if (!reloaded) {
       return false;
@@ -352,26 +372,28 @@ export function CreateSeasonForm({
     editedFieldsRef.current.clear();
     openDraft(reloaded);
     if (keptRules === null) {
-      setError(caught.userMessage);
+      // A refused rules save was sent only for rules edited here, so the reload already holds them.
+      setError(rulesStale ? RULES_MATCH_SAVED_COPY : refusal);
       return true;
     }
     setForm((current) => ({ ...current, rulesText: keptRules }));
     setError(
-      savedRules === loadedRules ? (
-        caught.userMessage
+      // Unchanged saved rules mean only the settings were refused; a refused rules save always offers the saved ones,
+      // even when they were put back as this form loaded them.
+      !rulesStale && savedRules === loadedRules ? (
+        refusal
       ) : (
         <>
-          {caught.userMessage} The rules were changed there too; yours are still in the editor, not saved.{" "}
-          <button
-            className="button is-small"
+          {refusal}{" "}
+          {rulesStale
+            ? "Yours are still in the editor, not saved."
+            : "The rules were changed there too; yours are still in the editor, not saved."}{" "}
+          <UseSavedRulesButton
             onClick={() => {
               setForm((current) => ({ ...current, rulesText: savedRules }));
               setError(null);
             }}
-            type="button"
-          >
-            Use the saved rules
-          </button>
+          />
         </>
       )
     );
@@ -562,9 +584,9 @@ export function CreateSeasonForm({
         </section>
         <div className="psl-commissioner-create">
           <div className="box psl-season-panel">
-            {error ? (
+            {shownError ? (
               <p className="psl-match-inline is-error" role="alert">
-                {error}
+                {shownError}
               </p>
             ) : publishReadinessError ? (
               <p className="psl-match-inline is-error">{publishReadinessError}</p>
@@ -900,4 +922,9 @@ function validatePublishForm(form: CreateSeasonFormState, stored?: SeasonDetail)
 
 function upsertDraft(drafts: SeasonDetail[], savedSeason: SeasonDetail): SeasonDetail[] {
   return [savedSeason, ...drafts.filter((draft) => draft.id !== savedSeason.id)];
+}
+
+// A season's rules and the version they were read at (#969).
+function rulesOf({ rulesText, rulesUpdatedAt, rulesUpdatedByName, rulesVersion }: SeasonRulesState): SeasonRulesState {
+  return { rulesText, rulesUpdatedAt, rulesUpdatedByName, rulesVersion };
 }

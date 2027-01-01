@@ -4258,6 +4258,7 @@ def test_a_slow_invite_email_holds_up_no_other_season_write_in_postgres(
                     actor_user_id=draft.commissioner_id,
                     actor_is_admin=False,
                     rules_text="Bring sleeves.",
+                    rules_version="",  # the draft's first rules
                 )
 
         invite = asyncio.create_task(send_invite())
@@ -6613,8 +6614,10 @@ async def _save_rules(
     actor_user_id: UUID,
     rules_text: str,
     *,
+    rules_version: str,
     actor_is_admin: bool = False,
 ) -> season_services.SeasonRulesState | None:
+    """`rules_version` is "" before the season's first rules, then the id the last save returned."""
     async with sessionmaker() as session:
         return await season_services.save_season_rules(
             session,
@@ -6622,12 +6625,22 @@ async def _save_rules(
             actor_user_id=actor_user_id,
             actor_is_admin=actor_is_admin,
             rules_text=rules_text,
+            rules_version=rules_version,
         )
 
 
 async def _save_two_rules_versions(sessionmaker: Any, draft: SimpleNamespace) -> None:
+    rules_version = ""
     for rules_text in ("# Draft rules", "# Draft rules, take two"):
-        await _save_rules(sessionmaker, draft.season_id, draft.commissioner_id, rules_text)
+        saved = await _save_rules(
+            sessionmaker,
+            draft.season_id,
+            draft.commissioner_id,
+            rules_text,
+            rules_version=rules_version,
+        )
+        assert saved is not None
+        rules_version = str(saved.id)
 
 
 async def _generate_draft_schedule(sessionmaker: Any, draft: SimpleNamespace) -> None:
@@ -6772,7 +6785,9 @@ async def _read_notification_types_as_before_rules(engine: AsyncEngine) -> list[
 
 async def _seed_read_rules_notification(sessionmaker: Any) -> UUID:
     season = await _seed_draft_season(sessionmaker)
-    await _save_rules(sessionmaker, season.season_id, season.commissioner_id, "# Rules")
+    await _save_rules(
+        sessionmaker, season.season_id, season.commissioner_id, "# Rules", rules_version=""
+    )
     async with sessionmaker.begin() as session:
         notification: Notification = (
             await session.execute(
@@ -6850,8 +6865,10 @@ def test_a_rules_version_is_only_read_through_its_own_season_in_postgres(
     async def read_across_seasons() -> None:
         season_a = await _seed_draft_season(sessionmaker)
         season_b = await _seed_draft_season(sessionmaker)
-        await _save_rules(sessionmaker, season_a.season_id, season_a.commissioner_id, "# A rules")
-        await _save_rules(sessionmaker, season_b.season_id, season_b.commissioner_id, "# B rules")
+        for season, rules_text in ((season_a, "# A rules"), (season_b, "# B rules")):
+            await _save_rules(
+                sessionmaker, season.season_id, season.commissioner_id, rules_text, rules_version=""
+            )
         async with sessionmaker() as session:
             [version_b] = await season_services.list_season_rules_versions(
                 session,
@@ -6959,17 +6976,30 @@ def test_saving_season_rules_notifies_the_other_players_and_keeps_every_version_
             )
 
         first = await _save_rules(
-            sessionmaker, season.season_id, season.commissioner_id, "# Rules\n\n- One"
+            sessionmaker,
+            season.season_id,
+            season.commissioner_id,
+            "# Rules\n\n- One",
+            rules_version="",
         )
+        assert first is not None
+        # The repeat adds no version, so the second edit is made from the first one too.
         repeated = await _save_rules(
-            sessionmaker, season.season_id, season.commissioner_id, "# Rules\n\n- One"
+            sessionmaker,
+            season.season_id,
+            season.commissioner_id,
+            "# Rules\n\n- One",
+            rules_version=str(first.id),
         )
         notified_after_first = await _rules_notifications(sessionmaker, season.season_id)
         second = await _save_rules(
-            sessionmaker, season.season_id, season.commissioner_id, "# Rules\n\n- Two"
+            sessionmaker,
+            season.season_id,
+            season.commissioner_id,
+            "# Rules\n\n- Two",
+            rules_version=str(first.id),
         )
 
-        assert first is not None
         assert repeated == first
         assert {notification.user_id for notification in notified_after_first} == {
             season.member_id,
@@ -7022,6 +7052,56 @@ def test_saving_season_rules_notifies_the_other_players_and_keeps_every_version_
 
 
 @pytest.mark.usefixtures("postgres_engine")
+def test_two_rules_saves_from_one_version_at_once_keep_one_and_notify_once_in_postgres(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two editors opened the same rules and save at once (#969): the save that waits on the
+    other's season lock is refused as stale, so one version is kept and the players get one notice.
+    """
+    sessionmaker = db_session.get_sessionmaker()
+    pause = _pause_the_first_save(monkeypatch)
+
+    async def race() -> None:
+        draft = await _seed_draft_season(sessionmaker)
+
+        def rules_save(rules_text: str) -> SimpleNamespace:
+            async def save(session: AsyncSession) -> None:
+                await season_services.save_season_rules(
+                    session,
+                    season_id=draft.season_id,
+                    actor_user_id=draft.commissioner_id,
+                    actor_is_admin=False,
+                    rules_text=rules_text,
+                    rules_version="",  # both opened the draft before its first rules
+                )
+
+            return SimpleNamespace(season_id=draft.season_id, save=save)
+
+        results, waited = await _race_season_saves(
+            sessionmaker, rules_save("# From one tab"), rules_save("# From another"), pause
+        )
+
+        async with sessionmaker() as session:
+            stored = list(
+                await session.scalars(
+                    select(SeasonRulesVersion.rules_text).where(
+                        SeasonRulesVersion.season_id == draft.season_id
+                    )
+                )
+            )
+        notified = await _rules_notifications(sessionmaker, draft.season_id)
+        assert (
+            [getattr(result, "code", result) for result in results],
+            waited,
+            stored,
+            [notification.user_id for notification in notified],
+        ) == ([None, "season_rules_stale"], True, ["# From one tab"], [draft.member_id])
+
+    integration_loop.run_until_complete(race())
+
+
+@pytest.mark.usefixtures("postgres_engine")
 def test_rules_copy_sources_are_the_managed_seasons_with_rules_in_postgres(
     integration_loop: asyncio.AbstractEventLoop,
 ) -> None:
@@ -7054,11 +7134,22 @@ def test_rules_copy_sources_are_the_managed_seasons_with_rules_in_postgres(
                 user_id=commissioner_id,
             )
         await _add_player(sessionmaker, played_in.season_id, user_id=commissioner_id)
-        await _save_rules(sessionmaker, with_rules.season_id, commissioner_id, "# Copy me")
-        await _save_rules(sessionmaker, blank_rules.season_id, commissioner_id, "# Gone")
-        await _save_rules(sessionmaker, blank_rules.season_id, commissioner_id, " \n")
         await _save_rules(
-            sessionmaker, played_in.season_id, played_in.commissioner_id, "# Not theirs"
+            sessionmaker, with_rules.season_id, commissioner_id, "# Copy me", rules_version=""
+        )
+        gone = await _save_rules(
+            sessionmaker, blank_rules.season_id, commissioner_id, "# Gone", rules_version=""
+        )
+        assert gone is not None
+        await _save_rules(
+            sessionmaker, blank_rules.season_id, commissioner_id, " \n", rules_version=str(gone.id)
+        )
+        await _save_rules(
+            sessionmaker,
+            played_in.season_id,
+            played_in.commissioner_id,
+            "# Not theirs",
+            rules_version="",
         )
         versions_before = await _count_rows(
             sessionmaker, SeasonRulesVersion.season_id == with_rules.season_id
