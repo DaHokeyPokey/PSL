@@ -21,7 +21,11 @@ afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
   window.matchMedia = originalMatchMedia;
+  vi.useRealTimers();
 });
+
+// A start date within 11 months of today drops its year, so the tests that show Season 5's pin today (#985).
+const TODAY = new Date("2026-12-15T17:00:00Z");
 
 beforeEach(() => {
   vi.mocked(loadProfileUnreadBadge).mockReset().mockResolvedValue("");
@@ -470,6 +474,7 @@ describe("Profile Dashboard (#707)", () => {
     ],
     [{ state: "none", season_id: null, season_name: null }, "Not in a season right now"]
   ])("keeps the summary row without a current season", async (season, text) => {
+    vi.useFakeTimers({ now: TODAY, toFake: ["Date"] });
     globalThis.fetch = profileServer({ profile: profileBody({ current_season: season }) }).fetch as unknown as typeof fetch;
 
     await openedProfile();
@@ -901,6 +906,7 @@ describe("Profile after the mockup check (#707, round 1)", () => {
   });
 
   it("puts an upcoming season first in the picker and shows only its panel until a past season is picked", async () => {
+    vi.useFakeTimers({ now: TODAY, toFake: ["Date"] });
     const server = profileServer({ profile: profileBody({ current_season: upcoming }) });
     globalThis.fetch = server.fetch as unknown as typeof fetch;
     const user = userEvent.setup();
