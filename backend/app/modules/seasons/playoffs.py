@@ -1905,6 +1905,12 @@ async def finalize_playoff_bracket(
         season.playoffs_finalized_at = timestamp
         season.playoffs_finalized_by_user_id = actor_user_id
         season.status = SeasonStatus.COMPLETED
+        audit_metadata: dict[str, object] = {"champion_user_id": str(champion.user_id)}
+        # Finalizing ends catch-up as Finish catch-up does, so no ended season stays in it
+        # (D-309); this event records it. The invites expire below, joining open or not.
+        if season.in_catch_up:
+            season.catch_up_finished_at = timestamp
+            audit_metadata["catch_up_finished"] = True
         await _expire_pending_invites(db, season_id=season.id)
         await _notify_actor(
             db,
@@ -1926,7 +1932,7 @@ async def finalize_playoff_bracket(
             resource_id=bracket.id,
             season_id=season.id,
             request_id=request_id,
-            metadata={"champion_user_id": str(champion.user_id)},
+            metadata=audit_metadata,
         )
         await db.flush()
         await move_ended_season_cards_to_profile_vaults(

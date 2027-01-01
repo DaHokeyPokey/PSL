@@ -3171,8 +3171,11 @@ def test_a_playoff_milestone_notifies_the_actor_and_every_active_player_once(
     assert db.commit_count == 1
 
 
-def test_finalizing_the_playoffs_expires_the_seasons_pending_invites() -> None:
+@pytest.mark.parametrize("catch_up", [False, True], ids=["out-of-catch-up", "in-catch-up"])
+def test_finalizing_the_playoffs_expires_the_seasons_pending_invites(catch_up: bool) -> None:
     actor, season, _, db = _finalize_event()
+    # Catch-up holds joining open; finalizing ends the season and catch-up with it (D-309).
+    season.catch_up = catch_up
     invite = SeasonInvite(
         id=uuid.uuid4(),
         season_id=season.id,
@@ -3198,6 +3201,50 @@ def test_finalizing_the_playoffs_expires_the_seasons_pending_invites() -> None:
     # Kept as history in the finalize's own commit (#953).
     assert invite.status is SeasonInviteStatus.EXPIRED
     assert db.commit_count == 1
+
+
+_EARLIER_CATCH_UP_FINISH = datetime(2099, 8, 1, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("catch_up", "finished_at", "expected_finished_at", "audit_metadata"),
+    [
+        (True, None, datetime(2099, 9, 20, 12, 0, tzinfo=UTC), {"catch_up_finished": True}),
+        (False, None, None, {}),
+        (True, _EARLIER_CATCH_UP_FINISH, _EARLIER_CATCH_UP_FINISH, {}),
+    ],
+    ids=["in-catch-up", "never-in-catch-up", "catch-up-already-finished"],
+)
+def test_finalizing_the_playoffs_ends_catch_up_so_the_season_can_be_archived(
+    catch_up: bool,
+    finished_at: datetime | None,
+    expected_finished_at: datetime | None,
+    audit_metadata: dict[str, object],
+) -> None:
+    actor, season, _, db = _finalize_event()
+    season.catch_up = catch_up
+    season.catch_up_finished_at = finished_at
+
+    asyncio.run(
+        finalize_playoff_bracket(
+            db,
+            season_id=season.id,
+            actor_user_id=actor.id,
+            actor_global_roles=(),
+            now=datetime(2099, 9, 20, 12, 0, tzinfo=UTC),
+        )
+    )
+
+    # Finalizing ends catch-up as Finish catch-up does (D-309); a season out of it is unchanged.
+    assert season.catch_up_finished_at == expected_finished_at
+    # Archive waits only for this, then the playoff end date: no separate Finish catch-up.
+    assert season.in_catch_up is False
+    (audit,) = (item for item in db.added if isinstance(item, AuditLog))
+    # Finalize's own event records the end of catch-up; no separate season.catch_up_finish.
+    assert audit.action == "season.playoff_finalize"
+    assert {
+        key: value for key, value in audit.metadata_json.items() if key != "champion_user_id"
+    } == audit_metadata
 
 
 def reopen_blocked_by_result_activity() -> tuple[User, Season, FakePlayoffSession]:
