@@ -97,6 +97,8 @@
   --psl-text-strong: var(--text-primary);
   --psl-text-muted: var(--text-secondary);
   --psl-text-disabled: var(--text-disabled);
+  /* The mockups' .btn.dis text (#890). */
+  --psl-button-disabled-text: #a8957a;
   --psl-blue-soft: rgba(77, 143, 201, 0.18);
   --psl-green-soft: rgba(80, 125, 88, 0.18);
   --psl-red-soft: rgba(135, 59, 44, 0.2);
@@ -171,6 +173,8 @@
   --text-primary: #26170f;
   --text-secondary: #6f5133;
   --text-disabled: #91785f;
+  /* No mockup draws it: as far between the muted and disabled text as the dark theme's. */
+  --psl-button-disabled-text: #7e6246;
   --accent-gold: #8a6420;
   --accent-gold-hover: #704f18;
   --accent-red: #873b2c;
@@ -2031,15 +2035,15 @@ a.button:where(:hover, :focus-visible) {
   color: var(--danger-text);
 }
 
-/* One disabled look for every button in both themes (#685): muted text on the soft fill, 4.5:1 or better.
+/* One disabled look for every button in both themes (#685): the mockups' .btn.dis (#890), 4.5:1 or better.
    !important because variant fills outrank a plain .button rule (Bulma's .button.is-primary[disabled] keeps its gold).
    A link has no disabled state (#522), and a pager button at the end of its pages keeps focus, so both take this look from aria-disabled. */
 .button[disabled],
 .button:disabled,
 .button[aria-disabled="true"] {
-  border-color: var(--psl-border-soft) !important;
-  background: var(--psl-surface-soft) !important;
-  color: var(--psl-text-muted) !important;
+  border-color: var(--border-color) !important;
+  background: var(--surface-overlay) !important;
+  color: var(--psl-button-disabled-text) !important;
   box-shadow: none !important;
   cursor: default;
   opacity: 1 !important;

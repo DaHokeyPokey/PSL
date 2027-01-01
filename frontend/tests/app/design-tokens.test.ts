@@ -242,9 +242,17 @@ describe("design tokens (#699)", () => {
     }
     expect(declarations(body, "opacity")).toEqual(["1 !important"]);
 
+    // The mockups' .btn.dis (#890, D-272). No mockup draws a light theme: its text sits between the light muted and
+    // disabled text where the mockup's sits between the dark ones, and the fill is the light overlay.
+    const mockup: Record<string, { text: string; fill: string; border: string }> = {
+      dark: { text: "#a8957a", fill: "#2a201a", border: "rgba(201, 163, 95, 0.24)" },
+      light: { text: "#7e6246", fill: "#fffaf0", border: "rgba(90, 55, 28, 0.25)" }
+    };
     for (const [theme, variables] of themes()) {
       const text = resolveColor(declarations(body, "color")[0], variables);
       const fill = resolveColor(declarations(body, "background")[0], variables);
+      const border = resolveColor(declarations(body, "border-color")[0], variables);
+      expect({ text, fill, border }, `${theme} theme`).toEqual(mockup[theme]);
       expect(contrast(text, fill), `${theme} theme`).toBeGreaterThanOrEqual(4.5);
       expect(text, `${theme} theme`).not.toBe(resolveColor("var(--accent-gold)", variables));
       expect(fill, `${theme} theme`).not.toBe(resolveColor("var(--accent-gold)", variables));
@@ -253,7 +261,7 @@ describe("design tokens (#699)", () => {
 
   it("gives the import pager's button at either end that disabled look, and keeps it focusable (#685)", () => {
     const onPageChange = vi.fn();
-    const disabledFill = "var(--psl-surface-soft) !important";
+    const disabledFill = "var(--surface-overlay) !important";
     const { rerender } = render(createElement(RowPager, { onPageChange, page: 0, pageSize: 25, total: 60 }));
     const previous = screen.getByRole("button", { name: "Previous" });
     const next = screen.getByRole("button", { name: "Next" });
@@ -267,7 +275,7 @@ describe("design tokens (#699)", () => {
       // Hovered or not, it shows the disabled look and cursor.
       for (const states of [[], [":hover", ":focus-visible"]]) {
         expect(cascadedValue(stuck, "background", states)).toBe(disabledFill);
-        expect(cascadedValue(stuck, "color", states)).toBe("var(--psl-text-muted) !important");
+        expect(cascadedValue(stuck, "color", states)).toBe("var(--psl-button-disabled-text) !important");
       }
       expect(cascadedValue(stuck, "cursor")).toBe("default");
       expect(cascadedValue(moving, "background")).not.toBe(disabledFill);
