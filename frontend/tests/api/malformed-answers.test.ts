@@ -245,6 +245,7 @@ const readers: Reader[] = [
     () =>
       vault.updateCardPoolEntry({
         cardPrintingId: "card-1",
+        expectedQuantity: 0,
         finish: "nonfoil",
         ownerUserId: "user-1",
         seasonId: "season-1",

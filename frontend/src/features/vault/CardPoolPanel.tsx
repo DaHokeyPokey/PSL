@@ -11,7 +11,8 @@ export function SelectedSetQuantityControls({
   ownerUserId,
   pool,
   seasonId,
-  onSaved
+  onSaved,
+  onStale
 }: {
   card: CardSearchItem;
   ownerUserId?: string;
@@ -19,6 +20,8 @@ export function SelectedSetQuantityControls({
   pool: CardPoolEntry[] | null;
   seasonId: string;
   onSaved: () => void;
+  // Reloads the owner's pool after a save from a count that changed since it loaded (#970).
+  onStale: () => void;
 }) {
   const finishes = availableFinishes(card.finishes);
   const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
@@ -60,6 +63,7 @@ export function SelectedSetQuantityControls({
         try {
           const entry = await updateCardPoolEntry({
             cardPrintingId: card.id,
+            expectedQuantity: heldEntry?.quantity ?? 0,
             finish,
             ownerUserId,
             seasonId,
@@ -76,6 +80,13 @@ export function SelectedSetQuantityControls({
           if (caught instanceof ApiClientError && caught.code === "card_pool_player_edit_not_allowed") {
             setFinish(savedFinish);
             setTypedQuantity(null);
+            return null;
+          }
+          // Changed since the pool loaded (#970): the box shows the reloaded count, with why nothing saved.
+          if (caught instanceof ApiClientError && caught.code === "card_pool_entry_stale") {
+            setTypedQuantity(null);
+            setLocalError(caught.userMessage);
+            onStale();
             return null;
           }
           throw new Error(safeVaultError(caught, "We could not save this quantity."));

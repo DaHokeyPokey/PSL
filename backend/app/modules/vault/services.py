@@ -319,6 +319,15 @@ class WeeklySubmissionStaleError(CardPoolServiceError):
         )
 
 
+class CardPoolEntryStaleError(CardPoolServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="card_pool_entry_stale",
+            message="This card's quantity changed since you opened it. Check it and save again.",
+        )
+
+
 class CardPoolValidationError(CardPoolServiceError):
     def __init__(self, *, code: str, message: str) -> None:
         super().__init__(status_code=422, code=code, message=message)
@@ -1717,6 +1726,7 @@ async def update_card_pool_entry(
     card_printing_id: uuid.UUID,
     finish: CardFinish,
     quantity: int,
+    expected_quantity: int | None,
     request_id: str | None = None,
     now: datetime | None = None,
 ) -> CardPoolEntryResult:
@@ -1773,6 +1783,10 @@ async def update_card_pool_entry(
             finish=finish,
         )
         previous_quantity = 0 if entry is None else entry.quantity
+        # A page opened before a Weekly Add or another edit, or one that sends no count, would set
+        # the pool from an old view and move the wrong copies (#970).
+        if expected_quantity != previous_quantity:
+            raise CardPoolEntryStaleError()
         if quantity > previous_quantity:
             _ensure_card_in_play(card, set_record)
         elif quantity < previous_quantity:

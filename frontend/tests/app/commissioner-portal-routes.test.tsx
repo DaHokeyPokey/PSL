@@ -10085,8 +10085,8 @@ describe("Commissioner Manage Season", () => {
     expect(await screen.findByText("Quantity saved.")).toBeTruthy();
 
     expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([
-      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3 },
-      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3 }
+      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3, expected_quantity: 0 },
+      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 3, expected_quantity: 0 }
     ]);
   });
 
@@ -10141,7 +10141,7 @@ describe("Commissioner Manage Season", () => {
     await confirmStep(user, "Save quantity");
     expect(await screen.findByText("Quantity saved.")).toBeTruthy();
     expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([
-      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 2 }
+      { card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", quantity: 2, expected_quantity: 0 }
     ]);
     expect(quantityBox().value).toBe("2");
     // The reloaded pool gives each finish its new count.
@@ -10149,6 +10149,64 @@ describe("Commissioner Manage Season", () => {
     expect(quantityBox().value).toBe("3");
     await user.selectOptions(finishSelect(), "foil");
     await waitFor(() => expect(quantityBox().value).toBe("2"));
+  });
+
+  it("refuses a quantity set from a count that changed since the page loaded it, and shows the new count (#970)", async () => {
+    const stale = "This card's quantity changed since you opened it. Check it and save again.";
+    // A small server that refuses a save from any count but the stored one.
+    let stored = 2;
+    const fetchMock = manageFetchMock({
+      extra: (method, path, body) => {
+        if (method === "GET" && path.startsWith("/api/v1/seasons/season-1/card-pools/user-2?")) {
+          return cardPoolResponse([poolEntry(helpfulHunter, "nonfoil", stored)]);
+        }
+        if (method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries") {
+          const { expected_quantity: seen, quantity } = body as { expected_quantity: number; quantity: number };
+          if (seen !== stored) {
+            return jsonResponse({ error: { code: "card_pool_entry_stale", message: stale } }, { status: 409 });
+          }
+          stored = quantity;
+          return jsonResponse({ entry: poolEntry(helpfulHunter, "nonfoil", quantity) });
+        }
+        return undefined;
+      }
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const quantityBox = () => screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement;
+    async function setQuantity(quantity: string) {
+      await user.clear(quantityBox());
+      await user.type(quantityBox(), quantity);
+      await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+      await confirmStep(user, "Save quantity");
+    }
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await user.click(await screen.findByRole("button", { name: "Browse set" }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    await waitFor(() => expect(quantityBox().value).toBe("2"));
+    // The player's Weekly Add makes it 3; the page, meaning to take one off, sets 1.
+    stored = 3;
+    await setQuantity("1");
+
+    expect(await screen.findByText(stale)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(quantityBox().value).toBe("3"));
+    expect(screen.queryByText("Quantity saved.")).toBeNull();
+    expect(stored).toBe(3);
+
+    // Saved again from the reloaded count, it goes through.
+    await setQuantity("2");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+    expect(screen.queryByText(stale)).toBeNull();
+    const sent = { card_printing_id: "card-1", finish: "nonfoil", owner_user_id: "user-2" };
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([
+      { ...sent, quantity: 1, expected_quantity: 2 },
+      { ...sent, quantity: 2, expected_quantity: 3 }
+    ]);
+    expect(stored).toBe(2);
   });
 
   it("shows the server's reason when a pool rule refuses the quantity (#537, #539)", async () => {

@@ -2585,6 +2585,11 @@ export interface components {
              * Format: uuid
              */
             card_printing_id: string;
+            /**
+             * Expected Quantity
+             * @description The owner's copies of the printing in this finish as the page showed them, 0 for none; a save from any other count, or with none, is refused with 409 card_pool_entry_stale (#970).
+             */
+            expected_quantity?: number | null;
             /** @default nonfoil */
             finish: components["schemas"]["CardFinish"];
             /** Owner User Id */

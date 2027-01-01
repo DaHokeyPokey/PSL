@@ -269,12 +269,13 @@ describe("card pool API", () => {
     ]);
   });
 
-  it("updates the current user's card-pool quantity with card printing, finish, and quantity", async () => {
+  it("updates the current user's card-pool quantity with card printing, finish, quantity and the count it was shown", async () => {
     const fetchMock = vi.fn(async () => jsonResponse(cardPoolEntryEnvelope()));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const entry = await updateCardPoolEntry({
       cardPrintingId: "card-1",
+      expectedQuantity: 2,
       finish: "foil",
       seasonId: "season-1",
       quantity: 4
@@ -286,7 +287,8 @@ describe("card pool API", () => {
         body: JSON.stringify({
           card_printing_id: "card-1",
           finish: "foil",
-          quantity: 4
+          quantity: 4,
+          expected_quantity: 2
         }),
         credentials: "include",
         method: "PUT"
@@ -302,6 +304,7 @@ describe("card pool API", () => {
 
     await updateCardPoolEntry({
       cardPrintingId: "card-1",
+      expectedQuantity: 0,
       finish: "foil",
       ownerUserId: "user-2",
       seasonId: "season-1",
@@ -315,7 +318,8 @@ describe("card pool API", () => {
           card_printing_id: "card-1",
           finish: "foil",
           owner_user_id: "user-2",
-          quantity: 4
+          quantity: 4,
+          expected_quantity: 0
         }),
         credentials: "include",
         method: "PUT"

@@ -62,6 +62,7 @@ async def update_card_pool_entry(
             card_printing_id=payload.card_printing_id,
             finish=payload.finish,
             quantity=payload.quantity,
+            expected_quantity=payload.expected_quantity,
             request_id=request_context.request_id,
         )
     except card_pool_services.CardPoolServiceError as exc:
