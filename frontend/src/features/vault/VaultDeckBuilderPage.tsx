@@ -1480,7 +1480,7 @@ function useVaultWorkspace({
     setProfileVaultError(null);
   }
 
-  // Unlike createDeck, the deck list stays unloaded if it was: the wizard opens from the Vault pane before
+  // The deck list stays unloaded if it was, as after a create (#936): the wizard opens from the Vault pane before
   // the Decks pane ever loads, and that load merges this deck in by id. Other decks and their drafts stay as they are.
   function addImportedDeck(summary: ProfileDeckSummary) {
     setDecks((currentDecks) => [...currentDecks, profileVaultDeckFromSummary(summary)]);
@@ -1830,8 +1830,8 @@ function useVaultWorkspace({
               )
             )
       );
+      // The list stays as loaded as it was: one that failed loads on the next Decks open and keeps this deck (#936).
       setDecks((currentDecks) => [...currentDecks, nextDeck]);
-      setAreDecksLoaded(true);
       panes.viewChanged();
       setActiveDeckId(nextDeck.deckId);
       setDeckPaneView("workspace");
