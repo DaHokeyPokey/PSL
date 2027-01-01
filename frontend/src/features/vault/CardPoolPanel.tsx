@@ -27,6 +27,9 @@ export function SelectedSetQuantityControls({
   const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
   // What was typed; null shows the owner's current count for the finish (#548).
   const [typedQuantity, setTypedQuantity] = useState<string | null>(null);
+  // The count the typed draft started from, which its save says it saw (#970). A reload set off by another row never
+  // moves it under the draft; null with no draft.
+  const [draftBase, setDraftBase] = useState<number | null>(null);
   const [savedFinish, setSavedFinish] = useState(finish);
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -35,7 +38,10 @@ export function SelectedSetQuantityControls({
   const heldEntry = pool?.find(
     (entry) => entry.card.id === card.id && entry.finish === finish && !entry.includedBasicLand
   );
-  const quantity = typedQuantity ?? (pool ? String(heldEntry?.quantity ?? 0) : "");
+  const heldQuantity = heldEntry?.quantity ?? 0;
+  const quantity = typedQuantity ?? (pool ? String(heldQuantity) : "");
+  // Until the pool loads there is no count to start a draft from or send (#970).
+  const isLoading = pool === null;
 
   if (finishes.length === 0) {
     return null;
@@ -43,6 +49,9 @@ export function SelectedSetQuantityControls({
 
   function handleSaveQuantity(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isLoading) {
+      return;
+    }
     if (quantity === "") {
       setLocalError("Enter a quantity.");
       return;
@@ -54,6 +63,7 @@ export function SelectedSetQuantityControls({
     }
 
     setLocalError(null);
+    const expectedQuantity = draftBase ?? heldQuantity;
     // Saving confirms first; an error stays in the confirm step (#361).
     confirmAction({
       confirmLabel: "Save quantity",
@@ -63,14 +73,16 @@ export function SelectedSetQuantityControls({
         try {
           const entry = await updateCardPoolEntry({
             cardPrintingId: card.id,
-            expectedQuantity: heldEntry?.quantity ?? 0,
+            expectedQuantity,
             finish,
             ownerUserId,
             seasonId,
             quantity: parsedQuantity
           });
           setFinish(entry.finish);
+          // The saved count is what the next save from this box started from.
           setTypedQuantity(String(entry.quantity));
+          setDraftBase(entry.quantity);
           setSavedFinish(entry.finish);
           // The page says "Quantity saved." and reloads the owner's pool, which every box reads.
           onSaved();
@@ -80,11 +92,13 @@ export function SelectedSetQuantityControls({
           if (caught instanceof ApiClientError && caught.code === "card_pool_player_edit_not_allowed") {
             setFinish(savedFinish);
             setTypedQuantity(null);
+            setDraftBase(null);
             return null;
           }
           // Changed since the pool loaded (#970): the box shows the reloaded count, with why nothing saved.
           if (caught instanceof ApiClientError && caught.code === "card_pool_entry_stale") {
             setTypedQuantity(null);
+            setDraftBase(null);
             setLocalError(caught.userMessage);
             onStale();
             return null;
@@ -108,14 +122,20 @@ export function SelectedSetQuantityControls({
         onChange={(nextFinish) => {
           setFinish(nextFinish);
           setTypedQuantity(null);
+          setDraftBase(null);
         }}
       />
 
       <input
         aria-label={`Quantity for ${card.name}`}
         className="input is-small"
+        disabled={isLoading}
         min={0}
-        onChange={(event) => setTypedQuantity(event.target.value)}
+        onChange={(event) => {
+          // A draft's first keystroke keeps the count it started from.
+          setDraftBase((base) => base ?? heldQuantity);
+          setTypedQuantity(event.target.value);
+        }}
         step={1}
         type="number"
         value={quantity}
@@ -123,7 +143,12 @@ export function SelectedSetQuantityControls({
 
       {localError ? <p className="help is-danger">{localError}</p> : null}
 
-      <button aria-label={`Save ${card.name} quantity`} className="button is-small" disabled={isSaving} type="submit">
+      <button
+        aria-label={`Save ${card.name} quantity`}
+        className="button is-small"
+        disabled={isSaving || isLoading}
+        type="submit"
+      >
         {isSaving ? "Saving" : "Save"}
       </button>
     </form>
