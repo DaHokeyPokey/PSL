@@ -8951,17 +8951,18 @@ describe("Commissioner Manage Season", () => {
     oracle_text: "({T}: Add {W}.)"
   };
 
+  // A card's own finishes win: a card sync can list fewer (#920).
   function selectedSetCardsResponse(cards: Record<string, unknown>[] = [helpfulHunter]): Response {
     return jsonResponse({
       items: cards.map((card) => ({
+        finishes: ["nonfoil", "foil"],
         ...card,
         power: "1",
         toughness: "1",
         colors: ["W"],
         color_identity: ["W"],
         keywords: [],
-        layout: "normal",
-        finishes: ["nonfoil", "foil"]
+        layout: "normal"
       })),
       pagination: { limit: 25, offset: 0, has_more: false }
     });
@@ -10150,6 +10151,136 @@ describe("Commissioner Manage Season", () => {
     await user.selectOptions(finishSelect(), "foil");
     await waitFor(() => expect(quantityBox().value).toBe("2"));
   });
+
+  // #920: a card sync listed Helpful Hunter as non-foil only after Member's foil pick locked. A small server keeps
+  // Member's stored copies as saves and adjustments leave them; a row at 0 is deleted, as the server does.
+  function droppedFoilFetchMock(stored: Record<string, number>) {
+    const nonfoilOnly = { ...helpfulHunter, finishes: ["nonfoil"] };
+    const store = (finish: string, quantity: number) => {
+      if (quantity > 0) {
+        stored[finish] = quantity;
+      } else {
+        delete stored[finish];
+      }
+      return poolEntry(nonfoilOnly, finish, quantity);
+    };
+    return manageFetchMock({
+      extra: (method, path, body) => {
+        if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards") || path.startsWith("/api/v1/cards/search?")) {
+          return selectedSetCardsResponse([nonfoilOnly]);
+        }
+        if (method === "GET" && path.startsWith("/api/v1/seasons/season-1/card-pools/user-2?")) {
+          return cardPoolResponse(
+            Object.entries(stored).map(([finish, quantity]) => poolEntry(nonfoilOnly, finish, quantity))
+          );
+        }
+        if (method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries") {
+          const { finish, quantity } = body as { finish: string; quantity: number };
+          return jsonResponse({ entry: store(finish, quantity) });
+        }
+        if (method === "POST" && path === "/api/v1/seasons/season-1/card-pool/weekly-adjustments") {
+          const { finish, quantity_delta: delta } = body as { finish: string; quantity_delta: number };
+          return jsonResponse({ intake: { id: "intake-1" }, entry: store(finish, (stored[finish] ?? 0) + delta) });
+        }
+        return undefined;
+      }
+    });
+  }
+
+  type CorrectionView = "Correct the pool" | "Adjust a Weekly Add";
+
+  function finishChoices(): string[] {
+    const select = screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement;
+    return Array.from(select.options, (option) => option.value);
+  }
+
+  // Member's Helpful Hunter row in a Card pool corrections view, once Member's pool offers the held foil.
+  async function openDroppedFoil(user: ReturnType<typeof userEvent.setup>, view: CorrectionView) {
+    renderAt("/commissioner/seasons/season-1/manage");
+    await screen.findByRole("button", { name: "Browse set" });
+    await user.selectOptions(screen.getByLabelText("Season vault owner"), "user-2");
+    if (view === "Adjust a Weekly Add") {
+      const views = screen.getByRole("group", { name: "Card pool corrections view" });
+      await user.click(within(views).getByRole("button", { name: view }));
+    }
+    await user.click(screen.getByRole("button", { name: /^Browse sets?$/ }));
+    expect(await screen.findByText("Helpful Hunter")).toBeTruthy();
+    await waitFor(() => expect(finishChoices()).toEqual(["nonfoil", "foil"]));
+    await user.selectOptions(screen.getByLabelText("Finish for Helpful Hunter"), "foil");
+  }
+
+  // Sets Member's foil copies to 0, or takes one out of the week's Weekly Add.
+  async function lowerDroppedFoil(user: ReturnType<typeof userEvent.setup>, view: CorrectionView) {
+    if (view === "Correct the pool") {
+      await user.clear(screen.getByLabelText("Quantity for Helpful Hunter"));
+      await user.type(screen.getByLabelText("Quantity for Helpful Hunter"), "0");
+      await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+      await confirmStep(user, "Save quantity");
+      expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+      return;
+    }
+    await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "-1");
+    await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+  }
+
+  it.each([
+    ["Correct the pool", "PUT", "/card-pool/entries", { quantity: 0 }],
+    ["Adjust a Weekly Add", "POST", "/card-pool/weekly-adjustments", { quantity_delta: -1 }]
+  ] as const)("lets %s lower a held finish a card sync dropped (#920)", async (view, method, pathEnd, change) => {
+    const fetchMock = droppedFoilFetchMock({ foil: 1 });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openDroppedFoil(user, view);
+    if (view === "Correct the pool") {
+      // The box starts at the held copies.
+      expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("1");
+    }
+    await lowerDroppedFoil(user, view);
+
+    expect(requestBodies(fetchMock, method, pathEnd)).toEqual([
+      expect.objectContaining({ card_printing_id: "card-1", finish: "foil", owner_user_id: "user-2", ...change })
+    ]);
+  });
+
+  it.each([
+    ["Correct the pool", "Quantity for Helpful Hunter", "2", "Save Helpful Hunter quantity"],
+    ["Adjust a Weekly Add", "Quantity change for Helpful Hunter", "1", "Adjust Helpful Hunter"]
+  ] as const)("sends no increase of a held finish a card sync dropped in %s (#920)", async (view, box, typed, save) => {
+    const fetchMock = droppedFoilFetchMock({ foil: 1 });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openDroppedFoil(user, view);
+    await user.clear(screen.getByLabelText(box));
+    await user.type(screen.getByLabelText(box), typed);
+    await user.click(screen.getByRole("button", { name: save }));
+
+    expect(screen.getByText("Helpful Hunter no longer comes in Foil, so its copies can only go down.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(requestBodies(fetchMock, "PUT", "/card-pool/entries")).toEqual([]);
+    expect(requestBodies(fetchMock, "POST", "/card-pool/weekly-adjustments")).toEqual([]);
+  });
+
+  it.each(["Correct the pool", "Adjust a Weekly Add"] as const)(
+    "offers no foil once %s leaves none of a finish a card sync dropped (#920)",
+    async (view) => {
+      globalThis.fetch = droppedFoilFetchMock({ foil: 1, nonfoil: 2 }) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      await openDroppedFoil(user, view);
+      await lowerDroppedFoil(user, view);
+
+      await waitFor(() => expect(finishChoices()).toEqual(["nonfoil"]));
+      expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
+      if (view === "Correct the pool") {
+        // The box shows the non-foil copies, not the 0 just saved for foil.
+        expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("2");
+      }
+    }
+  );
 
   it("shows the server's reason when a pool rule refuses the quantity (#537, #539)", async () => {
     const openPick = "This card is in the player's open Weekly Add; change it there.";

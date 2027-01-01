@@ -896,6 +896,7 @@ function SelectedSetResults({
           onAdjusted={onWeeklyAddAdjusted}
           ownerName={weeklyAdd.ownerName}
           ownerUserId={ownerUserId}
+          pool={pool}
           seasonId={seasonId}
           weekNumber={weeklyAdd.weekNumber}
         />

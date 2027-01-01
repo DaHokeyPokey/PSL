@@ -20,8 +20,10 @@ export function SelectedSetQuantityControls({
   seasonId: string;
   onSaved: () => void;
 }) {
-  const finishes = availableFinishes(card.finishes);
-  const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const listedFinishes = availableFinishes(card.finishes);
+  const finishes = [...listedFinishes, ...heldDroppedFinishes(card, pool, listedFinishes)];
+  const [chosenFinish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const finish = offeredFinish(chosenFinish, finishes);
   // What was typed; null shows the owner's current count for the finish (#548).
   const [typedQuantity, setTypedQuantity] = useState<string | null>(null);
   const [savedFinish, setSavedFinish] = useState(finish);
@@ -32,7 +34,9 @@ export function SelectedSetQuantityControls({
   const heldEntry = pool?.find(
     (entry) => entry.card.id === card.id && entry.finish === finish && !entry.includedBasicLand
   );
-  const quantity = typedQuantity ?? (pool ? String(heldEntry?.quantity ?? 0) : "");
+  const heldQuantity = heldEntry?.quantity ?? 0;
+  // A count typed for a finish no longer offered doesn't carry over to the one shown instead.
+  const quantity = (finish === chosenFinish ? typedQuantity : null) ?? (pool ? String(heldQuantity) : "");
 
   if (finishes.length === 0) {
     return null;
@@ -47,6 +51,10 @@ export function SelectedSetQuantityControls({
     const parsedQuantity = Number(quantity);
     if (!Number.isInteger(parsedQuantity) || parsedQuantity < 0) {
       setLocalError("Quantity must be a whole number zero or greater.");
+      return;
+    }
+    if (!listedFinishes.includes(finish) && parsedQuantity > heldQuantity) {
+      setLocalError(droppedFinishError(card, finish));
       return;
     }
 
@@ -104,7 +112,11 @@ export function SelectedSetQuantityControls({
         aria-label={`Quantity for ${card.name}`}
         className="input is-small"
         min={0}
-        onChange={(event) => setTypedQuantity(event.target.value)}
+        onChange={(event) => {
+          // Typing keeps the finish shown, also when it stands in for one no longer offered.
+          setFinish(finish);
+          setTypedQuantity(event.target.value);
+        }}
         step={1}
         type="number"
         value={quantity}
@@ -126,6 +138,7 @@ export function WeeklyAddAdjustmentControls({
   onAdjusted,
   ownerName,
   ownerUserId,
+  pool,
   seasonId,
   weekNumber
 }: {
@@ -134,12 +147,16 @@ export function WeeklyAddAdjustmentControls({
   onAdjusted: (entry: CardPoolEntry) => void;
   ownerName: string;
   ownerUserId: string;
+  // The owner's pool; null while it loads.
+  pool: CardPoolEntry[] | null;
   seasonId: string;
   // The stored week: 1 is Pre-Week 1.
   weekNumber: number;
 }) {
-  const finishes = availableFinishes(card.finishes);
-  const [finish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const listedFinishes = availableFinishes(card.finishes);
+  const finishes = [...listedFinishes, ...heldDroppedFinishes(card, pool, listedFinishes)];
+  const [chosenFinish, setFinish] = useState<CardFinish>(finishes[0] ?? "nonfoil");
+  const finish = offeredFinish(chosenFinish, finishes);
   const [typedDelta, setTypedDelta] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -154,6 +171,10 @@ export function WeeklyAddAdjustmentControls({
     event.preventDefault();
     if (!Number.isInteger(quantityDelta) || quantityDelta === 0) {
       setLocalError("Quantity change must be a whole number other than 0.");
+      return;
+    }
+    if (!listedFinishes.includes(finish) && quantityDelta > 0) {
+      setLocalError(droppedFinishError(card, finish));
       return;
     }
 
@@ -249,6 +270,26 @@ function availableFinishes(finishes: string[]): CardFinish[] {
   return finishes.filter((finish): finish is CardFinish =>
     finish === "etched" || finish === "foil" || finish === "nonfoil"
   );
+}
+
+// A finish a later card sync dropped from the printing while the owner still holds stored copies in it (#920).
+// Those copies can go down, never up; the server refuses adding any. An included basic land is never stored.
+function heldDroppedFinishes(card: CardSearchItem, pool: CardPoolEntry[] | null, listed: CardFinish[]): CardFinish[] {
+  return (pool ?? [])
+    .filter(
+      (entry) =>
+        entry.card.id === card.id && entry.quantity > 0 && !entry.includedBasicLand && !listed.includes(entry.finish)
+    )
+    .map((entry) => entry.finish);
+}
+
+// The chosen finish, or the first one offered once a reloaded pool no longer holds it.
+function offeredFinish(chosen: CardFinish, finishes: CardFinish[]): CardFinish {
+  return finishes.includes(chosen) ? chosen : (finishes[0] ?? chosen);
+}
+
+function droppedFinishError(card: CardSearchItem, finish: CardFinish): string {
+  return `${card.name} no longer comes in ${formatFinish(finish)}, so its copies can only go down.`;
 }
 
 function formatFinish(finish: CardFinish): string {
