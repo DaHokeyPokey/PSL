@@ -10152,35 +10152,55 @@ describe("Commissioner Manage Season", () => {
     await waitFor(() => expect(quantityBox().value).toBe("2"));
   });
 
-  // #920: a card sync listed Helpful Hunter as non-foil only after Member's foil pick locked. A small server keeps
-  // Member's stored copies as saves and adjustments leave them; a row at 0 is deleted, as the server does.
-  function droppedFoilFetchMock(stored: Record<string, number>) {
+  // #920: a card sync listed Helpful Hunter as non-foil only after Member's foil pick locked; Savannah Lions is a
+  // second row. A small server keeps Member's stored copies ("card-1:foil") as saves and adjustments leave them; a row
+  // at 0 is deleted, as the server does. With failReload, every pool read after a write fails.
+  function droppedFoilFetchMock(stored: Record<string, number>, { failReload = false } = {}) {
     const nonfoilOnly = { ...helpfulHunter, finishes: ["nonfoil"] };
-    const store = (finish: string, quantity: number) => {
+    const savannahLions = { ...helpfulHunter, id: "card-3", name: "Savannah Lions", collector_number: "30" };
+    const cardOf = (cardId: string) => [nonfoilOnly, savannahLions].find((card) => card.id === cardId) ?? nonfoilOnly;
+    let hasWritten = false;
+    const store = (cardId: string, finish: string, quantity: number) => {
+      hasWritten = true;
       if (quantity > 0) {
-        stored[finish] = quantity;
+        stored[`${cardId}:${finish}`] = quantity;
       } else {
-        delete stored[finish];
+        delete stored[`${cardId}:${finish}`];
       }
-      return poolEntry(nonfoilOnly, finish, quantity);
+      return poolEntry(cardOf(cardId), finish, quantity);
     };
     return manageFetchMock({
       extra: (method, path, body) => {
         if (path.startsWith("/api/v1/seasons/season-1/selected-set/cards") || path.startsWith("/api/v1/cards/search?")) {
-          return selectedSetCardsResponse([nonfoilOnly]);
+          return selectedSetCardsResponse([nonfoilOnly, savannahLions]);
         }
         if (method === "GET" && path.startsWith("/api/v1/seasons/season-1/card-pools/user-2?")) {
+          if (failReload && hasWritten) {
+            return jsonResponse({ error: { code: "internal_error", message: "Internal error." } }, { status: 500 });
+          }
           return cardPoolResponse(
-            Object.entries(stored).map(([finish, quantity]) => poolEntry(nonfoilOnly, finish, quantity))
+            Object.entries(stored).map(([key, quantity]) => {
+              const [cardId, finish] = key.split(":");
+              return poolEntry(cardOf(cardId), finish, quantity);
+            })
           );
         }
         if (method === "PUT" && path === "/api/v1/seasons/season-1/card-pool/entries") {
-          const { finish, quantity } = body as { finish: string; quantity: number };
-          return jsonResponse({ entry: store(finish, quantity) });
+          const { card_printing_id: cardId, finish, quantity } = body as {
+            card_printing_id: string;
+            finish: string;
+            quantity: number;
+          };
+          return jsonResponse({ entry: store(cardId, finish, quantity) });
         }
         if (method === "POST" && path === "/api/v1/seasons/season-1/card-pool/weekly-adjustments") {
-          const { finish, quantity_delta: delta } = body as { finish: string; quantity_delta: number };
-          return jsonResponse({ intake: { id: "intake-1" }, entry: store(finish, (stored[finish] ?? 0) + delta) });
+          const { card_printing_id: cardId, finish, quantity_delta: delta } = body as {
+            card_printing_id: string;
+            finish: string;
+            quantity_delta: number;
+          };
+          const held = stored[`${cardId}:${finish}`] ?? 0;
+          return jsonResponse({ intake: { id: "intake-1" }, entry: store(cardId, finish, held + delta) });
         }
         return undefined;
       }
@@ -10229,7 +10249,7 @@ describe("Commissioner Manage Season", () => {
     ["Correct the pool", "PUT", "/card-pool/entries", { quantity: 0 }],
     ["Adjust a Weekly Add", "POST", "/card-pool/weekly-adjustments", { quantity_delta: -1 }]
   ] as const)("lets %s lower a held finish a card sync dropped (#920)", async (view, method, pathEnd, change) => {
-    const fetchMock = droppedFoilFetchMock({ foil: 1 });
+    const fetchMock = droppedFoilFetchMock({ "card-1:foil": 1 });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -10249,7 +10269,7 @@ describe("Commissioner Manage Season", () => {
     ["Correct the pool", "Quantity for Helpful Hunter", "2", "Save Helpful Hunter quantity"],
     ["Adjust a Weekly Add", "Quantity change for Helpful Hunter", "1", "Adjust Helpful Hunter"]
   ] as const)("sends no increase of a held finish a card sync dropped in %s (#920)", async (view, box, typed, save) => {
-    const fetchMock = droppedFoilFetchMock({ foil: 1 });
+    const fetchMock = droppedFoilFetchMock({ "card-1:foil": 1 });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
 
@@ -10267,7 +10287,7 @@ describe("Commissioner Manage Season", () => {
   it.each(["Correct the pool", "Adjust a Weekly Add"] as const)(
     "offers no foil once %s leaves none of a finish a card sync dropped (#920)",
     async (view) => {
-      globalThis.fetch = droppedFoilFetchMock({ foil: 1, nonfoil: 2 }) as unknown as typeof fetch;
+      globalThis.fetch = droppedFoilFetchMock({ "card-1:foil": 1, "card-1:nonfoil": 2 }) as unknown as typeof fetch;
       const user = userEvent.setup();
 
       await openDroppedFoil(user, view);
@@ -10281,6 +10301,48 @@ describe("Commissioner Manage Season", () => {
       }
     }
   );
+
+  it("drops an unsaved adjustment with its finish when another row's reload takes that finish away (#920)", async () => {
+    const stored: Record<string, number> = { "card-1:foil": 1 };
+    globalThis.fetch = droppedFoilFetchMock(stored) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    const changeBox = () => screen.getByLabelText("Quantity change for Helpful Hunter") as HTMLInputElement;
+    const adjustButton = () => screen.getByRole("button", { name: "Adjust Helpful Hunter" }) as HTMLButtonElement;
+
+    await openDroppedFoil(user, "Adjust a Weekly Add");
+    await user.type(changeBox(), "-1");
+    // Another session takes out the last foil copy; adjusting Savannah Lions reloads Member's whole pool.
+    delete stored["card-1:foil"];
+    await user.type(screen.getByLabelText("Quantity change for Savannah Lions"), "1");
+    await user.click(screen.getByRole("button", { name: "Adjust Savannah Lions" }));
+    await confirmStep(user, "Adjust");
+    expect(await screen.findByText("Weekly Add adjusted.")).toBeTruthy();
+
+    await waitFor(() => expect(finishChoices()).toEqual(["nonfoil"]));
+    // The -1 was typed for foil, so non-foil starts blank, and Adjust waits for a new change.
+    expect(changeBox().value).toBe("");
+    expect(adjustButton().disabled).toBe(true);
+    await user.type(changeBox(), "2");
+    expect(changeBox().value).toBe("2");
+    expect(adjustButton().disabled).toBe(false);
+  });
+
+  it("takes a dropped finish set to 0 out of the choices at once, even when the pool reload fails (#920)", async () => {
+    globalThis.fetch = droppedFoilFetchMock(
+      { "card-1:foil": 1, "card-1:nonfoil": 2 },
+      { failReload: true }
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    await openDroppedFoil(user, "Correct the pool");
+    await lowerDroppedFoil(user, "Correct the pool");
+    expect(await screen.findByText("This player's card pool couldn't be loaded.")).toBeTruthy();
+
+    // The save's answer took foil out of the cached pool, so no increase of it can be picked.
+    expect(finishChoices()).toEqual(["nonfoil"]);
+    expect((screen.getByLabelText("Finish for Helpful Hunter") as HTMLSelectElement).value).toBe("nonfoil");
+    expect((screen.getByLabelText("Quantity for Helpful Hunter") as HTMLInputElement).value).toBe("2");
+  });
 
   it("shows the server's reason when a pool rule refuses the quantity (#537, #539)", async () => {
     const openPick = "This card is in the player's open Weekly Add; change it there.";

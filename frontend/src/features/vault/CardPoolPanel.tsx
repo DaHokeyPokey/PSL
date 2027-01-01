@@ -18,7 +18,8 @@ export function SelectedSetQuantityControls({
   // The owner's pool; null while it loads.
   pool: CardPoolEntry[] | null;
   seasonId: string;
-  onSaved: () => void;
+  // The pool row the server answered with: the owner's new count for the printing and finish.
+  onSaved: (entry: CardPoolEntry) => void;
 }) {
   const listedFinishes = availableFinishes(card.finishes);
   const finishes = [...listedFinishes, ...heldDroppedFinishes(card, pool, listedFinishes)];
@@ -76,8 +77,8 @@ export function SelectedSetQuantityControls({
           setFinish(entry.finish);
           setTypedQuantity(String(entry.quantity));
           setSavedFinish(entry.finish);
-          // The page says "Quantity saved." and reloads the owner's pool, which every box reads.
-          onSaved();
+          // The page puts the new count in the owner's pool, says "Quantity saved." and reloads the pool.
+          onSaved(entry);
           return null;
         } catch (caught) {
           // A stale tab tried to edit the user's own pool: put the form back without an error.
@@ -161,7 +162,9 @@ export function WeeklyAddAdjustmentControls({
   const [localError, setLocalError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const { confirmAction, confirmElements } = useConfirmAction({ hasQuietCancel: true });
-  const quantityDelta = Number(typedDelta);
+  // A change typed for a finish no longer offered doesn't carry over to the one shown instead.
+  const delta = finish === chosenFinish ? typedDelta : "";
+  const quantityDelta = Number(delta);
 
   if (finishes.length === 0) {
     return null;
@@ -217,11 +220,15 @@ export function WeeklyAddAdjustmentControls({
       <input
         aria-label={`Quantity change for ${card.name}`}
         className="input is-small"
-        onChange={(event) => setTypedDelta(event.target.value)}
+        onChange={(event) => {
+          // Typing keeps the finish shown, also when it stands in for one no longer offered.
+          setFinish(finish);
+          setTypedDelta(event.target.value);
+        }}
         placeholder="Change"
         step={1}
         type="number"
-        value={typedDelta}
+        value={delta}
       />
 
       {localError ? <p className="help is-danger">{localError}</p> : null}
