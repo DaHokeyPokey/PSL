@@ -119,7 +119,7 @@ Before you start, load the target environment's own settings. `PSL_IMAGE` select
    docker compose exec PSL python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())"
    ```
 
-   `HTTP Error 503` means PostgreSQL isn't answering or the database is not at this image's migration head; the web service's log names both revisions.
+   On `HTTP Error 503`, read the web service's log (`docker compose logs PSL`). A warning `Database migration revision '…' is not this code's head '…'` names both revisions: the database is behind or ahead of this image. A 503 without that warning means PostgreSQL isn't answering or the database has never been migrated (no `alembic_version` table).
 
 `docker rm psl-migrate` runs only after migration (and optional bootstrap) succeeds. A failed migration leaves `psl-migrate` available for `docker logs psl-migrate`; remove it after capturing output and before retrying. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
 
@@ -133,59 +133,97 @@ All three tags move. Copy the immutable digest from the selected CI publication 
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
 ```
 
-With the production settings loaded, follow the [Beta Compose](#beta-compose) steps, so the migration comes from the same image as the web service. On PSL's Unraid server, follow [Unraid](#unraid) instead. In step 2, the four values must be the production database you intend to migrate. Keep bootstrap credentials in the deployment secret store. Do not pass them to the web service when bootstrap is not needed.
+With the production settings loaded, follow the [Beta Compose](#beta-compose) steps, so the migration comes from the same image as the web service. In Beta Compose step 2, the four values must be the production database you intend to migrate. On PSL's Unraid server, follow [Unraid](#unraid) instead; it has its own target check. Keep bootstrap credentials in the deployment secret store. Do not pass them to the web service when bootstrap is not needed.
 
 Protect the running digest in `deployed_digests` before its tag moves, and the known-good rollback digest in `protected_digests`. Cleanup reads `.github/ghcr-protection.json` from `main`, not the default branch. See [GHCR publication channels](../software/README.md#ghcr-publication-channels) and [GHCR history retention and cleanup](../software/README.md#ghcr-history-retention-and-cleanup).
 
 ### Unraid
 
-PSL's Unraid server runs the app as the single container `PSL_App`, with no Compose file. Run these from the Unraid terminal (bash), with `<image-digest>` the new image's digest:
+PSL's Unraid server runs the app as the single container `PSL_App`, with no Compose file. Run every step in one Unraid terminal (bash) session. Start by naming the new image's immutable digest, from the CI publication summary, and a helper for the one-off containers below:
+
+```bash
+PSL_NEW_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
+psl_one_off() {
+  docker run \
+    --network "$(docker inspect --format '{{.HostConfig.NetworkMode}}' PSL_App)" \
+    --env-file <(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' PSL_App | grep -E '^PSL_(DATABASE_URL|DATABASE_SCHEMA|AUDIT_CORRELATION_KEY)=') \
+    "$@"
+}
+```
+
+`psl_one_off` runs a container on `PSL_App`'s own network with only the settings the `migrate` service needs (`PSL_DATABASE_URL`, `PSL_DATABASE_SCHEMA`, `PSL_AUDIT_CORRELATION_KEY`), taken straight from `PSL_App` without printing them. `docker inspect` reads them from a stopped container too.
 
 1. Pull the new image:
 
-   ```text
-   docker pull ghcr.io/dahokeypokey/psl@sha256:<image-digest>
+   ```bash
+   docker pull "$PSL_NEW_IMAGE"
    ```
 
-2. Stop the app, so no image serves while the schema changes:
+2. Check the migration target, then record its current revision. The first command prints only the host, port, database name and schema the migration would use; the second prints the revision:
 
-   ```text
+   ```bash
+   psl_one_off --rm "$PSL_NEW_IMAGE" python -c "import os, urllib.parse; url = urllib.parse.urlsplit(os.environ['PSL_DATABASE_URL']); print(url.hostname, url.port, url.path.lstrip('/'), os.environ.get('PSL_DATABASE_SCHEMA', 'psl'))"
+   psl_one_off --rm "$PSL_NEW_IMAGE" uv run --no-sync alembic current
+   ```
+
+   Stop unless all four values are the production database. A non-production database can share a host with production, so compare the port and database name too. Write down the revision: [Unraid migration failure](#unraid-migration-failure) compares with it.
+
+3. Stop the app, so no image serves while the schema changes:
+
+   ```bash
    docker stop PSL_App
    ```
 
-3. Run the migration from the new image as a one-off container. It takes `PSL_App`'s own network and only the settings the `migrate` service needs (`PSL_DATABASE_URL`, `PSL_DATABASE_SCHEMA`, `PSL_AUDIT_CORRELATION_KEY`) straight from `PSL_App`, without printing them:
+4. Run the migration from the new image as a named one-off container. It is removed only when the migration succeeds:
 
    ```bash
-   docker run --rm \
-     --network "$(docker inspect --format '{{.HostConfig.NetworkMode}}' PSL_App)" \
-     --env-file <(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' PSL_App | grep -E '^PSL_(DATABASE_URL|DATABASE_SCHEMA|AUDIT_CORRELATION_KEY)=') \
-     ghcr.io/dahokeypokey/psl@sha256:<image-digest> \
-     uv run --no-sync alembic upgrade head
+   psl_one_off --name psl-migrate "$PSL_NEW_IMAGE" uv run --no-sync alembic upgrade head \
+     && docker rm psl-migrate
    ```
 
-   If it fails, stop here and follow [Migration failure recovery](#migration-failure-recovery). `PSL_App` still has its old image.
+   If it fails, stop here and follow [Unraid migration failure](#unraid-migration-failure). `PSL_App` stays stopped and still has its old image.
 
-4. Start `PSL_App` on the new image: in the Unraid Docker tab, **Force update** `PSL_App`, or **Edit** it, set the new digest, and **Apply**. Unraid recreates the container from the new image and starts it. Don't use `docker start PSL_App` here: that starts the old image again.
+5. Start `PSL_App` on exactly the image that migrated the database: in the Unraid Docker tab, **Edit** `PSL_App`, set **Repository** to `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` (the digest from step 1), and **Apply**. Unraid recreates the container from that image and starts it. Don't use **Force update** unless the template already names that exact digest: it keeps whatever image the template names, and a moving tag can resolve to another image. Don't use `docker start PSL_App` either: that starts the old image again.
 
-5. Check that `/readyz` says ready. This prints `{"status":"ready"}`; a refused connection right after the start means the app is still starting, so retry:
+6. Check that `PSL_App` runs the migrated image, then that `/readyz` says ready. The first command compares image IDs only; the second prints `{"status":"ready"}`, and a refused connection right after the start means the app is still starting, so retry:
 
-   ```text
+   ```bash
+   test "$(docker inspect --format '{{.Image}}' PSL_App)" = "$(docker image inspect --format '{{.Id}}' "$PSL_NEW_IMAGE")" \
+     && echo 'PSL_App runs the migrated image' \
+     || echo 'PSL_App runs another image: repeat step 5 with the exact digest'
    docker exec PSL_App python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())"
    ```
 
-   `HTTP Error 503` means PostgreSQL isn't answering or the database is not at this image's migration head; `docker logs PSL_App` names both revisions. Unraid's health status shows the same check, every 30 seconds.
+   On `HTTP Error 503`, read `docker logs PSL_App`. A warning `Database migration revision '…' is not this code's head '…'` names both revisions: the database is behind or ahead of this image. A 503 without that warning means PostgreSQL isn't answering or the database has never been migrated (no `alembic_version` table). Unraid's health status shows the same check, every 30 seconds.
 
-**Quick path.** Update `PSL_App` in the Docker tab first, then run the migration inside it at once:
+**Quick path.** Point `PSL_App` at the new digest first (step 5), then run the migration inside it at once:
 
-```text
+```bash
 docker exec PSL_App uv run --no-sync alembic upgrade head
 ```
 
-Until it finishes, the new image serves on the old schema: pages that read new tables or columns fail, and `/readyz` answers 503 `not_ready`, so Unraid shows `PSL_App` unhealthy (Docker doesn't restart it for that). It turns ready by itself once the migration finishes; then run the check in step 5.
+Until it finishes, the new image serves on the old schema: pages that read new tables or columns fail, and `/readyz` answers 503 `not_ready`, so Unraid shows `PSL_App` unhealthy (Docker doesn't restart it for that). It turns ready by itself once the migration finishes; then run the checks in step 6.
+
+#### Unraid migration failure
+
+1. Keep `PSL_App` stopped. Capture the failed output while the named container remains:
+
+   ```bash
+   docker logs psl-migrate
+   ```
+
+2. Check the revision, in the same one-off form as step 2:
+
+   ```bash
+   psl_one_off --rm "$PSL_NEW_IMAGE" uv run --no-sync alembic current
+   ```
+
+3. If it shows the revision you recorded in step 2, the failed migration rolled back. Remove the failed container (`docker rm psl-migrate`). Then either start the old image again with `docker start PSL_App` (the container still has its old image), or fix the image and rerun from step 4.
+4. If it shows anything else, or fails, keep `PSL_App` stopped: no image may serve until the revision and schema are known. Follow [Migration failure recovery](#migration-failure-recovery) from step 3 (a verified backup before repair, then forward repair or a backup restore with explicit operator approval), and remove `psl-migrate` once its output is captured.
 
 ### Migration failure recovery
 
-1. Do not run `docker compose up -d PSL` after migration failure. Existing web revision stays untouched when migration runs before rollout: the stopped web container keeps its old image. Start it again (`docker compose start PSL`, or `docker start PSL_App` on Unraid) only once `alembic current` shows the revision it had before, that is, the failed migration rolled back.
+1. Do not run `docker compose up -d PSL` after migration failure. Existing web revision stays untouched when migration runs before rollout: the stopped web container keeps its old image. Start it again (`docker compose start PSL`) only once `alembic current` shows the revision it had before, that is, the failed migration rolled back. On Unraid, follow [Unraid migration failure](#unraid-migration-failure).
 2. Capture failed migration output while the named container remains (`docker logs psl-migrate`) and inspect database state (`uv run alembic current` and `uv run alembic history`).
 3. Take or verify a database backup before repair. Remove the failed container with `docker rm -f psl-migrate`, fix migration or image, then rerun the one-shot migration service.
 4. Do not blindly run `alembic downgrade` or restore production data. Use a migration-specific recovery plan and explicit operator approval; restore a verified backup when forward repair is unsafe.
