@@ -1,10 +1,9 @@
 import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 
 import { deleteDecks, loginAs, users } from "./helpers";
-import { knownFailure } from "./knownFailure";
 
-// #935: adding a card to a deck needs a mouse drag. Once fixed, the selection bar has Add to <deck name>, which works by
-// keyboard and touch.
+// #935: adding a card to a deck needed a mouse drag. The selection bar's Add to <deck name> adds it by keyboard and
+// touch.
 
 // The panes are named for the module they show (#682), so their ids find them whatever they show.
 function panes(page: Page) {
@@ -29,7 +28,7 @@ test("builds a deck with only the keyboard", async ({ page }) => {
   const deckName = `${deckPrefix}${Date.now()}`;
   // By username: the session player's email spends its budget elsewhere (#980).
   await loginAs(page, { email: users.sessionPlayer.username, username: users.sessionPlayer.username });
-  // A failed run, the mark's own "fixed" included, still removes the deck.
+  // A failed run still removes the deck.
   try {
     await page.goto("/vault");
     const { left, right } = panes(page);
@@ -70,12 +69,10 @@ test("builds a deck with only the keyboard", async ({ page }) => {
       }
       await page.keyboard.press("Shift+Tab");
     }
-    await knownFailure("#935", /^#935: Shift\+Tab from the selected card reaches Add to /, async () => {
-      await expect(addButton, `#935: Shift+Tab from the selected card reaches Add to ${deckName}`).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(deck.getByRole("article", { name: cardName }), "the deck lists the card").toBeVisible();
-      await expect(page.getByRole("button", { name: "Save Deck" }), "Save Deck turns on").toBeEnabled();
-    });
+    await expect(addButton, `Shift+Tab from the selected card reaches Add to ${deckName}`).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(deck.getByRole("article", { name: cardName }), "the deck lists the card").toBeVisible();
+    await expect(page.getByRole("button", { name: "Save Deck" }), "Save Deck turns on").toBeEnabled();
   } finally {
     await deleteDecks(page, [deckPrefix]);
   }
@@ -89,7 +86,7 @@ test("builds a deck with touch on a phone", async ({ baseURL, browser }) => {
   try {
     const page = await context.newPage();
     await loginAs(page, users.secondPlayer);
-    // A failed run, the mark's own "fixed" included, still removes the deck.
+    // A failed run still removes the deck.
     try {
       await page.goto("/vault");
       const { left, right } = panes(page);
@@ -115,13 +112,11 @@ test("builds a deck with touch on a phone", async ({ baseURL, browser }) => {
       await expect(selection).toBeVisible();
 
       const addButton = selection.getByRole("button", { name: `Add to ${deckName}` });
-      await knownFailure("#935", /^#935: the selection bar has Add to /, async () => {
-        await expect(addButton, `#935: the selection bar has Add to ${deckName}`).toBeVisible();
-        await addButton.tap();
-        await page.getByRole("button", { name: "Decks workspace" }).tap();
-        await expect(deck.getByRole("article", { name: cardName }), "the deck lists the card").toBeVisible();
-        await expect(page.getByRole("button", { name: "Save Deck" }), "Save Deck turns on").toBeEnabled();
-      });
+      await expect(addButton, `the selection bar has Add to ${deckName}`).toBeVisible();
+      await addButton.tap();
+      await page.getByRole("button", { name: "Decks workspace" }).tap();
+      await expect(deck.getByRole("article", { name: cardName }), "the deck lists the card").toBeVisible();
+      await expect(page.getByRole("button", { name: "Save Deck" }), "Save Deck turns on").toBeEnabled();
     } finally {
       await deleteDecks(page, [deckPrefix]);
     }

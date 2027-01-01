@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { confirmStep, findStepDialog } from "../confirmStep";
 
@@ -22,9 +22,29 @@ import {
   workspacePane,
   paneShowing,
   deckCount,
+  jsonResponse,
+  openDeckFromHome,
+  profileDeckDetailEnvelope,
+  profileDeckEnvelope,
+  profileDeckListEnvelope,
   requestUrl,
   resultsCount,
 } from "./vault-test-support";
+
+// The saved profile deck Deck 1, whose detail read answers as `detail` says.
+function deckOneFetch(detail: () => Promise<Response>) {
+  const baseFetch = vaultRouteFetch();
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = requestUrl(input).pathname;
+    if ((init?.method ?? "GET") === "GET" && path.endsWith("/profile/me/decks")) {
+      return jsonResponse(profileDeckListEnvelope([(profileDeckEnvelope() as { deck: unknown }).deck]));
+    }
+    if ((init?.method ?? "GET") === "GET" && path.endsWith("/profile/me/decks/deck-1")) {
+      return detail();
+    }
+    return baseFetch(input, init);
+  });
+}
 
 describe("Vault selection and quantities", () => {
   it("shows card selection controls after checking a tile and scopes bulk selection by pane", async () => {
@@ -602,5 +622,142 @@ describe("Adding selected cards without a drag (#935)", () => {
     expect(normalizedAppStyles).toContain(
       ".psl-vault-selection-add {\n  max-width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}"
     );
+  }, 20000);
+
+  // A deck opened from the library shows before its cards load. A drop waits for them, but a phone hides the deck, so
+  // an Add refuses until they have, in the page toast, and keeps the selection and its copies.
+  it("refuses Add while the open deck's cards load, with the deck pane hidden, then adds them once, once loaded", async () => {
+    let answerDetail: () => void = () => undefined;
+    globalThis.fetch = deckOneFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerDetail = () => resolve(jsonResponse(profileDeckDetailEnvelope({ name: "Deck 1" })));
+        })
+    ) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    const paneSwitcher = await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    expect(await within(deckPanel).findByText("Loading deck.")).toBeTruthy();
+    await user.click(within(paneSwitcher).getByRole("button", { name: "Card search workspace" }));
+    expect(workspacePane("right").className).not.toContain("psl-vault-mobile-pane-active");
+
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    await user.click(
+      within(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    fireEvent.click(
+      within(getNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("button", { name: "Add one Lightning Bolt" })
+    );
+    const addToDeck = () =>
+      within(within(searchPanel).getByRole("group", { name: "Selection" })).getByRole("button", { name: "Add to Deck 1" });
+    await user.click(addToDeck());
+
+    const refusal = await screen.findByText("Deck 1 is still loading. Try again in a moment.");
+    expect(refusal.closest('[role="status"]')).toBeTruthy();
+    expect(workspacePane("left").contains(refusal) || workspacePane("right").contains(refusal)).toBe(false);
+    expect(screen.queryByText(/^Added /)).toBeNull();
+    expect(
+      within(getNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 selected Lightning Bolt cards")
+    ).toBeTruthy();
+
+    await act(async () => answerDetail());
+    expect(await within(deckPanel).findByText("Empty deck")).toBeTruthy();
+    await user.click(addToDeck());
+    expect(await screen.findByText("Added 2 cards to Deck 1.")).toBeTruthy();
+    // One insertion: the refused Add queued nothing for the load to add.
+    expect(
+      within(await findNamedCardTile(deckPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 cards in Lightning Bolt stack")
+    ).toBeTruthy();
+  }, 20000);
+
+  it("refuses Add to a deck whose cards failed to load with the deck's own error, and asks for it again as a drop does", async () => {
+    let detailReads = 0;
+    globalThis.fetch = deckOneFetch(async () => {
+      detailReads += 1;
+      return detailReads === 1
+        ? jsonResponse({ error: { code: "server_error", message: "Deck unavailable." } }, { status: 500 })
+        : jsonResponse(profileDeckDetailEnvelope({ name: "Deck 1" }));
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await openDeckFromHome(user, "Deck 1");
+    await waitFor(() => expect(deckPanel.querySelector(".notification.is-warning")).toBeTruthy());
+    const loadError = deckPanel.querySelector(".notification.is-warning")?.textContent ?? "";
+    expect(loadError).not.toBe("");
+
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    await user.click(
+      within(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    const addToDeck = () =>
+      within(within(searchPanel).getByRole("group", { name: "Selection" })).getByRole("button", { name: "Add to Deck 1" });
+    await user.click(addToDeck());
+
+    // The page toast, outside both panes, says what the deck pane says.
+    const pageToastText = () =>
+      screen
+        .getAllByRole("status")
+        .find((status) => !workspacePane("left").contains(status) && !workspacePane("right").contains(status))
+        ?.textContent;
+    await waitFor(() => expect(pageToastText()).toBe(loadError));
+    expect(screen.queryByText(/^Added /)).toBeNull();
+    expect(within(searchPanel).getByRole("group", { name: "Selection" })).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+
+    // The refused Add asked for the deck again, so the next one finds it loaded and adds the card once.
+    await waitFor(() => expect(detailReads).toBe(2));
+    expect(await within(deckPanel).findByText("Empty deck")).toBeTruthy();
+    await user.click(addToDeck());
+    expect(await screen.findByText("Added 1 card to Deck 1.")).toBeTruthy();
+    expect(await within(deckPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(deckPanel).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
+  }, 20000);
+
+  // A profile deck may be named Vault: its Add then says "deck:", so it and Add to Vault keep their own names (R3).
+  it("names Add to a deck called Vault apart from Add to Vault, and each adds only to its own place", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Vault");
+    const selectBolt = async () => {
+      await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+      await user.click(
+        within(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+          name: "Select Lightning Bolt"
+        })
+      );
+      return within(searchPanel).getByRole("group", { name: "Selection" });
+    };
+
+    let selection = await selectBolt();
+    const deckButton = within(selection).getByRole("button", { name: "Add to deck: Vault" });
+    expect(deckButton.textContent).toBe("Add to deck: Vault");
+    expect(within(selection).getAllByRole("button", { name: "Add to Vault" })).toHaveLength(1);
+    await user.click(deckButton);
+    expect(await screen.findByText("Added 1 card to deck: Vault.")).toBeTruthy();
+    expect(await within(deckPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+
+    selection = await selectBolt();
+    await user.click(within(selection).getByRole("button", { name: "Add to Vault" }));
+    expect(await screen.findByText("Added 1 card to the Vault.")).toBeTruthy();
+    // The Vault opens in the Card Search pane with the one copy Add to Vault gave it, and the deck keeps its one.
+    const vaultPanel = await paneShowing(workspacePane("left"), "Vault");
+    const vaultBolt = await findNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD);
+    expect(within(vaultBolt).queryByLabelText("2 cards in Lightning Bolt stack")).toBeNull();
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(deckPanel).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
   }, 20000);
 });

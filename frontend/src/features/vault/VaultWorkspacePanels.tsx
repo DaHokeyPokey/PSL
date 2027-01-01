@@ -475,16 +475,21 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
       0
     );
     const deckTarget = otherPaneDeck(pane);
+    // A deck named Vault is "deck: Vault", so its Add and Add to Vault keep their own names, each its visible text.
+    const deckTargetLabel =
+      deckTarget && deckTarget.name.replace(/\s+/g, "").toLowerCase() === "vault"
+        ? `deck: ${deckTarget.name}`
+        : deckTarget?.name;
 
     // A refused Add keeps the selection; both outcomes show in the page's toast, since a phone hides the deck (#935).
-    function addSelectionToDeck(deckName: string, refusal: string | null) {
+    function addSelectionToDeck(deckLabel: string, refusal: string | null) {
       if (refusal) {
         notify(refusal, "warning");
         return;
       }
       const added = addSourceCardsToDeck(activeDeckIdOrFallback, selectedCardIds, module);
       if (added > 0) {
-        notify(`Added ${countLabel(added, "card")} to ${deckName}.`, "success");
+        notify(`Added ${countLabel(added, "card")} to ${deckLabel}.`, "success");
       }
     }
 
@@ -655,14 +660,14 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
               bulkAction={
                 <>
                   {/* Adds what a drop adds, with a tap or a key: a phone shows one pane, so never the deck (#935). */}
-                  {deckTarget ? (
+                  {deckTarget && deckTargetLabel ? (
                     <button
                       className="psl-vault-selection-link psl-vault-selection-add"
-                      onClick={() => addSelectionToDeck(deckTarget.name, deckTarget.refusal())}
-                      title={`Add to ${deckTarget.name}`}
+                      onClick={() => addSelectionToDeck(deckTargetLabel, deckTarget.refusal())}
+                      title={`Add to ${deckTargetLabel}`}
                       type="button"
                     >
-                      {`Add to ${deckTarget.name}`}
+                      {`Add to ${deckTargetLabel}`}
                     </button>
                   ) : null}
                   {isSearchModule ? (

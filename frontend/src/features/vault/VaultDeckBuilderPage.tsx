@@ -1790,6 +1790,21 @@ function useVaultWorkspace({
     return seasonDeckLockReason();
   }
 
+  // An Add button's refusal (#935): a drop's, and a deck whose cards haven't loaded. A drop on that deck waits for them,
+  // or drops them when the load fails, where a phone shows neither, so an Add refuses and says why. As such a drop
+  // does, it asks for the deck again unless a load is out, so a later Add finds it loaded.
+  function deckAddButtonRefusal(deck: VaultDeck): string | null {
+    const refusal = deckAddRefusal(deck);
+    if (refusal || deck.isLoaded !== false) {
+      return refusal;
+    }
+    const loadError = deckErrors.filter((error) => error.deckId === deck.deckId).at(-1)?.message;
+    if (deckDetailLoadOutRef.current[deck.deckId] !== (deckDetailRequestRef.current[deck.deckId] ?? 0)) {
+      void ensureDeckDetailLoaded(deck.deckId);
+    }
+    return loadError ?? `${deck.name} is still loading. Try again in a moment.`;
+  }
+
   function openCreateDeckDialog() {
     setDeckNameDraft("");
     setDeckSizeDraft(40);
@@ -3180,7 +3195,7 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     // The open deck while its cards show, for the other pane's Add button (#935): the deck a drop on it goes into.
     openDeck:
       deckPaneView === "workspace" && activeDeck
-        ? { name: activeDeck.name, refusal: () => deckAddRefusal(activeDeck) }
+        ? { name: activeDeck.name, refusal: () => deckAddButtonRefusal(activeDeck) }
         : null,
     paneShowsHomeSurface,
     pointerDragMovedTo,
