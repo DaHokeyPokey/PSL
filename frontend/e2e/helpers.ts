@@ -5,13 +5,23 @@ export type E2EUser = {
   username: string;
 };
 
+// The backend allows 10 sign-in attempts per account name in 15 minutes, and CI runs a failing test up to 3 times, so
+// each name signs in 3 times a run at most (#980). An account's email and username are two names with a count each
+// (D-060): a spec past its account's email budget signs in by username, as `{ email: user.username, ... }`.
+// psl_member_04 and _05 stay out: the season result journey needs a Week 1 pair no other spec signs in as.
 export const users = {
   admin: { email: "psl_admin@example.test", username: "psl_admin" },
   commissioner: {
     email: "psl_commissioner@example.test",
     username: "psl_commissioner",
   },
+  // seed_e2e.py gives this member the profile journey's title and removes the Vault journey's deck.
   member: { email: "psl_member_01@example.test", username: "psl_member_01" },
+  // The sign-in and sign-out journeys.
+  authMember: { email: "psl_member_06@example.test", username: "psl_member_06" },
+  // Journeys that write nothing to their own account: the member route checks, the workbook preview, and the page
+  // that watches the season result journey's players.
+  readOnlyMember: { email: "psl_member_07@example.test", username: "psl_member_07" },
   // Only the pasted-deck import journey signs in as this member, so no other spec sees its decks.
   deckImporter: { email: "psl_member_02@example.test", username: "psl_member_02" },
   // Only the CSV Vault import journey signs in as this member; seed_e2e.py resets its catalog Vault entries.
@@ -21,8 +31,7 @@ export const users = {
   // they end or a deck they make touches no other spec's account.
   sessionPlayer: { email: "psl_member_09@example.test", username: "psl_member_09" },
   secondPlayer: { email: "psl_member_10@example.test", username: "psl_member_10" },
-  // The tab-return journeys (#952) only read the season as this member. The backend allows 10 sign-in attempts per account
-  // name in 15 minutes, and the other specs already spend nine of psl_member_01's in a run.
+  // The tab-return journeys (#952) and the viewer windows only read the season as this member.
   seasonReader: { email: "psl_member_08@example.test", username: "psl_member_08" },
 } satisfies Record<string, E2EUser>;
 

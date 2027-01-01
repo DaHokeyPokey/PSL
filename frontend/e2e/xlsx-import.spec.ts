@@ -41,7 +41,7 @@ async function expectPreviewOf(dialog: Locator, shown: string[], hidden: string[
 }
 
 test("previews only the chosen worksheet of a multi-sheet workbook and closes without importing", async ({ page }) => {
-  await loginAs(page, users.member);
+  await loginAs(page, users.readOnlyMember);
   const before = await vaultAndDecks(page);
 
   const importRequests: Request[] = [];

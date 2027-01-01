@@ -52,7 +52,8 @@ test.describe("a session that ends with unsaved changes", () => {
 
   test("keeps a Create a Season form that wasn't saved through the sign-in step", async ({ page }) => {
     const draftName = "Issue 952 Unsaved Season";
-    await loginAs(page, users.commissioner);
+    // By username: the commissioner's email spends its budget elsewhere (#980).
+    await loginAs(page, { email: users.commissioner.username, username: users.commissioner.username });
     await page.goto("/commissioner/create-season");
     // Exact, by role: the Before you can publish list's "Go to Season name" button also holds the words (#688).
     const seasonName = page.getByRole("textbox", { name: "Season name", exact: true });

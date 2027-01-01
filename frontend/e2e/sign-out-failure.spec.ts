@@ -4,7 +4,7 @@ import { loginAs, users } from "./helpers";
 
 // The page says Signed out only once the server ended the session (#940).
 test("stays signed in when the server fails the sign-out, and signs out once it answers", async ({ page }) => {
-  await loginAs(page, users.sessionPlayer);
+  await loginAs(page, users.authMember);
   await page.route("**/api/v1/auth/logout", (route) =>
     route.fulfill({ status: 500, json: { error: { code: "internal_error", message: "Internal server error." } } })
   );

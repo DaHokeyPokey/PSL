@@ -192,7 +192,7 @@ test.describe("season journeys", () => {
     browser,
     page
   }) => {
-    await loginAs(page, users.member);
+    await loginAs(page, users.readOnlyMember);
     const seasonHref = await activeSeasonHref(page);
     const seasonPath = `/api/v1${seasonHref}`;
 

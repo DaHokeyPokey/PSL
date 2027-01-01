@@ -27,7 +27,8 @@ test("builds a deck with only the keyboard", async ({ page }) => {
   // Its own name each run, so a deck an earlier, failed run left can't be mistaken for this one.
   const deckPrefix = "Issue 952 Keyboard Deck ";
   const deckName = `${deckPrefix}${Date.now()}`;
-  await loginAs(page, users.sessionPlayer);
+  // By username: the session player's email spends its budget elsewhere (#980).
+  await loginAs(page, { email: users.sessionPlayer.username, username: users.sessionPlayer.username });
   // A failed run, the mark's own "fixed" included, still removes the deck.
   try {
     await page.goto("/vault");
