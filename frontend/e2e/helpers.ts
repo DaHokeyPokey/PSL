@@ -17,6 +17,13 @@ export const users = {
   // Only the CSV Vault import journey signs in as this member; seed_e2e.py resets its catalog Vault entries.
   vaultImporter: { email: "psl_member_03@example.test", username: "psl_member_03" },
   pending: { email: "psl_pending@example.test", username: "psl_pending" },
+  // Only the session, tab and deck journeys (#952) sign in as these two members, who play in no season, so a session
+  // they end or a deck they make touches no other spec's account.
+  sessionPlayer: { email: "psl_member_09@example.test", username: "psl_member_09" },
+  secondPlayer: { email: "psl_member_10@example.test", username: "psl_member_10" },
+  // The tab-return journeys (#952) only read the season as this member. The backend allows 10 sign-in attempts per account
+  // name in 15 minutes, and the other specs already spend nine of psl_member_01's in a run.
+  seasonReader: { email: "psl_member_08@example.test", username: "psl_member_08" },
 } satisfies Record<string, E2EUser>;
 
 export function e2ePassword(): string {
@@ -35,17 +42,65 @@ async function submitLogin(page: Page, user: E2EUser): Promise<void> {
 }
 
 // The suite's logins can fill the backend's 10-per-60-second login window, so wait it out once.
-export async function loginAs(page: Page, user: E2EUser): Promise<void> {
+async function retryRateLimited(page: Page, signIn: () => Promise<void>): Promise<void> {
   try {
-    await submitLogin(page, user);
+    await signIn();
   } catch (error) {
     if (!(await page.getByRole("alert").filter({ hasText: "Too many requests" }).isVisible())) {
       throw error;
     }
     test.info().setTimeout(test.info().timeout + 65_000);
     await page.waitForTimeout(61_000);
-    await submitLogin(page, user);
+    await signIn();
   }
+}
+
+export async function loginAs(page: Page, user: E2EUser): Promise<void> {
+  await retryRateLimited(page, () => submitLogin(page, user));
+}
+
+// The Sign in again step a page with unsaved changes shows once its session ended (#939).
+export async function signInAgain(page: Page, user: E2EUser): Promise<void> {
+  const step = page.getByRole("dialog", { name: "Sign in again" });
+  await retryRateLimited(page, async () => {
+    await step.getByLabel("Username or email").fill(user.email);
+    await step.getByLabel("Password").fill(e2ePassword());
+    await step.getByRole("button", { name: "Log in" }).click();
+    await expect(step).toHaveCount(0);
+  });
+}
+
+// Deletes the signed-in player's decks whose names start with one of these through the API, an earlier failed run's
+// too, so a journey leaves the account as it found it.
+export async function deleteDecks(page: Page, namePrefixes: string[]): Promise<void> {
+  const list = await page.request.get("/api/v1/profile/me/decks");
+  expect(list.ok(), "deck list").toBe(true);
+  const { decks } = (await list.json()) as { decks: { id: string; name: string }[] };
+  for (const deck of decks.filter((item) => namePrefixes.some((prefix) => item.name.startsWith(prefix)))) {
+    // The backend's CSRF check wants a write to carry the app's origin, as the browser's own requests do.
+    const response = await page.request.delete(`/api/v1/profile/me/decks/${deck.id}`, {
+      headers: { Origin: new URL(page.url()).origin }
+    });
+    expect(response.ok(), `delete ${deck.name}`).toBe(true);
+  }
+}
+
+// Headless Chromium keeps every tab shown and focused, so a switch to another tab and back is told to the page as the
+// browser would tell it: hidden and blurred, then shown and focused.
+export async function leaveTab(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("blur"));
+  });
+}
+
+export async function returnToTab(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
 }
 
 export async function expectGridLayout(page: Page, selector: string): Promise<void> {
