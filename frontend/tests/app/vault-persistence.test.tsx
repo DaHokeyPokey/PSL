@@ -25,6 +25,7 @@ import {
   renderVaultRoute,
   renderSeasonVaultRoute,
   BASE_LIGHTNING_BOLT_CARD,
+  createDeckFromHome,
   openDeckFromHome,
   openPaneModule,
   openSourceFromHome,
@@ -4821,6 +4822,137 @@ describe("a session that ends with Vault edits unsaved (#939)", () => {
     expect(deckPanel.isConnected).toBe(true);
     expect(within(deckPanel).getByRole("article", { name: BASE_LIGHTNING_BOLT_CARD.name })).toBeTruthy();
     expect(within(deckPanel).getByText("Unsaved changes")).toBeTruthy();
+  });
+});
+
+// A deck created after the deck list failed to load leaves the list unloaded, so the next Decks open asks for it
+// again and shows every deck, the new one once (#936, fe-collection-3).
+describe("a deck created after the deck list failed to load (#936)", () => {
+  // What the Decks pane says for a server error.
+  const LIST_FAILED = "The request could not be completed. Please try again.";
+
+  function unavailable(): Response {
+    return jsonResponse({ error: { code: "service_unavailable", message: "Unavailable." } }, { status: 503 });
+  }
+
+  // Lists Old Deck and each deck created since, after a first list request that fails when failFirstList is set.
+  function serveDeckList(
+    serve: typeof fetch,
+    { createPath, failFirstList, listPath, oldDeck }: { createPath: string; failFirstList: boolean; listPath: string; oldDeck: unknown }
+  ) {
+    const made: unknown[] = [];
+    let listLoads = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = requestUrl(input).pathname;
+      const method = init?.method ?? "GET";
+      if (path.endsWith(listPath) && method === "GET") {
+        listLoads += 1;
+        return failFirstList && listLoads === 1 ? unavailable() : jsonResponse({ decks: [oldDeck, ...made] });
+      }
+      const answer = await serve(input, init);
+      if (path.endsWith(createPath) && method === "POST") {
+        made.push(((await answer.clone().json()) as { deck: unknown }).deck);
+      }
+      return answer;
+    }) as typeof fetch;
+    return () => listLoads;
+  }
+
+  function renderProfileDecks(failFirstList: boolean) {
+    const listLoads = serveDeckList(vaultRouteFetch() as unknown as typeof fetch, {
+      createPath: "/profile/me/decks",
+      failFirstList,
+      listPath: "/profile/me/decks",
+      oldDeck: (profileDeckEnvelope({ deckId: "deck-old", name: "Old Deck" }) as { deck: unknown }).deck
+    });
+    const user = userEvent.setup();
+    renderVaultRoute();
+    return { listLoads, user };
+  }
+
+  function renderSeasonDecks(failFirstList: boolean) {
+    const { user } = renderVaultWithSeason();
+    const listLoads = serveDeckList(globalThis.fetch, {
+      createPath: "/seasons/season-1/decks",
+      failFirstList,
+      listPath: "/seasons/season-1/decks/user-1",
+      oldDeck: { ...seasonDeckSummary(0), name: "Old Deck" }
+    });
+    return { listLoads, user };
+  }
+
+  // Shows the pane's Vault, then its decks module again.
+  async function reopenDecks(user: ReturnType<typeof userEvent.setup>, decksTab: string) {
+    const rightPane = workspacePane("right");
+    await user.click(within(rightPane).getByRole("tab", { name: "Vault" }));
+    await paneShowing(rightPane, "Vault");
+    await user.click(within(rightPane).getByRole("tab", { name: decksTab }));
+    return rightPane;
+  }
+
+  async function expectEveryDeckOnce(pane: HTMLElement) {
+    expect(await within(pane).findByRole("button", { name: /^Old Deck.*cards/ })).toBeTruthy();
+    expect(within(pane).getAllByRole("button", { name: /^New Deck.*cards/ })).toHaveLength(1);
+  }
+
+  it("loads the profile deck list again, with every deck, after New Deck is created", async () => {
+    const { listLoads, user } = renderProfileDecks(true);
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    expect(await screen.findByText(LIST_FAILED)).toBeTruthy();
+
+    await createDeckFromHome(user, "New Deck");
+    await user.click(screen.getByRole("button", { name: /^Back to decks$/i }));
+    const rightPane = await reopenDecks(user, "Decks");
+
+    await waitFor(() => expect(listLoads()).toBeGreaterThan(1));
+    await expectEveryDeckOnce(rightPane);
+  });
+
+  it("loads the season deck list again, with every deck, after New Deck is created", async () => {
+    const { listLoads, user } = renderSeasonDecks(true);
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    expect(await screen.findByText(LIST_FAILED)).toBeTruthy();
+
+    await createEmptySeasonDeck(user, "New Deck");
+    await user.click(screen.getByRole("button", { name: /^Back to season decks$/i }));
+    const rightPane = await reopenDecks(user, "Season decks");
+
+    await waitFor(() => expect(listLoads()).toBeGreaterThan(1));
+    await expectEveryDeckOnce(rightPane);
+  });
+
+  it("loads a list that failed again when Decks reopens, with no deck created", async () => {
+    const { listLoads, user } = renderProfileDecks(true);
+    await screen.findByRole("group", { name: "Workspace panes" });
+    await openPaneModule(user, "right", "Decks");
+    expect(await screen.findByText(LIST_FAILED)).toBeTruthy();
+
+    const rightPane = await reopenDecks(user, "Decks");
+
+    await waitFor(() => expect(listLoads()).toBe(2));
+    expect(await within(rightPane).findByRole("button", { name: /^Old Deck.*cards/ })).toBeTruthy();
+  });
+
+  it.each([
+    ["profile", () => renderProfileDecks(false), "Decks"],
+    ["season", () => renderSeasonDecks(false), "Season decks"]
+  ] as const)("asks for a %s deck list that loaded only once, after New Deck is created", async (kind, renderDecks, decksTab) => {
+    const { listLoads, user } = renderDecks();
+    if (kind === "profile") {
+      await screen.findByRole("group", { name: "Workspace panes" });
+      await openPaneModule(user, "right", "Decks");
+    } else {
+      await openVaultSeasonModule(user, "right", "Season Decks");
+    }
+    await within(workspacePane("right")).findByRole("button", { name: /^Old Deck.*cards/ });
+
+    await createEmptySeasonDeck(user, "New Deck");
+    await user.click(screen.getByRole("button", { name: /^Back to (season )?decks$/i }));
+    const rightPane = await reopenDecks(user, decksTab);
+
+    await expectEveryDeckOnce(rightPane);
+    expect(listLoads()).toBe(1);
   });
 });
 

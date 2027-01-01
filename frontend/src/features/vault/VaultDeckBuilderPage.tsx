@@ -1830,8 +1830,8 @@ function useVaultWorkspace({
               )
             )
       );
+      // The list stays as loaded as it was: one that failed loads on the next Decks open and keeps this deck (#936).
       setDecks((currentDecks) => [...currentDecks, nextDeck]);
-      setAreDecksLoaded(true);
       panes.viewChanged();
       setActiveDeckId(nextDeck.deckId);
       setDeckPaneView("workspace");
