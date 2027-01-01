@@ -59,8 +59,11 @@ test("the Season page shows the playoffs once the season moved on while the tab 
     async () => {
       await expect(stage, "#942: the Season page shows the playoffs after the return").toHaveText("Playoffs");
     },
-    // Today the stage stays as it was; a missing or any other stage fails.
-    () => expect(stage, "the Season page still shows its stage from before the return").toHaveText(regularSeason)
+    // Today the stage stays as it was; a missing, hidden or any other stage fails (toHaveText alone takes a hidden one).
+    async () => {
+      await expect(stage, "the Season page still shows its stage from before the return").toBeVisible();
+      await expect(stage, "the Season page still shows its stage from before the return").toHaveText(regularSeason);
+    }
   );
 
   // Control: a fresh load shows the patched stage, so the answer above is one the page reads.
@@ -156,8 +159,11 @@ test("the season workspace asks for its Weekly Add again after the return (#943)
         .poll(() => weeklyAddRequests, { message: "#943: the season workspace asks for its Weekly Add again after the return" })
         .toBeGreaterThan(loadedRequests);
     },
-    // Today the workspace keeps the Weekly Add it loaded; a missing or any other one fails.
-    () => expect(weeklyAdd, "the workspace still shows its Weekly Add from before the return").toHaveText(weeklyAddState)
+    // Today the workspace keeps the Weekly Add it loaded; a missing, hidden or any other one fails.
+    async () => {
+      await expect(weeklyAdd, "the workspace still shows its Weekly Add from before the return").toBeVisible();
+      await expect(weeklyAdd, "the workspace still shows its Weekly Add from before the return").toHaveText(weeklyAddState);
+    }
   );
 });
 
