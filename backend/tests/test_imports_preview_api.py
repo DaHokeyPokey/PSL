@@ -7,20 +7,24 @@ threads because TestClient runs the app in its own thread.
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 import uuid
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
+from starlette.responses import Response
 from starlette.types import Message, Receive
 
 from app.core.errors import ApiError
@@ -29,10 +33,13 @@ from app.main import app
 from app.modules.auth.dependencies import get_current_auth_context, require_verified_user
 from app.modules.auth.models import GlobalRole
 from app.modules.cards.models import CardPrinting, ScryfallSet
+from app.modules.cards.services import CardSearchResult
 from app.modules.decks.models import ProfileDeck, ProfileDeckCard
 from app.modules.imports import limits, routes
 from app.modules.imports.dispatch import parse_import_source
-from app.modules.imports.domain import ImportDestination
+from app.modules.imports.domain import ImportDestination, ParseResult
+from app.modules.imports.exports import ExportFile, ExportFormat
+from app.modules.imports.schemas import ImportPrintingSummary
 from app.modules.seasons.models import (
     Season,
     SeasonAdditionalSet,
@@ -557,6 +564,272 @@ def test_three_workbook_previews_at_once_parse_at_most_two_together(
     assert [envelope.preview.total_rows for envelope in envelopes] == [5, 5, 5]
 
 
+# #923: a preview holds its slot through the card lookup and the answer build, and an export
+# build takes one of the same slots (AID-997).
+
+
+@pytest.fixture
+def slots(monkeypatch: pytest.MonkeyPatch) -> asyncio.Semaphore:
+    # Fresh slots: an asyncio.Semaphore binds to the first event loop that waits on it.
+    fresh = asyncio.Semaphore(routes.IMPORT_PARSE_MAX_CONCURRENCY)
+    monkeypatch.setattr(routes, "_import_parse_slots", fresh)
+    return fresh
+
+
+def _no_rows(**kwargs: Any) -> ParseResult:
+    return ParseResult(kind=kwargs["kind"], rows=())
+
+
+async def _text_preview(catalog: Catalog) -> Any:
+    return await routes._preview(catalog.db, ImportDestination.PROFILE_VAULT, text="1 Opt")
+
+
+async def _until_threads_end() -> None:
+    """Wait for the worker-thread tasks a cancelled request left running, and their callbacks."""
+    if pending := asyncio.all_tasks() - {asyncio.current_task()}:
+        await asyncio.wait(pending)
+    await asyncio.sleep(0)
+
+
+def test_four_previews_at_once_look_up_cards_at_most_two_together(
+    catalog: Catalog, slots: asyncio.Semaphore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    active = peak = 0
+
+    async def slow_lookup(*args: Any, **kwargs: Any) -> tuple[()]:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.1)
+        active -= 1
+        return ()
+
+    monkeypatch.setattr(routes, "parse_import_source", _no_rows)
+    monkeypatch.setattr(routes, "resolve_for_destination", slow_lookup)
+
+    async def preview_four() -> list[Any]:
+        return await asyncio.gather(*(_text_preview(catalog) for _ in range(4)))
+
+    envelopes = asyncio.run(preview_four())
+
+    assert peak <= routes.IMPORT_PARSE_MAX_CONCURRENCY
+    assert [envelope.preview.status for envelope in envelopes] == ["ready"] * 4
+
+
+def test_a_preview_cancelled_during_the_parse_frees_its_slot_when_the_parse_ends(
+    catalog: Catalog, slots: asyncio.Semaphore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parsing, finish = threading.Event(), threading.Event()
+
+    def blocked_parse(**kwargs: Any) -> ParseResult:
+        parsing.set()
+        finish.wait(5)
+        return _no_rows(**kwargs)
+
+    monkeypatch.setattr(routes, "parse_import_source", blocked_parse)
+
+    async def cancel_mid_parse() -> tuple[int, int]:
+        request = asyncio.create_task(_text_preview(catalog))
+        await asyncio.to_thread(parsing.wait, 5)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        held = slots._value
+        finish.set()
+        await _until_threads_end()
+        return held, slots._value
+
+    # A thread cannot be stopped: its slot stays taken until the parse ends, then frees once.
+    assert asyncio.run(cancel_mid_parse()) == (1, routes.IMPORT_PARSE_MAX_CONCURRENCY)
+
+
+def test_a_preview_cancelled_during_the_card_lookup_frees_its_slot(
+    catalog: Catalog, slots: asyncio.Semaphore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "parse_import_source", _no_rows)
+
+    async def cancel_mid_lookup() -> tuple[int, int]:
+        looking = asyncio.Event()
+
+        async def endless_lookup(*args: Any, **kwargs: Any) -> tuple[()]:
+            looking.set()
+            await asyncio.Event().wait()
+            return ()
+
+        monkeypatch.setattr(routes, "resolve_for_destination", endless_lookup)
+        request = asyncio.create_task(_text_preview(catalog))
+        await looking.wait()
+        held = slots._value
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        return held, slots._value
+
+    assert asyncio.run(cancel_mid_lookup()) == (1, routes.IMPORT_PARSE_MAX_CONCURRENCY)
+
+
+async def _no_audit(*args: Any, **kwargs: Any) -> None:
+    return None
+
+
+def _export_file(*args: Any, **kwargs: Any) -> ExportFile:
+    return ExportFile("psl-vault.csv", "text/csv; charset=utf-8", b"", 0)
+
+
+async def _export() -> Response:
+    async def commit() -> None:
+        return None
+
+    async def receive() -> Message:
+        raise AssertionError("an export reads no request body")
+
+    return await routes._export_file(
+        cast(AsyncSession, SimpleNamespace(commit=commit)),
+        _request(receive),
+        _verified_context(),
+        rows=[],
+        export_format=ExportFormat.CSV,
+        title="PSL Vault",
+        deck=False,
+        action="profile.vault_export",
+        resource_type="user",
+        resource_id=uuid.uuid4(),
+    )
+
+
+def test_four_exports_at_once_build_at_most_two_together(
+    slots: asyncio.Semaphore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = threading.Lock()
+    active = peak = 0
+
+    def slow_build(*args: Any, **kwargs: Any) -> ExportFile:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.2)
+        with lock:
+            active -= 1
+        return _export_file()
+
+    monkeypatch.setattr(routes, "build_export", slow_build)
+    monkeypatch.setattr(routes, "write_audit_event", _no_audit)
+
+    async def export_four() -> list[Response]:
+        return await asyncio.gather(*(_export() for _ in range(4)))
+
+    responses = asyncio.run(export_four())
+
+    assert peak <= routes.IMPORT_PARSE_MAX_CONCURRENCY
+    assert [response.status_code for response in responses] == [200] * 4
+
+
+def test_an_export_cancelled_mid_build_frees_its_slot_when_the_build_ends(
+    slots: asyncio.Semaphore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    building, finish = threading.Event(), threading.Event()
+
+    def blocked_build(*args: Any, **kwargs: Any) -> ExportFile:
+        building.set()
+        finish.wait(5)
+        return _export_file()
+
+    monkeypatch.setattr(routes, "build_export", blocked_build)
+    monkeypatch.setattr(routes, "write_audit_event", _no_audit)
+
+    async def cancel_mid_build() -> tuple[int, int]:
+        request = asyncio.create_task(_export())
+        await asyncio.to_thread(building.wait, 5)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        held = slots._value
+        finish.set()
+        await _until_threads_end()
+        return held, slots._value
+
+    assert asyncio.run(cancel_mid_build()) == (1, routes.IMPORT_PARSE_MAX_CONCURRENCY)
+
+
+def test_a_preview_reads_only_the_card_columns_its_answer_shows(catalog: Catalog) -> None:
+    grouped = _set_record(
+        code="grp",
+        name="Grouped Set",
+        released_at=date(2024, 2, 9),
+        arena_code="ags",
+        icon_svg_uri="https://svgs.scryfall.io/sets/grp.svg",
+        group_code="blk",
+        group_name="Block",
+    )
+    later = _set_record(
+        code="ltr",
+        name="Later Set",
+        released_at=date(2025, 8, 1),
+        icon_svg_uri="https://svgs.scryfall.io/sets/ltr.svg",
+        group_code="ltr",
+        group_name="Later Set",
+    )
+    sets = {grouped.id: grouped, later.id: later}
+    growth = _printing(grouped.id, "5", "Giant Growth")
+    shock = _printing(grouped.id, "7", "Shock")
+    later_shock = _printing(later.id, "8", "Shock")
+    giant = _printing(later.id, "9", "Bonecrusher Giant // Stomp")
+    giant.layout = "adventure"
+    for card, rarity in ((growth, "common"), (shock, "uncommon"), (later_shock, "rare")):
+        card.rarity, card.finishes = rarity, ["nonfoil", "foil"]
+    giant.rarity = "mythic"
+    catalog.session.add_all([grouped, later])
+    catalog.session.flush()
+    catalog.session.add_all([growth, shock, later_shock, giant])
+    catalog.session.commit()
+    catalog.session.expunge_all()
+    body = (
+        "Quantity,Name,Set code,Collector number,Scryfall ID\n"
+        f"1,Giant Growth,,,{growth.scryfall_id}\n"
+        "1,Shock,GRP,7,\n"
+        "1,Shock,AGS,7,\n"
+        "1,Shock,,,\n"
+        "1,Bonecrusher Giant,,,\n"
+    )
+
+    def shown(card: CardPrinting) -> dict[str, Any]:
+        result = CardSearchResult(card=card, set_record=sets[card.set_id])
+        return ImportPrintingSummary.from_result(result).model_dump(mode="json")
+
+    catalog.statements.clear()
+    preview = _preview(_post_file(body.encode(), "cards.csv"))
+
+    # The answer shows every field of the fully loaded printings (#923: byte for byte).
+    rows = preview["rows"]
+    assert [row["status"] for row in rows] == ["exact", "exact", "exact", "ambiguous", "exact"]
+    assert [row["printing"] for row in rows] == [
+        shown(growth),
+        shown(shock),
+        shown(shock),
+        None,
+        shown(giant),
+    ]
+    assert preview["candidate_sets"] == [[shown(later_shock), shown(shock)]]
+    # The lookups read only the columns the answer shows or the match needs, not whole rows.
+    needed = {
+        "card_printings": {
+            *("id", "scryfall_id", "set_id", "name", "search_name", "collector_number"),
+            *("rarity", "finishes", "layout", "is_allowed_for_beta"),
+        },
+        "scryfall_sets": {
+            *("id", "code", "arena_code", "mtgo_code", "name", "released_at"),
+            *("icon_svg_uri", "group_code", "group_name", "is_allowed_for_beta"),
+        },
+    }
+    read = {
+        (table, column)
+        for statement in catalog.statements
+        for table, column in re.findall(r"\b(card_printings|scryfall_sets)\.(\w+)", statement)
+    }
+    assert {(table, column) for table, column in read if column not in needed[table]} == set()
+
+
 def test_text_over_the_limit_is_rejected(catalog: Catalog) -> None:
     response = _post_text(body="x" * (limits.MAX_TEXT_BYTES + 1))
 
@@ -706,20 +979,20 @@ def test_a_preview_runs_the_same_statements_for_one_row_or_a_thousand(
 
 
 class AnswerTooLarge(Exception):
-    """Raised only at the answer-size comparison, so the strict xfail for #923 never hides a
+    """Raised only at the answer-size comparison, so the strict xfail for #983 never hides a
     refused or cut-short preview: those stay plain assertions."""
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=AnswerTooLarge,
-    reason="#923: a preview at the 10,000-row cap answers several MiB",
+    reason="#983: a preview at the 10,000-row cap answers about 21 MiB",
 )
 def test_a_preview_at_the_row_cap_answers_under_two_mib(catalog: Catalog) -> None:
     response = _post_text("profile_vault", _lines(limits.MAX_ROWS))
 
     assert len(_preview(response)["rows"]) == 10_000
-    # Twice the largest text a preview takes (1 MiB): #950's chosen bound, for #923 to confirm.
+    # Twice the largest text a preview takes (1 MiB): #950's chosen bound (#983).
     if len(response.content) > 2 * 1024 * 1024:
         raise AnswerTooLarge(f"{len(response.content):,} bytes")
 

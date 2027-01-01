@@ -45,8 +45,14 @@ from app.modules.decks import services as deck_services
 from app.modules.decks.schemas import ProfileDeckEnvelope
 from app.modules.imports import limits
 from app.modules.imports.dispatch import parse_import_source
-from app.modules.imports.domain import ImportDestination, ImportKind
-from app.modules.imports.exports import ExportFormat, ExportRow, build_export, deck_rows
+from app.modules.imports.domain import ImportDestination, ImportKind, ParseResult
+from app.modules.imports.exports import (
+    ExportFile,
+    ExportFormat,
+    ExportRow,
+    build_export,
+    deck_rows,
+)
 from app.modules.imports.resolution import resolve_for_destination
 from app.modules.imports.schemas import (
     ImportCommitRequest,
@@ -381,8 +387,9 @@ async def _read_import_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
-# At most this many import sources parse at once, in any format; others wait for a slot.
-# One workbook at the limits peaks near 229 MiB, and the rate limit is per user (#584).
+# At most this many heavy import jobs run at once: a preview's parse, card lookup and answer
+# build, or an export's file build (AID-997); others wait for a slot. One workbook at the
+# limits peaks near 229 MiB, and the rate limit is per user (#584, #923).
 IMPORT_PARSE_MAX_CONCURRENCY = 2
 _import_parse_slots = asyncio.Semaphore(IMPORT_PARSE_MAX_CONCURRENCY)
 
@@ -395,6 +402,15 @@ def _release_import_parse_slot(task: asyncio.Task[Any]) -> None:
     _import_parse_slots.release()
 
 
+def _free_import_slot(thread: asyncio.Task[Any] | None) -> None:
+    """Free the caller's slot once; a thread cannot be stopped, so one still running frees it
+    when it finishes, even if the request was cancelled (#584)."""
+    if thread is None or thread.done():
+        _import_parse_slots.release()
+    else:
+        thread.add_done_callback(_release_import_parse_slot)
+
+
 async def _preview(
     db: SearchDbSession,
     destination: ImportDestination,
@@ -405,10 +421,12 @@ async def _preview(
     worksheet: int | None = None,
     season_set_ids: Set[uuid.UUID] | None = None,
 ) -> ImportPreviewEnvelope:
-    # Parsing a large workbook is CPU-bound; keep it off the event loop, a few at a time.
+    # Parsing a large workbook is CPU-bound; keep it off the event loop. The card lookup and
+    # answer build are heavy too, so the slot is held until the answer is built (#923).
     await _import_parse_slots.acquire()
+    parse: asyncio.Task[ParseResult | SheetChoice] | None = None
     try:
-        task = asyncio.create_task(
+        parse = asyncio.create_task(
             asyncio.to_thread(
                 parse_import_source,
                 kind=_KINDS[destination],
@@ -418,35 +436,31 @@ async def _preview(
                 sheet_index=worksheet,
             )
         )
-    except BaseException:
-        _import_parse_slots.release()
-        raise
-    # A thread cannot be stopped, so its slot is freed when it finishes, even if the request
-    # is cancelled.
-    task.add_done_callback(_release_import_parse_slot)
-    parsed = await asyncio.shield(task)
-    if isinstance(parsed, SheetChoice):
-        preview = ImportPreviewResponse.worksheet_required(
-            destination=destination, filename=filename, choice=parsed
+        parsed = await asyncio.shield(parse)
+        if isinstance(parsed, SheetChoice):
+            preview = ImportPreviewResponse.worksheet_required(
+                destination=destination, filename=filename, choice=parsed
+            )
+            return ImportPreviewEnvelope(preview=preview)
+        # The parser accepted the file, so its suffix is one of the supported formats.
+        source_format = (
+            ImportSourceFormat.TEXT
+            if filename is None
+            else ImportSourceFormat(filename.rpartition(".")[2].lower())
+        )
+        resolutions = await resolve_for_destination(
+            db, parsed.rows, destination, season_set_ids=season_set_ids
+        )
+        preview = ImportPreviewResponse.ready(
+            destination=destination,
+            source_format=source_format,
+            filename=filename,
+            parsed=parsed,
+            resolutions=resolutions,
         )
         return ImportPreviewEnvelope(preview=preview)
-    # The parser accepted the file, so its suffix is one of the supported formats.
-    source_format = (
-        ImportSourceFormat.TEXT
-        if filename is None
-        else ImportSourceFormat(filename.rpartition(".")[2].lower())
-    )
-    resolutions = await resolve_for_destination(
-        db, parsed.rows, destination, season_set_ids=season_set_ids
-    )
-    preview = ImportPreviewResponse.ready(
-        destination=destination,
-        source_format=source_format,
-        filename=filename,
-        parsed=parsed,
-        resolutions=resolutions,
-    )
-    return ImportPreviewEnvelope(preview=preview)
+    finally:
+        _free_import_slot(parse)
 
 
 # Exports (#274, AID-490): each under its source's own path, so a router without the
@@ -675,10 +689,18 @@ async def _export_file(
     target: dict[str, str] | None = None,
 ) -> Response:
     """Build the file, audit the export (D-167) and send the file as an attachment."""
-    # Writing a workbook is CPU-bound; keep it off the event loop.
-    exported = await asyncio.to_thread(
-        build_export, rows, export_format=export_format, title=title, deck=deck
-    )
+    # Writing a workbook is CPU-bound; keep it off the event loop, in an import slot (AID-997).
+    await _import_parse_slots.acquire()
+    build: asyncio.Task[ExportFile] | None = None
+    try:
+        build = asyncio.create_task(
+            asyncio.to_thread(
+                build_export, rows, export_format=export_format, title=title, deck=deck
+            )
+        )
+        exported = await asyncio.shield(build)
+    finally:
+        _free_import_slot(build)
     await write_audit_event(
         db,
         action=action,
