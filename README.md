@@ -297,3 +297,11 @@ The `PSL_BOOTSTRAP_ADMIN_*` values are needed only for `bootstrap-admin`; keep t
 | [Database documentation](docs/database/README.md) | Schema, deployment sequence, migration recovery, avatar backup and restore. |
 | [Dependency security audit](docs/security/dependency-audit.md) | Audit policy, commands, and the exception process. |
 | [Project history](docs/history/README.md) | Where completed implementation history lives. |
+
+## Credits
+
+PSL's Vault and Deck Builder design takes its inspiration from [Rhystic Tracker](https://github.com/Balthazzahr/Rhystic-Tracker) by Balthazzahr, an MIT-licensed match tracker and deck analysis tool for MTG Arena, and parts of that interface are adapted from its source. Thank you. The full notice and license text are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+PSL is **not open source**. The repository is public so the code can be read, but all rights are reserved: you may not use, copy, modify, deploy or distribute it without written permission. See [LICENSE](LICENSE). Third-party code and fonts keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

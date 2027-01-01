@@ -1,0 +1,40 @@
+Progressive Sealed League (PSL)
+
+Copyright (c) 2026-2027 DaHokeyPokey. All rights reserved.
+
+This repository is public so that its source code can be read. It is not open
+source software, and this notice grants no license to it.
+
+Without prior written permission from the copyright holder, you may not:
+
+  1. use, run, or deploy this software, or any part of it, for any purpose;
+  2. copy, modify, merge, or adapt it, or create derivative works from it;
+  3. publish, distribute, sublicense, sell, or host it, or any copy of it,
+     including as a service offered to others.
+
+The only permissions are those that GitHub's Terms of Service give every
+GitHub user for a public repository: to view this repository on GitHub, and to
+fork it on GitHub. A fork stays under this notice and gives no further rights.
+
+To ask for permission, contact the copyright holder through
+https://github.com/DaHokeyPokey.
+
+Third-party materials
+
+Parts of this repository come from third parties and stay under their own
+licenses. They include Vault and Deck interface work inspired by and adapted
+from Rhystic Tracker by Balthazzahr
+(https://github.com/Balthazzahr/Rhystic-Tracker, MIT License). All of them are
+listed in THIRD_PARTY_NOTICES.md and in the license files kept beside them,
+such as those under frontend/src/assets/. Nothing in this notice limits the
+rights those licenses give you in those materials, and nothing in it claims
+ownership of them.
+
+No warranty
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
