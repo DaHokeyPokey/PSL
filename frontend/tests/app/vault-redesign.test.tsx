@@ -317,7 +317,8 @@ describe("Vault / Deck Builder panes (#674, #682)", () => {
     expect(selection.textContent).toContain("1 copy");
     expect(within(selection).getByRole("button", { name: "Select all source cards" }).textContent).toBe("Select all");
     expect(within(selection).getByRole("button", { name: "Select none source cards" }).textContent).toBe("Select none");
-    expect(selection.textContent).toContain("Drag onto a deck or the Vault tab");
+    // The hint names the Add buttons beside it too (#935).
+    expect(selection.textContent).toContain("Add, or drag onto a deck or the Vault tab");
   });
 
   it("shows a selected card's checkbox and its − N + stepper without hovering", async () => {
@@ -738,7 +739,8 @@ describe("Vault / Deck Builder drawn as its mockup (#788)", () => {
     expect(cascadedValue(bar, "border-bottom")).toBe("1px solid var(--border-color)");
     expect(cascadedValue(bar, "border-radius")).toBe("0");
     expect(cascadedValue(bar, "padding")).toBe("0.4375rem 0.875rem");
-    expect(cascadedValue(bar, "flex-wrap")).toBe("nowrap");
+    // One line while it fits; a narrow pane wraps its controls, the Add buttons with them (#935).
+    expect(cascadedValue(bar, "flex-wrap")).toBe("wrap");
     const remove = within(bar).getByRole("button", { name: "Delete selected deck cards" });
     expect(remove.className).not.toContain("button");
     expect(remove.querySelector("svg")).toBeTruthy();

@@ -5416,6 +5416,114 @@ describe("Season Pool and Season Decks on /vault (#471)", () => {
     expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  // The selection bar's Add button takes what a drop takes, and refuses what a drop refuses (#935).
+  it("adds a selected Season Pool card to the open season deck with Add to <deck>, checking ownership against the season", async () => {
+    const { fetchMock, user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
+    const seasonChecks = () =>
+      fetchMock.mock.calls.filter(
+        ([input]) => requestUrl(input).pathname === "/api/v1/seasons/season-1/decks/ownership-check"
+      ).length;
+    const checksBeforeAdd = seasonChecks();
+
+    await user.click(
+      within(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" })).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    const selection = within(poolPanel).getByRole("group", { name: "Selection" });
+    expect(within(selection).queryByRole("button", { name: "Add to Vault" })).toBeNull();
+    await user.click(within(selection).getByRole("button", { name: "Add to Deck X" }));
+
+    expect(await within(deckPanel).findByText(deckCount("2 of 40 cards"))).toBeTruthy();
+    expect((within(deckPanel).getByRole("button", { name: "Save Deck" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(poolPanel).queryByRole("group", { name: "Selection" })).toBeNull();
+    await waitFor(() => expect(seasonChecks()).toBeGreaterThan(checksBeforeAdd));
+  });
+
+  it("refuses a Season Pool card's Add to a profile deck with the drop's message", async () => {
+    const { user } = renderVaultWithSeason();
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await user.click(screen.getByRole("button", { name: "Open right Decks" }));
+    await user.click(await screen.findByRole("button", { name: /^Profile Deck.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Profile Deck" });
+    await within(deckPanel).findByText("Empty deck");
+
+    await user.click(
+      within(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" })).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    await user.click(
+      within(within(poolPanel).getByRole("group", { name: "Selection" })).getByRole("button", {
+        name: "Add to Profile Deck"
+      })
+    );
+
+    expect(await screen.findByText("Profile decks can only use cards from Card Search and your Vault.")).toBeTruthy();
+    expect(within(deckPanel).getByText("Empty deck")).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Lightning Bolt" })).toBeNull();
+    // A refused Add keeps the selection.
+    expect(within(poolPanel).getByRole("group", { name: "Selection" })).toBeTruthy();
+  });
+
+  it("refuses a Season Pool card's Add to an archived season's deck with the lock reason, in the page toast", async () => {
+    let seasonReads = 0;
+    const { user } = renderVaultWithSeason({
+      deck: { copies: 1 },
+      seasonDetail: () => weekTwoSeasonResponse({ seasonStartDate: null, status: seasonReads++ === 0 ? "active" : "archived" })
+    });
+    const poolPanel = await openVaultSeasonModule(user, "left", "Season Pool");
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
+    await waitFor(() => expect(seasonReads).toBeGreaterThan(1));
+
+    await user.click(
+      within(await findNamedCardTile(poolPanel, { name: "Lightning Bolt" })).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    await user.click(
+      within(within(poolPanel).getByRole("group", { name: "Selection" })).getByRole("button", { name: "Add to Deck X" })
+    );
+
+    const refusal = await screen.findByText("Decks can't change once the season is archived.");
+    expect(refusal.closest('[role="status"]')).toBeTruthy();
+    expect(deckPanel.contains(refusal)).toBe(false);
+    expect(within(deckPanel).getByText(deckCount("1 of 40 cards"))).toBeTruthy();
+    expect(within(poolPanel).getByRole("group", { name: "Selection" })).toBeTruthy();
+  });
+
+  it("refuses a Vault card's Add to a season deck with the drop's message", async () => {
+    const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
+    await user.click(await screen.findByRole("button", { name: "Open left Vault" }));
+    const vaultPanel = await screen.findByRole("region", { name: "Vault" });
+    await openVaultSeasonModule(user, "right", "Season Decks");
+    await user.click(await screen.findByRole("button", { name: /^Deck X.*cards/ }));
+    const deckPanel = await screen.findByRole("region", { name: "Deck X" });
+    await within(deckPanel).findByText(deckCount("1 of 40 cards"));
+
+    await user.click(
+      within(await findNamedCardTile(vaultPanel, { name: "Serra Angel" })).getByRole("checkbox", {
+        name: "Select Serra Angel"
+      })
+    );
+    await user.click(
+      within(within(vaultPanel).getByRole("group", { name: "Selection" })).getByRole("button", { name: "Add to Deck X" })
+    );
+
+    expect(await screen.findByText("Season decks can only use cards from your Season Pool.")).toBeTruthy();
+    expect(within(deckPanel).getByText(deckCount("1 of 40 cards"))).toBeTruthy();
+    expect(within(deckPanel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("refuses a season deck's card on a profile deck and keeps it in the season deck", async () => {
     const { user } = renderVaultWithSeason({ deck: { copies: 1 } });
     await openVaultSeasonModule(user, "left", "Season Decks");
