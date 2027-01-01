@@ -23,6 +23,11 @@ from app.modules.vault.services import (
     WeeklySubmissionItem,
 )
 
+EXPECTED_QUANTITY_DESCRIPTION = (
+    "The owner's copies of the printing in this finish as the page showed them, 0 for none; a save "
+    "from any other count, or with none, is refused with 409 card_pool_entry_stale (#970)."
+)
+
 
 class CardPoolEntryUpdateRequest(BaseModel):
     model_config = ConfigDict(use_enum_values=False)
@@ -31,6 +36,9 @@ class CardPoolEntryUpdateRequest(BaseModel):
     card_printing_id: uuid.UUID
     finish: CardFinish = CardFinish.NONFOIL
     quantity: int = Field(ge=0, le=MAX_PROFILE_VAULT_QUANTITY)
+    # Optional only in the schema: a save without it is refused like an old one (409), as the
+    # rules save's rules_version is (#969).
+    expected_quantity: int | None = Field(default=None, description=EXPECTED_QUANTITY_DESCRIPTION)
 
 
 class CommissionerWeeklyAdjustmentRequest(BaseModel):

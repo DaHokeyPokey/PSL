@@ -820,7 +820,8 @@ def _weekly_add(world: SimpleNamespace) -> Coroutine[Any, Any, Any]:
 
 
 def _pool_edit(world: SimpleNamespace, season_id: UUID) -> Coroutine[Any, Any, Any]:
-    """The commissioner's edit giving the first player 2 copies of the card in the season."""
+    """The commissioner's edit giving the first player 2 copies of the card in the season, where
+    they hold none."""
     return _run(
         vault_services.update_card_pool_entry,
         season_id=season_id,
@@ -829,6 +830,7 @@ def _pool_edit(world: SimpleNamespace, season_id: UUID) -> Coroutine[Any, Any, A
         card_printing_id=world.card,
         finish=CardFinish.NONFOIL,
         quantity=2,
+        expected_quantity=0,
     )
 
 

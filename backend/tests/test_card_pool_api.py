@@ -366,6 +366,7 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
             "finish": "foil",
             "owner_user_id": str(owner.id),
             "quantity": 3,
+            "expected_quantity": 2,
         },
         headers={"X-Request-ID": "pool-request-1"},
     )
@@ -381,6 +382,7 @@ def test_update_card_pool_entry_route_uses_current_user_and_returns_safe_entry(
             "card_printing_id": card.id,
             "finish": CardFinish.FOIL,
             "quantity": 3,
+            "expected_quantity": 2,
             "request_id": "pool-request-1",
         }
     ]
@@ -1315,6 +1317,7 @@ def test_update_card_pool_entry_creates_entry_for_owner_and_audits() -> None:
             card_printing_id=card.id,
             finish=CardFinish.FOIL,
             quantity=5,
+            expected_quantity=0,
             request_id="request-123",
         )
     )
@@ -1397,6 +1400,7 @@ def test_a_pool_edit_whose_new_vault_row_another_writer_added_sets_the_floor_on_
             card_printing_id=card.id,
             finish=CardFinish.FOIL,
             quantity=5,
+            expected_quantity=0,
         )
     )
 
@@ -1441,6 +1445,7 @@ def test_update_card_pool_entry_refuses_every_role_on_their_own_pool(
                 card_printing_id=card.id,
                 finish=CardFinish.NONFOIL,
                 quantity=quantity,
+                expected_quantity=0,
                 request_id="request-own-pool",
             )
         )
@@ -2626,6 +2631,7 @@ def test_pool_edit_of_an_included_basic_land_changes_only_the_stored_row() -> No
             card_printing_id=world.card.id,
             finish=CardFinish.NONFOIL,
             quantity=0,
+            expected_quantity=2,
         )
     )
 
@@ -4128,6 +4134,7 @@ def test_update_card_pool_entry_commissioner_edit_syncs_profile_floor(
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=4,
+            expected_quantity=0,
             request_id="request-234",
         )
     )
@@ -4191,6 +4198,7 @@ def test_update_card_pool_entry_allows_admin_without_membership_to_edit_member()
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=1,
+            expected_quantity=0,
         )
     )
 
@@ -4252,6 +4260,7 @@ def test_update_card_pool_entry_records_profile_sync_metadata_for_floor_drop() -
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=1,
+            expected_quantity=2,
             request_id="request-345",
         )
     )
@@ -4326,6 +4335,7 @@ def test_update_card_pool_entry_deletes_season_only_profile_stack_at_zero_floor(
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=0,
+            expected_quantity=1,
         )
     )
 
@@ -4355,6 +4365,7 @@ def test_update_card_pool_entry_rejects_member_editing_another_participant() -> 
                 card_printing_id=uuid.uuid4(),
                 finish=CardFinish.NONFOIL,
                 quantity=1,
+                expected_quantity=0,
             )
         )
 
@@ -4378,6 +4389,7 @@ def test_update_card_pool_entry_rejects_non_participant_actor() -> None:
                 card_printing_id=uuid.uuid4(),
                 finish=CardFinish.NONFOIL,
                 quantity=1,
+                expected_quantity=0,
             )
         )
 
@@ -4419,6 +4431,7 @@ def test_update_card_pool_entry_rejects_card_outside_selected_set() -> None:
                 card_printing_id=other_card.id,
                 finish=CardFinish.NONFOIL,
                 quantity=1,
+                expected_quantity=0,
             )
         )
 
@@ -5307,6 +5320,19 @@ def test_weekly_submission_refuses_raising_a_blocked_printing_across_finishes() 
     assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 1}
 
 
+def _held(world: SimpleNamespace, finish: CardFinish) -> int:
+    """The owner's stored copies of the world's card in `finish`, as a page loading them now sees."""
+    entry = world.db.session.scalars(
+        select(SeasonCardPoolEntry).where(
+            SeasonCardPoolEntry.season_id == world.season.id,
+            SeasonCardPoolEntry.user_id == world.owner.id,
+            SeasonCardPoolEntry.card_printing_id == world.card.id,
+            SeasonCardPoolEntry.finish == finish,
+        )
+    ).one_or_none()
+    return 0 if entry is None else entry.quantity
+
+
 _IN_PRE_WEEK_ONE = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
 _PRE_WEEK_ONE_LOCKED = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
 
@@ -5362,6 +5388,8 @@ def _correct_a_foil_copies(world: SimpleNamespace, correction: str, change: int)
                 card_printing_id=world.card.id,
                 finish=CardFinish.FOIL,
                 quantity=change,
+                # The page shows A's 1 foil copy (#970).
+                expected_quantity=1,
                 now=_PRE_WEEK_ONE_LOCKED,
             )
         )
@@ -5442,7 +5470,20 @@ def _edit_pool(
     now: datetime | None = None,
     finish: CardFinish = CardFinish.NONFOIL,
 ) -> CardPoolEntryResult:
-    """An admin sets the owner's copies of the world's card in `finish` (non-foil by default)."""
+    """An admin sets the owner's copies of the world's card in `finish` (non-foil by default),
+    from a page that loaded the current count."""
+    return _edit_pool_seen(world, quantity, _held(world, finish), now=now, finish=finish)
+
+
+def _edit_pool_seen(
+    world: SimpleNamespace,
+    quantity: int,
+    expected_quantity: int | None,
+    *,
+    now: datetime | None = None,
+    finish: CardFinish = CardFinish.NONFOIL,
+) -> CardPoolEntryResult:
+    """The same, from a page that loaded `expected_quantity` copies (None: it sent no count)."""
     return asyncio.run(
         update_card_pool_entry(
             world.db,
@@ -5453,6 +5494,7 @@ def _edit_pool(
             card_printing_id=world.card.id,
             finish=finish,
             quantity=quantity,
+            expected_quantity=expected_quantity,
             now=now,
         )
     )
@@ -6106,6 +6148,7 @@ _INTAKE_WRITES: dict[str, Any] = {
         card_printing_id=uuid.uuid4(),
         finish=CardFinish.NONFOIL,
         quantity=1,
+        expected_quantity=0,
     ),
 }
 
@@ -6319,6 +6362,7 @@ def test_a_pool_edit_to_zero_deletes_the_row_and_the_owners_deck_copies() -> Non
             card_printing_id=card.id,
             finish=CardFinish.NONFOIL,
             quantity=0,
+            expected_quantity=1,
             request_id="pool-edit-335",
             # Week 1's Weekly Add has locked, so its pick is no longer open (#537).
             now=_AFTER_WEEK_ONE,
@@ -6423,6 +6467,52 @@ def test_after_a_refused_commissioner_edit_the_weekly_add_still_saves_without_th
 
     assert saved.items == []
     assert _stored_quantities(world) == {}
+
+
+_STALE_POOL_EDIT = "This card's quantity changed since you opened it. Check it and save again."
+
+
+def _pool_after_a_weekly_add() -> SimpleNamespace:
+    """The commissioner's page loaded the owner's 2 copies; the owner's Weekly Add then made 3."""
+    world = _storing_finish_world(nonfoil=2)
+    _save_week_one(world, (world.card, CardFinish.NONFOIL, 1))
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 3}
+    return world
+
+
+@pytest.mark.parametrize("expected_quantity", [2, None], ids=["the old count", "no count"])
+def test_a_pool_edit_from_a_page_opened_before_a_change_is_refused_and_changes_nothing(
+    expected_quantity: int | None,
+) -> None:
+    # Taking one off the 2 it showed would set 1 and undo the player's add (#970).
+    world = _pool_after_a_weekly_add()
+    vault = _vault_rows(world)
+
+    error = _refused_pool_edit(
+        world, lambda world: _edit_pool_seen(world, 1, expected_quantity, now=_IN_WEEK_ONE)
+    )
+
+    assert (error.status_code, error.code, error.message) == (
+        409,
+        "card_pool_entry_stale",
+        _STALE_POOL_EDIT,
+    )
+    assert _vault_rows(world) == vault
+
+
+def test_a_pool_edit_from_a_page_with_the_current_count_saves_moves_and_audits() -> None:
+    world = _pool_after_a_weekly_add()
+
+    _edit_pool_seen(world, 1, 3, now=_IN_WEEK_ONE)
+
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 1}
+    assert _vault_rows(world) == [(world.card.id, 0, 1)]
+    [audit] = [
+        log
+        for log in world.db.added
+        if isinstance(log, AuditLog) and log.action == "card_pool.update_quantity"
+    ]
+    assert (audit.outcome, audit.metadata_json["quantity"]) == (AuditOutcome.SUCCEEDED, 1)
 
 
 @pytest.mark.parametrize("quantity_delta", [-1, 0])
@@ -7013,8 +7103,10 @@ def test_a_season_write_fills_a_vault_row_up_to_the_limit_and_no_further(
     assert _vault_finish_rows(world) == {CardFinish.NONFOIL: (99_997, 3)}
 
 
-def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_nothing() -> None:
-    world = _vault_limit_world(personal=99_998)
+def _commissioner_sets_pool(
+    world: SimpleNamespace, quantity: int, expected_quantity: int
+) -> httpx.Response:
+    """The viewer, made the season's commissioner, sets the owner's non-foil copies by the API."""
     world.db.session.execute(
         update(SeasonParticipant)
         .where(SeasonParticipant.user_id == world.viewer.id)
@@ -7029,7 +7121,8 @@ def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_
         "owner_user_id": str(world.owner.id),
         "card_printing_id": str(world.card.id),
         "finish": "nonfoil",
-        "quantity": 3,
+        "quantity": quantity,
+        "expected_quantity": expected_quantity,
     }
 
     async def send() -> httpx.Response:
@@ -7038,7 +7131,32 @@ def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             return await client.put(url, json=edit)
 
-    response = asyncio.run(send())
+    return asyncio.run(send())
+
+
+def test_a_commissioners_pool_edit_from_an_old_page_answers_409_and_changes_nothing() -> None:
+    world = _pool_after_a_weekly_add()
+    vault = _vault_rows(world)
+
+    response = _commissioner_sets_pool(world, 1, expected_quantity=2)
+
+    error = response.json()["error"]
+    assert (response.status_code, error["code"], error["message"]) == (
+        409,
+        "card_pool_entry_stale",
+        _STALE_POOL_EDIT,
+    )
+    assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 3}
+    assert _vault_rows(world) == vault
+    assert world.db.session.scalars(
+        select(AuditLog.id).where(AuditLog.action == "card_pool.update_quantity")
+    ).all() == []
+
+
+def test_a_commissioners_pool_edit_over_the_vault_limit_answers_422_and_changes_nothing() -> None:
+    world = _vault_limit_world(personal=99_998)
+
+    response = _commissioner_sets_pool(world, 3, expected_quantity=2)
 
     error = response.json()["error"]
     assert (response.status_code, error["code"], error["message"]) == (

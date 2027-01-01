@@ -7366,6 +7366,7 @@ async def _raise_the_reduced_card_to_three(sessionmaker: Any, world: SimpleNames
             card_printing_id=world.reduced,
             finish=CardFinish.NONFOIL,
             quantity=3,
+            expected_quantity=1,
         )
 
 
@@ -7793,6 +7794,7 @@ def test_a_running_seasons_copies_stay_locked_under_main_vault_edits_in_postgres
                 card_printing_id=card,
                 finish=CardFinish.NONFOIL,
                 quantity=0,
+                expected_quantity=2,
             )
         assert await _vault_quantities(sessionmaker, world.one_id) == {card: (3, 0)}
 
