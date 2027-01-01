@@ -5307,6 +5307,134 @@ def test_weekly_submission_refuses_raising_a_blocked_printing_across_finishes() 
     assert _stored_quantities(world) == {(world.owner.id, CardFinish.NONFOIL): 1}
 
 
+_IN_PRE_WEEK_ONE = datetime(2026, 6, 3, 16, 0, tzinfo=UTC)
+_PRE_WEEK_ONE_LOCKED = datetime(2026, 6, 10, 16, 0, tzinfo=UTC)
+
+
+def _save_a_pre_week_one(
+    world: SimpleNamespace, version: str, *picks: tuple[CardFinish, int]
+) -> card_pool_services.WeeklySubmission:
+    """A saves these picks of a _bye_world's card as Pre-Week 1 (stored week 1), still open."""
+    return asyncio.run(
+        card_pool_services.upsert_weekly_submission(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["a"],
+            week_number=1,
+            items=[
+                {"card_printing_id": world.card.id, "finish": finish, "quantity": quantity}
+                for finish, quantity in picks
+            ],
+            version=version,
+            now=_IN_PRE_WEEK_ONE,
+        )
+    )
+
+
+def _dropped_foil_world(*, nonfoil: int = 0) -> tuple[SimpleNamespace, str]:
+    """A's saved Pre-Week 1 foil pick (and non-foil ones) of a card a Scryfall sync then lists
+    as non-foil only (#920), and the version that save returned. B is the commissioner."""
+    world = _bye_world()
+    world.db = _StoringSQLiteSession(world.db.session)
+    picks = [(CardFinish.FOIL, 1), *([(CardFinish.NONFOIL, nonfoil)] if nonfoil else [])]
+    saved = _save_a_pre_week_one(world, card_pool_services.weekly_submission_version({}), *picks)
+    world.card.finishes = ["nonfoil"]
+    world.db.session.execute(
+        update(SeasonParticipant)
+        .where(SeasonParticipant.user_id == world.players["b"])
+        .values(role=SeasonParticipantRole.COMMISSIONER)
+    )
+    world.db.session.commit()
+    return world, saved.version
+
+
+def _correct_a_foil_copies(world: SimpleNamespace, correction: str, change: int) -> None:
+    """B corrects A's foil copies once Pre-Week 1 locks: sets them to `change` copies, or
+    adjusts week 1 by `change`."""
+    if correction == "set quantity":
+        asyncio.run(
+            update_card_pool_entry(
+                world.db,
+                season_id=world.season.id,
+                actor_user_id=world.players["b"],
+                actor_global_roles=(),
+                owner_user_id=world.players["a"],
+                card_printing_id=world.card.id,
+                finish=CardFinish.FOIL,
+                quantity=change,
+                now=_PRE_WEEK_ONE_LOCKED,
+            )
+        )
+        return
+    asyncio.run(
+        record_commissioner_weekly_adjustment(
+            world.db,
+            season_id=world.season.id,
+            actor_user_id=world.players["b"],
+            actor_global_roles=(),
+            owner_user_id=world.players["a"],
+            week_number=1,
+            card_printing_id=world.card.id,
+            finish=CardFinish.FOIL,
+            quantity_delta=change,
+            request_id="adjust-foil",
+            now=_PRE_WEEK_ONE_LOCKED,
+        )
+    )
+
+
+def test_a_weekly_add_removes_a_pick_in_a_finish_a_later_sync_dropped() -> None:
+    # #920: taking copies away needs no finish the printing lists; only adding copies does.
+    world, version = _dropped_foil_world()
+
+    saved = _save_a_pre_week_one(world, version)
+
+    assert saved.items == []
+    assert _stored_quantities(world) == {}
+
+
+def test_a_weekly_add_swaps_a_pick_in_a_dropped_finish_for_a_listed_one() -> None:
+    world, version = _dropped_foil_world()
+
+    saved = _save_a_pre_week_one(world, version, (CardFinish.NONFOIL, 1))
+
+    assert [(item.finish, item.quantity) for item in saved.items] == [(CardFinish.NONFOIL, 1)]
+    assert _stored_quantities(world) == {(world.players["a"], CardFinish.NONFOIL): 1}
+
+
+@pytest.mark.parametrize(("correction", "change"), [("set quantity", 0), ("weekly adjustment", -1)])
+def test_a_commissioner_lowers_a_locked_pick_in_a_dropped_finish(
+    correction: str, change: int
+) -> None:
+    world, _ = _dropped_foil_world()
+
+    _correct_a_foil_copies(world, correction, change)
+
+    assert _stored_quantities(world) == {}
+
+
+@pytest.mark.parametrize(
+    "write", ["weekly add", "weekly add finish swap", "set quantity", "weekly adjustment"]
+)
+def test_adding_copies_in_a_dropped_finish_is_still_refused(write: str) -> None:
+    world, version = _dropped_foil_world(nonfoil=1)
+    a = world.players["a"]
+
+    with pytest.raises(CardPoolValidationError) as raised:
+        if write == "weekly add":
+            _save_a_pre_week_one(world, version, (CardFinish.FOIL, 2), (CardFinish.NONFOIL, 1))
+        elif write == "weekly add finish swap":
+            # The printing's total stays at 2, so only the finish check refuses it.
+            _save_a_pre_week_one(world, version, (CardFinish.FOIL, 2))
+        elif write == "set quantity":
+            _correct_a_foil_copies(world, write, 2)
+        else:
+            _correct_a_foil_copies(world, write, 1)
+
+    assert raised.value.code == "finish_not_available"
+    assert _stored_quantities(world) == {(a, CardFinish.FOIL): 1, (a, CardFinish.NONFOIL): 1}
+
+
 def _edit_pool(
     world: SimpleNamespace,
     quantity: int,
