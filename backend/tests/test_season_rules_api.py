@@ -31,6 +31,7 @@ from app.modules.seasons.services import (
     SeasonLifecycleState,
     SeasonNotFoundError,
     SeasonRulesCopySourceResult,
+    SeasonRulesStaleError,
     SeasonRulesState,
     SeasonRulesVersionResult,
     SeasonServiceError,
@@ -96,16 +97,21 @@ def _save(db: FakeSeasonSession, **kwargs: object) -> SeasonRulesState | None:
     return asyncio.run(save_season_rules(db, **kwargs))  # type: ignore[arg-type]
 
 
-def test_commissioner_saves_rules_on_a_locked_active_season_and_notifies_other_players() -> None:
+# The version the page loaded is the latest one: the rules' id, or "" before any rules (#969).
+@pytest.mark.parametrize("has_rules", [False, True], ids=["no rules yet", "saved rules"])
+def test_commissioner_saves_rules_on_a_locked_active_season_and_notifies_other_players(
+    has_rules: bool,
+) -> None:
     commissioner = _user(username="commish", display_name="Commish")
     season = _active_season(commissioner.id)
     commissioner_row = _participant(season.id, commissioner.id, SeasonParticipantRole.COMMISSIONER)
     member_ids = (uuid.uuid4(), uuid.uuid4())
+    latest = _version(season.id, commissioner.id, "Old rules") if has_rules else None
     db = FakeSeasonSession(
         execute_results=[
             [season],
             [commissioner_row],
-            [],
+            [latest] if latest else [],
             [commissioner],
             [commissioner_row, *(_participant(season.id, member_id) for member_id in member_ids)],
         ]
@@ -117,6 +123,7 @@ def test_commissioner_saves_rules_on_a_locked_active_season_and_notifies_other_p
         actor_user_id=commissioner.id,
         actor_is_admin=False,
         rules_text="# Season rules\n\n- Be kind",
+        rules_version=str(latest.id) if latest else "",
         request_id="request-324",
     )
 
@@ -127,7 +134,8 @@ def test_commissioner_saves_rules_on_a_locked_active_season_and_notifies_other_p
     assert versions[0].season_id == season.id
     assert versions[0].rules_text == "# Season rules\n\n- Be kind"
     assert versions[0].created_by_user_id == commissioner.id
-    assert {notification.user_id for notification in notifications} == set(member_ids)
+    # One notice for each other player, once.
+    assert sorted(notification.user_id for notification in notifications) == sorted(member_ids)
     for notification in notifications:
         assert notification.type is NotificationType.SEASON_RULES_UPDATED
         assert notification.title == "Season rules updated"
@@ -144,7 +152,69 @@ def test_commissioner_saves_rules_on_a_locked_active_season_and_notifies_other_p
         rules_text="# Season rules\n\n- Be kind",
         updated_at=versions[0].created_at,
         updated_by_name="Commish",
+        id=versions[0].id,
     )
+
+
+def test_a_save_from_an_older_rules_version_is_refused_and_changes_nothing() -> None:
+    commissioner = _user(display_name="Commish")
+    season = _active_season(commissioner.id)
+    # Another commissioner saved since this page loaded the version before it.
+    latest = _version(season.id, uuid.uuid4(), "Newer rules")
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [_participant(season.id, commissioner.id, SeasonParticipantRole.COMMISSIONER)],
+            [latest],
+        ]
+    )
+
+    with pytest.raises(SeasonRulesStaleError) as refused:
+        _save(
+            db,
+            season_id=season.id,
+            actor_user_id=commissioner.id,
+            actor_is_admin=False,
+            rules_text="Older rules, typo fixed",
+            rules_version=str(uuid.uuid4()),
+        )
+
+    assert (refused.value.status_code, refused.value.code, refused.value.message) == (
+        409,
+        "season_rules_stale",
+        "These rules changed since you opened them. Check them and save again.",
+    )
+    # No rules version, notice or audit row.
+    assert db.added == []
+    assert db.commit_count == 0
+
+
+# A page from before the version sends none: refused like an old one, rules or not (AID-1009).
+@pytest.mark.parametrize("has_rules", [False, True], ids=["no rules yet", "saved rules"])
+def test_a_save_without_a_rules_version_is_refused(has_rules: bool) -> None:
+    commissioner = _user()
+    season = _active_season(commissioner.id)
+    latest = _version(season.id, commissioner.id, "Saved rules") if has_rules else None
+    db = FakeSeasonSession(
+        execute_results=[
+            [season],
+            [_participant(season.id, commissioner.id, SeasonParticipantRole.COMMISSIONER)],
+            [latest] if latest else [],
+        ]
+    )
+
+    with pytest.raises(SeasonRulesStaleError):
+        _save(
+            db,
+            season_id=season.id,
+            actor_user_id=commissioner.id,
+            actor_is_admin=False,
+            rules_text="New rules",
+            rules_version=None,
+        )
+
+    assert db.added == []
+    assert db.commit_count == 0
 
 
 def test_an_admin_who_is_not_playing_can_save_and_every_player_is_notified() -> None:
@@ -163,6 +233,7 @@ def test_an_admin_who_is_not_playing_can_save_and_every_player_is_notified() -> 
         actor_user_id=admin.id,
         actor_is_admin=True,
         rules_text="Rules",
+        rules_version="",
     )
 
     notifications = [item for item in db.added if isinstance(item, Notification)]
@@ -187,6 +258,7 @@ def test_a_player_cannot_save_rules() -> None:
             actor_user_id=player.id,
             actor_is_admin=False,
             rules_text="My rules",
+            rules_version="",
         )
 
     assert db.added == []
@@ -210,6 +282,7 @@ def test_an_archived_season_rejects_a_rules_save() -> None:
             actor_user_id=commissioner.id,
             actor_is_admin=False,
             rules_text="New rules",
+            rules_version="",
         )
 
     assert rejected.value.code == "season_archived"
@@ -236,12 +309,13 @@ def test_saving_the_current_rules_again_saves_and_sends_nothing() -> None:
         actor_user_id=commissioner.id,
         actor_is_admin=False,
         rules_text="Same rules",
+        rules_version=str(latest.id),
     )
 
     assert db.added == []
     assert db.commit_count == 0
     assert state == SeasonRulesState(
-        rules_text="Same rules", updated_at=UPDATED_AT, updated_by_name="Commish"
+        rules_text="Same rules", updated_at=UPDATED_AT, updated_by_name="Commish", id=latest.id
     )
 
 
@@ -262,6 +336,7 @@ def test_saving_empty_rules_on_a_season_without_rules_saves_nothing() -> None:
         actor_user_id=commissioner.id,
         actor_is_admin=False,
         rules_text="",
+        rules_version="",
     )
 
     assert db.added == []
@@ -442,7 +517,10 @@ def test_creating_a_season_with_rules_saves_the_first_version_without_notifying(
     assert not any(isinstance(item, Notification) for item in db.added)
     assert db.commit_count == 1
     assert result.detail.rules == SeasonRulesState(
-        rules_text="# Rules", updated_at=versions[0].created_at, updated_by_name="Commish"
+        rules_text="# Rules",
+        updated_at=versions[0].created_at,
+        updated_by_name="Commish",
+        id=versions[0].id,
     )
 
 
@@ -494,7 +572,9 @@ def _client_as(
 def test_season_response_includes_the_current_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     player = _user()
     season = _active_season(uuid.uuid4())
-    rules = SeasonRulesState(rules_text="# Rules", updated_at=UPDATED_AT, updated_by_name="Commish")
+    rules = SeasonRulesState(
+        rules_text="# Rules", updated_at=UPDATED_AT, updated_by_name="Commish", id=uuid.uuid4()
+    )
 
     async def fake_get_season_detail(*args: object, **kwargs: object) -> SeasonDetailResult:
         return _detail(season, rules)
@@ -508,6 +588,8 @@ def test_season_response_includes_the_current_rules(monkeypatch: pytest.MonkeyPa
     assert body["rules_text"] == "# Rules"
     assert body["rules_updated_at"] == "2026-11-30T18:00:00Z"
     assert body["rules_updated_by_name"] == "Commish"
+    # The version a rules save sends back (#969).
+    assert body["rules_version"] == str(rules.id)
 
 
 def test_season_response_without_rules_has_null_rules(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -525,6 +607,8 @@ def test_season_response_without_rules_has_null_rules(monkeypatch: pytest.Monkey
         None,
         None,
     )
+    # The empty version: a missing one is refused, so "none yet" has its own value (AID-1009).
+    assert body["rules_version"] == ""
 
 
 # Admin, and a non-admin season commissioner holding only the required grant (#585).
@@ -537,17 +621,20 @@ def test_put_rules_passes_the_text_and_returns_the_current_rules(
     monkeypatch: pytest.MonkeyPatch, admin: bool, permissions: tuple[str, ...]
 ) -> None:
     actor = _user(username="admin")
-    season_id = uuid.uuid4()
+    season_id, loaded_id, saved_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     calls: list[dict[str, object]] = []
 
     async def fake_save_season_rules(*args: object, **kwargs: object) -> SeasonRulesState:
         calls.append(kwargs)
-        return SeasonRulesState(rules_text="x" * 20_000, updated_at=UPDATED_AT, updated_by_name="admin")
+        return SeasonRulesState(
+            rules_text="x" * 20_000, updated_at=UPDATED_AT, updated_by_name="admin", id=saved_id
+        )
 
     monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
 
     response = _client_as(actor, admin=admin, permissions=permissions).put(
-        f"/api/v1/seasons/{season_id}/rules", json={"rules_text": "x" * 20_000}
+        f"/api/v1/seasons/{season_id}/rules",
+        json={"rules_text": "x" * 20_000, "rules_version": str(loaded_id)},
     )
 
     assert response.status_code == 200
@@ -556,11 +643,33 @@ def test_put_rules_passes_the_text_and_returns_the_current_rules(
     assert calls[0]["actor_user_id"] == actor.id
     assert calls[0]["actor_is_admin"] is admin
     assert calls[0]["rules_text"] == "x" * 20_000
+    assert calls[0]["rules_version"] == str(loaded_id)
+    # The new version, for the page's next save (#969).
     assert response.json() == {
         "rules_text": "x" * 20_000,
         "rules_updated_at": "2026-11-30T18:00:00Z",
         "rules_updated_by_name": "admin",
+        "rules_version": str(saved_id),
     }
+
+
+def test_put_rules_answers_a_stale_save_with_409(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    async def fake_save_season_rules(*args: object, **kwargs: object) -> None:
+        calls.append(kwargs)
+        raise SeasonRulesStaleError()
+
+    monkeypatch.setattr(season_services, "save_season_rules", fake_save_season_rules)
+
+    # No version: the schema takes it, and the service refuses it.
+    response = _client_as(_user(), permissions=("season_settings.write",)).put(
+        f"/api/v1/seasons/{uuid.uuid4()}/rules", json={"rules_text": "Rules"}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "season_rules_stale"
+    assert calls[0]["rules_version"] is None
 
 
 def test_put_rules_rejects_text_over_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:

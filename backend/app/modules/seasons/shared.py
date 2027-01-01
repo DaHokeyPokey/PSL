@@ -120,6 +120,8 @@ class SeasonRulesState:
     rules_text: str
     updated_at: datetime
     updated_by_name: str | None
+    # The rules version's id: a rules save sends it back, and the server refuses an older one (#969).
+    id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -362,6 +364,14 @@ class SeasonSettingsStaleError(SeasonServiceError):
             status_code=409,
             code="season_settings_stale",
             message="These settings changed since you opened them. Check them and save again.",
+        )
+
+class SeasonRulesStaleError(SeasonServiceError):
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=409,
+            code="season_rules_stale",
+            message="These rules changed since you opened them. Check them and save again.",
         )
 
 class SeasonNotInCatchUpError(SeasonServiceError):
@@ -983,6 +993,7 @@ async def _rules_state(db: SeasonDbSession, version: SeasonRulesVersion) -> Seas
         rules_text=version.rules_text,
         updated_at=version.created_at,
         updated_by_name=_user_name(saver.display_name, saver.username) if saver else None,
+        id=version.id,
     )
 
 

@@ -26,9 +26,9 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { safeSeasonError, safeSeasonWindowError } from "../seasons/seasonErrors";
+import { isSeasonRulesStale, safeSeasonError, safeSeasonWindowError } from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
-import { SeasonRulesEditor } from "./SeasonRulesEditor";
+import { SeasonRulesEditor, UseSavedRulesButton } from "./SeasonRulesEditor";
 import { canEditSeasonRules, canManageSeason, isAdminSession } from "./seasonPermissions";
 
 interface ViewedVersion {
@@ -54,7 +54,7 @@ export function SeasonRulesSection({
   const historyHeadingId = useId();
   const [viewedVersion, setViewedVersion] = useState<ViewedVersion | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ReactNode>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   // Only the newest history refresh may set the list; an older one can answer last.
@@ -131,12 +131,31 @@ export function SeasonRulesSection({
     setError(null);
     setSuccess(null);
     try {
-      setSavedRules(await saveSeasonRules(seasonId, rulesText));
+      setSavedRules(await saveSeasonRules(seasonId, rulesText, savedRules?.rulesVersion ?? null));
       // A new saved baseline changes what every earlier answer said about unsaved edits: windows ask again.
       askedDraftsRef.current.clear();
       setSuccess("Rules saved.");
     } catch (caught) {
-      throw new Error(safeSeasonError(caught, "We could not save the rules."));
+      const message = safeSeasonError(caught, "We could not save the rules.");
+      // Saved elsewhere since this page loaded them (#969): the saved rules become the baseline, and the typed text
+      // stays, unsaved, so nothing older goes back and nothing typed is lost.
+      const reloaded = isSeasonRulesStale(caught) ? await loadSeason(seasonId).catch(() => null) : null;
+      if (!reloaded) {
+        throw new Error(message);
+      }
+      setSavedRules(reloaded);
+      askedDraftsRef.current.clear();
+      setError(
+        <>
+          {message} Yours are still in the editor, not saved.{" "}
+          <UseSavedRulesButton
+            onClick={() => {
+              setRulesText(reloaded.rulesText ?? "");
+              setError(null);
+            }}
+          />
+        </>
+      );
     } finally {
       setIsSaving(false);
     }

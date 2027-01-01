@@ -8456,6 +8456,11 @@
             ],
             "title": "Rules Updated By Name"
           },
+          "rules_version": {
+            "description": "The latest rules version's id as the rules editor loaded it, or an empty string before any rules; a rules save from any other version, or with none, is refused with 409 season_rules_stale (#969).",
+            "title": "Rules Version",
+            "type": "string"
+          },
           "season_end_date": {
             "anyOf": [
               {
@@ -8601,6 +8606,7 @@
           "rules_text",
           "rules_updated_at",
           "rules_updated_by_name",
+          "rules_version",
           "min_season_pack_count",
           "min_initial_pack_count",
           "initial_pack_count_locked",
@@ -9342,12 +9348,18 @@
               }
             ],
             "title": "Rules Updated By Name"
+          },
+          "rules_version": {
+            "description": "The latest rules version's id as the rules editor loaded it, or an empty string before any rules; a rules save from any other version, or with none, is refused with 409 season_rules_stale (#969).",
+            "title": "Rules Version",
+            "type": "string"
           }
         },
         "required": [
           "rules_text",
           "rules_updated_at",
-          "rules_updated_by_name"
+          "rules_updated_by_name",
+          "rules_version"
         ],
         "title": "SeasonRulesResponse",
         "type": "object"
@@ -9358,6 +9370,19 @@
             "maxLength": 20000,
             "title": "Rules Text",
             "type": "string"
+          },
+          "rules_version": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest rules version's id as the rules editor loaded it, or an empty string before any rules; a rules save from any other version, or with none, is refused with 409 season_rules_stale (#969).",
+            "title": "Rules Version"
           }
         },
         "required": [

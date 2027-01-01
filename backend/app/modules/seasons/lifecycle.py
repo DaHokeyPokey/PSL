@@ -84,6 +84,7 @@ from .shared import (
     SeasonNotFoundError,
     SeasonNotInCatchUpError,
     SeasonRulesCopySourceResult,
+    SeasonRulesStaleError,
     SeasonRulesState,
     SeasonRulesVersionResult,
     SeasonServiceError,
@@ -1750,6 +1751,7 @@ async def save_season_rules(
     actor_user_id: uuid.UUID,
     actor_is_admin: bool,
     rules_text: str,
+    rules_version: str | None,
     request_id: str | None = None,
 ) -> SeasonRulesState | None:
     try:
@@ -1769,6 +1771,10 @@ async def save_season_rules(
                 message="Archived season rules cannot be changed.",
             )
         latest = await _load_latest_rules_version(db, season_id=season.id)
+        # An editor opened before another save, or one that sends no version, would put older
+        # rules back and notify every player again (#969). "" is the version before any rules.
+        if rules_version is None or rules_version != (str(latest.id) if latest else ""):
+            raise SeasonRulesStaleError()
         if rules_text == (latest.rules_text if latest is not None else ""):
             return await _rules_state(db, latest) if latest is not None else None
 

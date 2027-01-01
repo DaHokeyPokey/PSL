@@ -25,3 +25,8 @@ export function safeSeasonWindowError(error: unknown, notFound: string, fallback
 export function isSeasonSettingsStale(error: unknown): error is ApiClientError {
   return error instanceof ApiClientError && error.code === "season_settings_stale";
 }
+
+// The same for a rules save (#969): the page reloads the rules and keeps the text typed into the editor.
+export function isSeasonRulesStale(error: unknown): error is ApiClientError {
+  return error instanceof ApiClientError && error.code === "season_rules_stale";
+}

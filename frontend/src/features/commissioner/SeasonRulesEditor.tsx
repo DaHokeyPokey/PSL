@@ -206,3 +206,12 @@ export function SeasonRulesEditor({
     </>
   );
 }
+
+// When the rules were saved elsewhere, the editor keeps what was typed and this swaps in the saved copy (AID-980, #969).
+export function UseSavedRulesButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="button is-small" onClick={onClick} type="button">
+      Use the saved rules
+    </button>
+  );
+}
