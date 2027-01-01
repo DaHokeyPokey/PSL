@@ -6,12 +6,13 @@ import os
 import random
 import subprocess
 import sys
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import unquote
 from uuid import UUID, uuid4
 
@@ -73,6 +74,7 @@ from app.modules.decks.models import ProfileDeck, ProfileDeckCard, SeasonDeck, S
 from app.modules.decks.profile_decks import ProfileDeckSaveCard
 from app.modules.imports import limits as import_limits
 from app.modules.imports import routes as import_routes
+from app.modules.imports.dispatch import parse_import_source
 from app.modules.imports.domain import ImportRow, ResolutionStatus, SourceSection
 from app.modules.imports.resolution import resolve_exact_printings
 from app.modules.profile import services as profile_services
@@ -1322,6 +1324,112 @@ def test_an_import_request_needs_one_pool_connection_and_invalid_imports_still_c
         integration_loop.run_until_complete(scenario())
     finally:
         integration_loop.run_until_complete(engine.dispose())
+
+
+class _WatchedImportSlots(asyncio.Semaphore):
+    """The import slots, noting the most held at once and when a request queues for one."""
+
+    def __init__(self) -> None:
+        super().__init__(import_routes.IMPORT_PARSE_MAX_CONCURRENCY)
+        self.held = self.peak = 0
+        self.queued = asyncio.Event()
+
+    async def acquire(self) -> Literal[True]:
+        if self.locked():
+            self.queued.set()
+        await super().acquire()
+        self.held += 1
+        self.peak = max(self.peak, self.held)
+        return True
+
+    def release(self) -> None:
+        self.held -= 1
+        super().release()
+
+
+@pytest.mark.usefixtures("postgres_engine")
+def test_two_paused_previews_and_a_queued_export_finish_on_one_pool_connection(
+    integration_loop: asyncio.AbstractEventLoop,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #923: a request that waited for an import slot while holding the only pool connection
+    # would leave the two slot holders' card lookups to time out.
+    settings = get_settings()
+    assert settings.database_url
+    engine = create_async_engine(
+        settings.database_url,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=2,
+        connect_args={"server_settings": {"search_path": settings.database_schema}},
+    )
+    sessionmaker = async_sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(db_session, "get_sessionmaker", lambda: sessionmaker)
+    monkeypatch.setattr(auth_dependencies, "get_engine", lambda: engine)
+    slots = _WatchedImportSlots()
+    monkeypatch.setattr(import_routes, "_import_parse_slots", slots)
+    parsing = threading.Semaphore(0)
+    resume = threading.Event()
+
+    def paused_parse(**kwargs: Any) -> Any:
+        parsing.release()
+        resume.wait(10)
+        return parse_import_source(**kwargs)
+
+    monkeypatch.setattr(import_routes, "parse_import_source", paused_parse)
+    user_id = uuid4()
+
+    async def scenario() -> list[httpx.Response]:
+        async with sessionmaker.begin() as session:
+            user = User(
+                id=user_id,
+                email=f"import-slots-{user_id}@example.test",
+                username=f"import_slots_{user_id.hex[:16]}",
+                password_hash="integration-only",
+                status=UserStatus.ACTIVE,
+                email_verified_at=utc_now(),
+            )
+            session.add(user)
+            await session.flush()
+            await rbac.ensure_member_role_for_verified_user(
+                session, user=user, reason="integration", audit=False
+            )
+            created = await create_user_session(session, user_id=user_id)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+            cookies={settings.session_cookie_name: created.raw_session_token},
+            headers={"origin": "http://testserver"},
+        ) as client:
+            previews = [
+                asyncio.create_task(
+                    client.post(
+                        "/api/v1/imports/preview",
+                        json={"destination": "profile_vault", "text": "1 Opt"},
+                    )
+                )
+                for _ in range(2)
+            ]
+            for _ in previews:
+                assert await asyncio.to_thread(parsing.acquire, timeout=10)
+            export = asyncio.create_task(
+                client.get("/api/v1/profile/me/vault/download", params={"format": "csv"})
+            )
+            await asyncio.wait_for(slots.queued.wait(), 10)
+            resume.set()
+            return await asyncio.wait_for(asyncio.gather(*previews, export), 30)
+
+    try:
+        responses = integration_loop.run_until_complete(scenario())
+    finally:
+        resume.set()
+        integration_loop.run_until_complete(engine.dispose())
+
+    assert [response.status_code for response in responses] == [200] * 3, [
+        response.text for response in responses
+    ]
+    assert slots.peak == import_routes.IMPORT_PARSE_MAX_CONCURRENCY
+    assert (slots.held, slots._value) == (0, import_routes.IMPORT_PARSE_MAX_CONCURRENCY)
 
 
 @pytest.mark.usefixtures("postgres_engine")

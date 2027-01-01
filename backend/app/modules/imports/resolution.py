@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from uuid import UUID
 
 from sqlalchemy import Select, Subquery, and_, func, select, tuple_, union
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
 from app.modules.cards.models import CardPrinting, ScryfallSet
 from app.modules.cards.services import CardSearchResult, SearchDbSession, _normalized_query
@@ -220,8 +220,32 @@ def _infer_printing(resolution: RowResolution) -> RowResolution:
 
 
 def _candidates() -> Select[tuple[CardPrinting, ScryfallSet, bool]]:
-    return select(CardPrinting, ScryfallSet, _ALLOWED).join(
-        ScryfallSet, CardPrinting.set_id == ScryfallSet.id
+    # Only the columns the match and the preview answer read (`ImportPrintingSummary`), not
+    # whole rows; any other column raises instead of loading (#923).
+    return (
+        select(CardPrinting, ScryfallSet, _ALLOWED)
+        .join(ScryfallSet, CardPrinting.set_id == ScryfallSet.id)
+        .options(
+            load_only(
+                CardPrinting.scryfall_id,
+                CardPrinting.name,
+                CardPrinting.search_name,
+                CardPrinting.collector_number,
+                CardPrinting.rarity,
+                CardPrinting.finishes,
+                raiseload=True,
+            ),
+            load_only(
+                ScryfallSet.code,
+                ScryfallSet.arena_code,
+                ScryfallSet.name,
+                ScryfallSet.released_at,
+                ScryfallSet.icon_svg_uri,
+                ScryfallSet.group_code,
+                ScryfallSet.group_name,
+                raiseload=True,
+            ),
+        )
     )
 
 
