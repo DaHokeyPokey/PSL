@@ -88,6 +88,8 @@ function seasonEnvelope(overrides: Record<string, unknown> = {}): Response {
 
 const SETTINGS_STALE = "These settings changed since you opened them. Check them and save again.";
 const RULES_STALE = "These rules changed since you opened them. Check them and save again.";
+// A refused rules save whose reload matches the text typed here: nothing is left to save (#969).
+const RULES_MATCH = "These rules were saved elsewhere, and yours match the saved copy.";
 
 // A season as the server keeps it (#909): a settings save from a version other than the stored one, as an old page sends,
 // is refused, and each save answers the next version.
@@ -7653,6 +7655,43 @@ describe("Commissioner season rules", () => {
     expect(stored.rules_text).toBe("# Mine again");
   });
 
+  it("says the rules match the saved copy when another device saved the same text first (#969)", async () => {
+    // Two tabs cleared the same rules; this one saves second, from the version both loaded.
+    let stored: Record<string, unknown> = savedRules;
+    const fetchMock = rulesFetchMock({}, (method, path) => {
+      if (method === "GET" && path === "/api/v1/seasons/season-1") {
+        return seasonEnvelope({ lifecycle_phase: "regular_season", status: "active", ...stored });
+      }
+      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+        return jsonResponse({ error: { code: "season_rules_stale", message: RULES_STALE } }, { status: 409 });
+      }
+      return undefined;
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    const editor = await openRulesEditor();
+    fireEvent.change(editor, { target: { value: "" } });
+    stored = {
+      rules_text: "",
+      rules_updated_at: "2026-12-01T17:00:00Z",
+      rules_updated_by_name: "Admin Helper",
+      rules_version: "version-3"
+    };
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await confirmStep(user, "Save rules");
+
+    // The editor already holds the saved rules: no "not saved", no swap, and Save has nothing to send.
+    expect(await screen.findByText(RULES_MATCH)).toBeTruthy();
+    expect(screen.queryByText(/not saved/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use the saved rules" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(editor.value).toBe("");
+    expect(screen.getByText("Last updated Dec 1, 2026 by Admin Helper")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(rulesWrites(fetchMock)).toHaveLength(1);
+  });
+
   it("lists the saved versions, opens one read-only and restores it into the editor", async () => {
     const fetchMock = rulesFetchMock({}, (_method, path) =>
       path === "/api/v1/seasons/season-1/rules/versions/version-1"
@@ -8699,6 +8738,100 @@ describe("Commissioner season rules", () => {
         { rules_text: "# Draft rules", rules_version: "rules-2" }
       ]);
       expect(server.season).toMatchObject({ rules_text: "# Draft rules" });
+    }
+  );
+
+  it.each(["Save draft", "Save and publish"])(
+    "keeps rules typed here, unsaved, when %s finds the loaded rules saved over and put back elsewhere (#969)",
+    async (action) => {
+      const server = settingsServer(savedRules);
+      const fetchMock = draftServerFetch(server);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      await loadSavedDraft(user);
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      // Another device saves other rules, then restores the ones this form loaded: the same text, a newer version.
+      server.saveRules({ rules_text: "# Remote rules", rules_version: server.season.rules_version });
+      server.saveRules({ rules_text: oldRules, rules_version: server.season.rules_version });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+
+      const notice = await screen.findByText(/These rules changed since you opened them/);
+      expect(notice.textContent).toContain(`${RULES_STALE} Yours are still in the editor, not saved.`);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+      expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE, RULES_SAVE]);
+      expect(server.season).toMatchObject({ rules_text: oldRules, status: "draft" });
+
+      await user.click(within(notice).getByRole("button", { name: "Use the saved rules" }));
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe(oldRules);
+      expect(screen.queryByText(/These rules changed since you opened them/)).toBeNull();
+
+      // Typed again, the next save goes through on the restored version.
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+      await waitFor(() => {
+        expect(draftWrites(fetchMock)).toEqual([
+          SETTINGS_SAVE,
+          RULES_SAVE,
+          SETTINGS_SAVE,
+          RULES_SAVE,
+          ...(action === "Save and publish" ? ["POST /api/v1/seasons/season-1/publish"] : [])
+        ]);
+      });
+      expect(sentRules(fetchMock)).toEqual([
+        { rules_text: "# Draft rules", rules_version: "rules-1" },
+        { rules_text: "# Draft rules", rules_version: "rules-3" }
+      ]);
+      expect(server.season).toMatchObject({ rules_text: "# Draft rules" });
+    }
+  );
+
+  it.each(["Save draft", "Save and publish"])(
+    "says the rules match the saved copy when %s finds the same rules saved elsewhere, and sends them no more (#969)",
+    async (action) => {
+      const server = settingsServer(savedRules);
+      const fetchMock = draftServerFetch(server);
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderAt("/commissioner/create-season");
+      await loadSavedDraft(user);
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Draft rules" } });
+      // Another device saves the same rules between this form's settings save and its rules save. Earlier, the
+      // settings answer would carry them, and the form would send no rules.
+      const saveSettings = server.save;
+      server.save = (body: unknown) => {
+        const answer = saveSettings(body);
+        server.save = saveSettings;
+        server.saveRules({ rules_text: "# Draft rules", rules_version: server.season.rules_version });
+        return answer;
+      };
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+
+      expect(await screen.findByText(RULES_MATCH)).toBeTruthy();
+      expect(screen.queryByText(/not saved/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Use the saved rules" })).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect((screen.getByLabelText("Rules text") as HTMLTextAreaElement).value).toBe("# Draft rules");
+      expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE, RULES_SAVE]);
+      expect(server.season).toMatchObject({ status: "draft" });
+
+      // The rules are the draft's own now, so the next save sends only the settings.
+      await user.click(screen.getByRole("button", { name: action }));
+      await fireConfirmStep(action);
+      await waitFor(() => {
+        expect(draftWrites(fetchMock)).toEqual([
+          SETTINGS_SAVE,
+          RULES_SAVE,
+          SETTINGS_SAVE,
+          ...(action === "Save and publish" ? ["POST /api/v1/seasons/season-1/publish"] : [])
+        ]);
+      });
     }
   );
 

@@ -19,7 +19,12 @@ import {
 } from "../../api/seasons";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { isSeasonRulesStale, isSeasonSettingsStale, safeSeasonError } from "../seasons/seasonErrors";
+import {
+  isSeasonRulesStale,
+  isSeasonSettingsStale,
+  RULES_MATCH_SAVED_COPY,
+  safeSeasonError
+} from "../seasons/seasonErrors";
 import { numberField, SEASON_SETTING_DEFAULTS, seasonDateErrors } from "../seasons/seasonSettings";
 import { SeasonRulesEditor, UseSavedRulesButton } from "./SeasonRulesEditor";
 import {
@@ -335,6 +340,8 @@ export function CreateSeasonForm({
     if (!(isSeasonSettingsStale(caught) || rulesStale) || draftId === null) {
       return false;
     }
+    // Read here, where both checks have narrowed the refusal.
+    const refusal = caught.userMessage;
     const reloaded = await loadSeason(draftId).catch(() => null);
     if (!reloaded) {
       return false;
@@ -362,16 +369,19 @@ export function CreateSeasonForm({
     editedFieldsRef.current.clear();
     openDraft(reloaded);
     if (keptRules === null) {
-      setError(caught.userMessage);
+      // A refused rules save was sent only for rules edited here, so the reload already holds them.
+      setError(rulesStale ? RULES_MATCH_SAVED_COPY : refusal);
       return true;
     }
     setForm((current) => ({ ...current, rulesText: keptRules }));
     setError(
-      savedRules === loadedRules ? (
-        caught.userMessage
+      // Unchanged saved rules mean only the settings were refused; a refused rules save always offers the saved ones,
+      // even when they were put back as this form loaded them.
+      !rulesStale && savedRules === loadedRules ? (
+        refusal
       ) : (
         <>
-          {caught.userMessage}{" "}
+          {refusal}{" "}
           {rulesStale
             ? "Yours are still in the editor, not saved."
             : "The rules were changed there too; yours are still in the editor, not saved."}{" "}

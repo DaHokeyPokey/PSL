@@ -30,3 +30,7 @@ export function isSeasonSettingsStale(error: unknown): error is ApiClientError {
 export function isSeasonRulesStale(error: unknown): error is ApiClientError {
   return error instanceof ApiClientError && error.code === "season_rules_stale";
 }
+
+// A refused rules save whose reload already holds the text typed here (#969): the rules editor and the draft form say
+// this instead of "not saved", since nothing is left to save.
+export const RULES_MATCH_SAVED_COPY = "These rules were saved elsewhere, and yours match the saved copy.";

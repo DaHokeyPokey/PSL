@@ -26,7 +26,12 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
-import { isSeasonRulesStale, safeSeasonError, safeSeasonWindowError } from "../seasons/seasonErrors";
+import {
+  isSeasonRulesStale,
+  RULES_MATCH_SAVED_COPY,
+  safeSeasonError,
+  safeSeasonWindowError
+} from "../seasons/seasonErrors";
 import { SeasonRulesMarkdown } from "../seasons/SeasonRulesMarkdown";
 import { SeasonRulesEditor, UseSavedRulesButton } from "./SeasonRulesEditor";
 import { canEditSeasonRules, canManageSeason, isAdminSession } from "./seasonPermissions";
@@ -146,15 +151,19 @@ export function SeasonRulesSection({
       setSavedRules(reloaded);
       askedDraftsRef.current.clear();
       setError(
-        <>
-          {message} Yours are still in the editor, not saved.{" "}
-          <UseSavedRulesButton
-            onClick={() => {
-              setRulesText(reloaded.rulesText ?? "");
-              setError(null);
-            }}
-          />
-        </>
+        rulesText === (reloaded.rulesText ?? "") ? (
+          RULES_MATCH_SAVED_COPY
+        ) : (
+          <>
+            {message} Yours are still in the editor, not saved.{" "}
+            <UseSavedRulesButton
+              onClick={() => {
+                setRulesText(reloaded.rulesText ?? "");
+                setError(null);
+              }}
+            />
+          </>
+        )
       );
     } finally {
       setIsSaving(false);
