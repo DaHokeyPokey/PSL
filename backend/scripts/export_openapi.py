@@ -10,12 +10,18 @@ from typing import Any
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 OPENAPI_OUTPUT_PATH = BACKEND_ROOT / "openapi.json"
 
+# Placeholders pass the production start-up checks (#904); the export sends no email and serves no one.
 _EXPORT_ENVIRONMENT = {
     "PSL_ENVIRONMENT": "production",
     "PSL_APP_NAME": "Progressive Sealed League API",
     "PSL_API_V1_PREFIX": "/api/v1",
-    "PSL_FRONTEND_BASE_URL": "http://localhost:5173",
+    "PSL_FRONTEND_BASE_URL": "https://psl.example.test",
     "PSL_AUDIT_CORRELATION_KEY": "openapi-export-placeholder",
+    "PSL_AUTH_RATE_LIMIT_KEY": "openapi-export-placeholder",
+    "PSL_EMAIL_PROVIDER": "resend",
+    "PSL_EMAIL_FROM": "openapi-export@example.test",
+    "PSL_RESEND_API_KEY": "openapi-export-placeholder",
+    "FORWARDED_ALLOW_IPS": "127.0.0.1",
 }
 _EXPORT_UNSET_ENVIRONMENT = ("PSL_DATABASE_URL", "PSL_DEBUG", "PSL_SQL_ECHO")
 

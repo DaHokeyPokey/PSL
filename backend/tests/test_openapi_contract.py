@@ -1,6 +1,7 @@
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,22 @@ def test_season_member_avatar_is_documented_as_an_image() -> None:
     }
 
 
+@pytest.fixture
+def export_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """render_openapi() sets its production environment in this process; undo it afterwards.
+
+    Otherwise later tests would see its placeholder Resend setup and its cached production settings.
+    """
+    from app.core.config import get_settings
+    from scripts.export_openapi import _EXPORT_ENVIRONMENT
+
+    for name, value in _EXPORT_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)  # recorded, so teardown restores the value from before
+    yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("export_environment")
 def test_export_openapi_is_deterministic_without_database(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -68,6 +85,7 @@ def test_export_openapi_is_deterministic_without_database(
     assert '"ApiErrorResponse"' in first
 
 
+@pytest.mark.usefixtures("export_environment")
 def test_checked_in_openapi_artifact_matches_export() -> None:
     from scripts.export_openapi import OPENAPI_OUTPUT_PATH, render_openapi
 

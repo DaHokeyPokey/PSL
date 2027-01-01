@@ -424,7 +424,9 @@ def set_trusted_browser_cookie(
             str(user_id), nonce, password_hash, settings=settings
         )
     except AuthRateLimiterUnavailableError:
-        return  # no key outside local: no cookie, and the sign-in still succeeds (D-086)
+        # Only without a key outside local environments, where the web app no longer starts (#904).
+        # Kept so a missing key never fails a sign-in: no cookie, and the sign-in succeeds (D-086).
+        return
     response.set_cookie(
         key=TRUSTED_BROWSER_COOKIE_NAME,
         value=f"{user_id}.{nonce}.{signature}",

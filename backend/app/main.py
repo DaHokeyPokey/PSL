@@ -15,7 +15,7 @@ from starlette.staticfiles import PathLike
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.router import api_router
-from app.core.config import get_settings, normalized_origin
+from app.core.config import get_settings, normalized_origin, reject_unsafe_web_start_settings
 from app.core.errors import (
     API_ERROR_RESPONSES,
     _error_response,
@@ -205,6 +205,7 @@ class _CacheControlStaticFiles(StaticFiles):
 
 def create_app(frontend_dist: Path = _DEFAULT_FRONTEND_DIST) -> FastAPI:
     settings = get_settings()
+    reject_unsafe_web_start_settings(settings)
     is_local_environment = settings.environment.strip().casefold() in _LOCAL_ENVIRONMENTS
 
     @asynccontextmanager
