@@ -167,19 +167,131 @@ def test_security_headers_are_set() -> None:
     assert "unsafe-eval" not in response.headers["content-security-policy"]
 
 
+# A production setup that starts (#904); each refusal case below breaks one value.
+_PRODUCTION_SETTINGS: dict[str, Any] = {
+    "environment": "production",
+    "audit_correlation_key": SecretStr("test-" + "audit-correlation-key"),
+    "frontend_base_url": "https://psl.example.test",
+    "auth_rate_limit_key": "test-" + "rate-limit-key",
+    "email_provider": "resend",
+    "resend_api_key": "test-" + "resend-api-key",
+    "email_from": "PSL <noreply@psl.example.test>",
+}
+_PROXY_ADDRESS = "172.18.0.1"
+
+
+def _use_production_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    forwarded_allow_ips: str | None = _PROXY_ADDRESS,
+    **overrides: Any,
+) -> None:
+    settings = Settings(**{**_PRODUCTION_SETTINGS, **overrides})
+    monkeypatch.setattr(app_main, "get_settings", lambda: settings)
+    # Uvicorn reads it from the environment, and so does the start-up check.
+    if forwarded_allow_ips is None:
+        monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    else:
+        monkeypatch.setenv("FORWARDED_ALLOW_IPS", forwarded_allow_ips)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "forwarded_allow_ips", "setting"),
+    [
+        ({"auth_rate_limit_key": None}, _PROXY_ADDRESS, "PSL_AUTH_RATE_LIMIT_KEY"),
+        ({"auth_rate_limit_key": "   "}, _PROXY_ADDRESS, "PSL_AUTH_RATE_LIMIT_KEY"),
+        ({"email_provider": "local"}, _PROXY_ADDRESS, "PSL_EMAIL_PROVIDER"),
+        ({"email_provider": "smtp"}, _PROXY_ADDRESS, "PSL_EMAIL_PROVIDER"),
+        ({"resend_api_key": None}, _PROXY_ADDRESS, "PSL_RESEND_API_KEY"),
+        ({"resend_api_key": " "}, _PROXY_ADDRESS, "PSL_RESEND_API_KEY"),
+        ({"email_from": None}, _PROXY_ADDRESS, "PSL_EMAIL_FROM"),
+        ({"email_from": " "}, _PROXY_ADDRESS, "PSL_EMAIL_FROM"),
+        ({"frontend_base_url": "http://localhost:5173"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "https://psl.localhost"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://127.0.0.1:8000"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://[::1]:8000"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        # A trailing DNS dot, and IPv4 spellings a browser reads as 127.0.0.1 (WHATWG URL).
+        ({"frontend_base_url": "https://localhost."}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "https://app.localhost."}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://127.0.0.1."}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://127.1"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://2130706433"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://0x7f.0.0.1"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://0177.0.0.1"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({}, None, "FORWARDED_ALLOW_IPS"),
+        ({}, "", "FORWARDED_ALLOW_IPS"),
+        ({}, "  ", "FORWARDED_ALLOW_IPS"),
+        ({}, "*", "FORWARDED_ALLOW_IPS"),
+    ],
+)
+def test_production_start_refuses_a_setting_that_would_fail_every_player(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    overrides: dict[str, Any],
+    forwarded_allow_ips: str | None,
+    setting: str,
+) -> None:
+    _use_production_settings(monkeypatch, forwarded_allow_ips=forwarded_allow_ips, **overrides)
+
+    with pytest.raises(ValueError, match=setting) as refused:
+        app_main.create_app(frontend_dist=tmp_path / "missing")
+
+    # The message names the setting, never its value.
+    assert "test-" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "forwarded_allow_ips"),
+    [
+        ({}, _PROXY_ADDRESS),
+        ({}, "172.18.0.0/16"),
+        ({"email_provider": " Resend "}, _PROXY_ADDRESS),
+        ({"frontend_base_url": "https://203.0.113.7"}, _PROXY_ADDRESS),
+        ({"frontend_base_url": "https://[2001:db8::1]"}, _PROXY_ADDRESS),
+        # A numeric label that is not the last one is an ordinary hostname.
+        ({"frontend_base_url": "https://127.example.test"}, _PROXY_ADDRESS),
+    ],
+)
+def test_production_starts_when_every_setting_is_in_place(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    overrides: dict[str, Any],
+    forwarded_allow_ips: str,
+) -> None:
+    _use_production_settings(monkeypatch, forwarded_allow_ips=forwarded_allow_ips, **overrides)
+
+    production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
+
+    assert TestClient(production_app).get("/healthz").status_code == 200
+
+
+@pytest.mark.parametrize("environment", ["local", "development", "test"])
+def test_local_environments_start_with_the_default_settings(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    environment: str,
+) -> None:
+    settings = Settings(
+        environment=environment,
+        frontend_base_url="http://localhost:5173",
+        auth_rate_limit_key=None,
+        email_provider="local",
+        resend_api_key=None,
+        email_from=None,
+    )
+    monkeypatch.setattr(app_main, "get_settings", lambda: settings)
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+
+    local_app = app_main.create_app(frontend_dist=tmp_path / "missing")
+
+    assert TestClient(local_app).get("/healthz").status_code == 200
+
+
 def test_production_security_headers_include_hsts(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(
-        app_main,
-        "get_settings",
-        lambda: Settings(
-            environment="production",
-            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
-            frontend_base_url="https://psl.example.test",
-        ),
-    )
+    _use_production_settings(monkeypatch)
     production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
 
     response = TestClient(production_app).get("/healthz")
@@ -209,15 +321,7 @@ def test_production_csrf_trusts_only_the_configured_frontend_origin(
     origin: str,
     expected_status: int,
 ) -> None:
-    monkeypatch.setattr(
-        app_main,
-        "get_settings",
-        lambda: Settings(
-            environment="production",
-            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
-            frontend_base_url=frontend_base_url,
-        ),
-    )
+    _use_production_settings(monkeypatch, frontend_base_url=frontend_base_url)
     production_app = app_main.create_app(frontend_dist=tmp_path / "missing")
     client = TestClient(production_app, base_url=client_base_url, raise_server_exceptions=False)
     client.cookies.set("psl_session", "raw-session-token")
@@ -517,15 +621,7 @@ def test_production_does_not_serve_api_docs_or_schema(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(
-        app_main,
-        "get_settings",
-        lambda: Settings(
-            environment="production",
-            audit_correlation_key=SecretStr("test-" + "audit-correlation-key"),
-            frontend_base_url="https://psl.example.test",
-        ),
-    )
+    _use_production_settings(monkeypatch)
     client = _packaged_app_client(tmp_path)
 
     for path in _API_DOCS_PATHS:
