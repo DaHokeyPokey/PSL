@@ -27,7 +27,7 @@ import { WeekPicker } from "../../components/WeekPicker";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
 import { buildScheduleWeeks, formatScheduleMatch } from "../schedule/ScheduleWeekTable";
 import { SeasonInfoList, type SeasonInfoRow } from "../seasons/SeasonInfoList";
-import { formatLifecyclePhase } from "../seasons/seasonSettings";
+import { formatLifecyclePhase, removedDateErrors } from "../seasons/seasonSettings";
 import { isSeasonSettingsStale, safeSeasonError } from "../seasons/seasonErrors";
 import { CancelSeasonZone } from "./CancelSeasonZone";
 import { SeasonInvitePanel, useSeasonInvites } from "./SeasonInvitePanel";
@@ -222,6 +222,13 @@ export function UpcomingSeasonsPage({
         ? settingsLocks(openSeason, (await loadOptionalSchedule(openSeason.id, "published")) !== null)
         : {};
       const form = keepLockedFieldsSaved(editForm, openSeason, locks);
+      // The server refuses a removed date. The row can be closed or on another page, so the form's data is checked, not
+      // its inputs, and the edits stay for the commissioner to fix (#911).
+      const removedDates = Object.values(removedDateErrors(form, openSeason));
+      if (removedDates.length > 0) {
+        setSaveSettingsError(removedDates.join(" "));
+        return;
+      }
       const notSaved = lockedEditsNote(editForm, openSeason, locks);
       // The row is hidden, so the dialog says what the lock kept, and with nothing left there is nothing to send (AID-888).
       if (!hasEdits(form, openSeason)) {
@@ -730,7 +737,7 @@ function UpcomingSettings({
             <SetFields {...fields} />
           </SettingsSection>
           <SettingsSection heading="h5" label="Calendar">
-            <CalendarFields {...fields} />
+            <CalendarFields {...fields} season={season} />
           </SettingsSection>
           <SettingsSection heading="h5" label="Members, decks and packs">
             <ParticipantLimitField {...fields} />

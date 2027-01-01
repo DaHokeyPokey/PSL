@@ -5,7 +5,13 @@ import { searchSets, type SetSearchItem } from "../../api/cards";
 import type { SeasonDetail, SeasonSettingsPayload, WeekDay } from "../../api/seasons";
 import { todayDateString } from "../../app/sandboxClock";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
-import { numberField, SEASON_SETTING_DEFAULTS, seasonDateErrors } from "../seasons/seasonSettings";
+import {
+  keptSeasonDates,
+  numberField,
+  removedDateErrors,
+  SEASON_SETTING_DEFAULTS,
+  seasonDateErrors
+} from "../seasons/seasonSettings";
 
 // The season settings fields that Create a Season, Upcoming Seasons and Manage season share (#694).
 
@@ -280,12 +286,23 @@ export function SetFields({ form, isNew = false, locks, onChange, showMissing = 
 }
 
 // The season's dates, its week start day and its timezone.
-export function CalendarFields({ form, isNew = false, locks = {}, onChange, showMissing = false }: SettingsFieldsProps) {
-  const errors = seasonDateErrors(form);
+export function CalendarFields({
+  form,
+  isNew = false,
+  locks = {},
+  onChange,
+  season,
+  showMissing = false
+}: SettingsFieldsProps & { season?: SeasonDetail }) {
+  // A blank date breaks no order rule, so the two never meet on one field.
+  const errors = { ...seasonDateErrors(form), ...removedDateErrors(form, season) };
+  const kept = keptSeasonDates(season);
   return (
     <>
       <DateField
+        error={errors.seasonStartDate}
         help={isNew && form.seasonStartDate && form.seasonStartDate < todayDateString() ? CATCH_UP_START_HELP : undefined}
+        isKept={Boolean(kept.seasonStartDate)}
         isMissing={showMissing && !form.seasonStartDate}
         isRequired={isNew}
         label="Season start date"
@@ -295,6 +312,7 @@ export function CalendarFields({ form, isNew = false, locks = {}, onChange, show
       />
       <DateField
         error={errors.seasonEndDate}
+        isKept={Boolean(kept.seasonEndDate)}
         isMissing={showMissing && !form.seasonEndDate}
         isRequired={isNew}
         label="Regular season end date"
@@ -415,13 +433,15 @@ export function PlayoffFields({
   season,
   showMissing = false
 }: SettingsFieldsProps & { season?: SeasonDetail }) {
-  const errors = seasonDateErrors(form);
+  const errors = { ...seasonDateErrors(form), ...removedDateErrors(form, season) };
+  const kept = keptSeasonDates(season);
   const limit = numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit);
   return (
     <>
       <DateField
         error={errors.playoffStartDate}
         help={isNew ? "Fills in the day after the regular season ends" : undefined}
+        isKept={Boolean(kept.playoffStartDate)}
         isMissing={showMissing && !form.playoffStartDate}
         isRequired={isNew}
         label="Playoff start date"
@@ -432,6 +452,7 @@ export function PlayoffFields({
       <DateField
         error={errors.playoffEndDate}
         help={isNew ? "On or after the playoff start" : undefined}
+        isKept={Boolean(kept.playoffEndDate)}
         isMissing={showMissing && !form.playoffEndDate}
         isRequired={isNew}
         label="Playoff end date"
@@ -548,20 +569,33 @@ export function SelectField({
 
 function DateField({
   error,
+  isKept = false,
   isMissing = false,
   onChange,
   value,
   ...field
-}: FieldProps & { isMissing?: boolean; onChange: (value: string) => void; value: string }) {
+}: FieldProps & {
+  // A published season's saved date, which a save can't remove (keptSeasonDates, #911).
+  isKept?: boolean;
+  isMissing?: boolean;
+  onChange: (value: string) => void;
+  value: string;
+}) {
   return (
-    <SettingsField {...field} error={error ?? (isMissing && !field.help ? "Needed to publish" : null)}>
+    <SettingsField
+      {...field}
+      error={error ?? (isMissing && !field.help ? "Needed to publish" : null)}
+      isRequired={field.isRequired || isKept}
+    >
       {(describedBy) => (
         <span className={`psl-commissioner-date${field.lockedReason ? " is-locked" : ""}`}>
           <input
             aria-describedby={describedBy}
-            // A blank date still saves, so only a wrong one is invalid.
+            // A blank date still saves unless the season keeps it, so only a wrong or removed one is invalid.
             aria-invalid={error ? true : undefined}
             aria-label={field.label}
+            // The required mark is hidden from screen readers, and a locked date can't be cleared at all.
+            aria-required={isKept && !field.lockedReason ? true : undefined}
             className={`input${isMissing ? " is-missing" : ""}`}
             disabled={Boolean(field.lockedReason)}
             onChange={(event) => onChange(event.target.value)}

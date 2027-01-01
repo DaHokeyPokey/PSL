@@ -983,6 +983,20 @@ async def update_season_settings(
             playoff_end_date is None or playoff_end_date < bracket_end_date
         ):
             raise PlayoffEndBeforeBracketError(bracket_end_date)
+        # A published season keeps its set dates, so it still archives on time and holds its
+        # window; one that already lacks a date still saves its other settings (#911).
+        if season.status is not SeasonStatus.DRAFT:
+            for date_name, stored_date, sent_date in (
+                ("Season start date", season.season_start_date, season_start_date),
+                ("Regular season end date", season.season_end_date, season_end_date),
+                ("Playoff start date", season.playoff_start_date, playoff_start_date),
+                ("Playoff end date", season.playoff_end_date, playoff_end_date),
+            ):
+                if stored_date is not None and sent_date is None:
+                    raise SeasonValidationError(
+                        code="season_date_required",
+                        message=f"{date_name} can't be removed once the season is published.",
+                    )
         # As at publish (#314), the regular season can't end before a published schedule's last
         # round starts; that round is dated from the start date this save keeps (#587).
         if (

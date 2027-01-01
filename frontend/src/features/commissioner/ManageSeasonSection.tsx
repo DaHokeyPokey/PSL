@@ -510,7 +510,7 @@ export function ManageSeasonSection({
                   <SetFields {...settingsFields} />
                 </SettingsSection>
                 <SettingsSection label="Calendar">
-                  <CalendarFields {...settingsFields} />
+                  <CalendarFields {...settingsFields} season={season} />
                 </SettingsSection>
                 <SettingsSection isFour label="Members, decks and packs">
                   <ParticipantLimitField {...settingsFields} />
