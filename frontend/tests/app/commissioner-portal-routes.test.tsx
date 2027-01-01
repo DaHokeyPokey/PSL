@@ -4889,6 +4889,125 @@ describe("Commissioner portal routes", () => {
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/settings"), expect.anything());
   });
 
+  // The save dialog checks the edits themselves, so a row closed or on another page can't send one the server refuses.
+  describe("a published season's removed date in the save dialog (#911)", () => {
+    function upcomingFetch(items?: Record<string, unknown>[]) {
+      return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (url.includes("/auth/me")) {
+          return verifiedUserResponse(["season_settings.write"]);
+        }
+        if (url.startsWith("/api/v1/seasons/commissioner/upcoming")) {
+          return upcomingListResponse(items);
+        }
+        if (url.includes("/invites/search")) {
+          return inviteSearchResponse();
+        }
+        if (url === "/api/v1/seasons/season-1/settings" && method === "PUT") {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          return seasonEnvelope({ ...(items?.[0] ?? {}), participant_limit: body.participant_limit });
+        }
+        throw new Error(`Unexpected request: ${method} ${url}`);
+      });
+    }
+
+    function saveFromTheDialog() {
+      const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+      return dialog;
+    }
+
+    it("names the removed date, keeps the edits and sends nothing when the row closes", async () => {
+      beforeTheSeason();
+      const fetchMock = upcomingFetch();
+      globalThis.fetch = openSeasonFetch(fetchMock);
+
+      renderAt("/commissioner/upcoming-seasons");
+
+      fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+      fireEvent.click(screen.getByRole("button", { name: "Edit settings" }));
+      fireEvent.change(screen.getByLabelText("Regular season end date"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
+      const dialog = saveFromTheDialog();
+
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(
+        "Regular season end date can't be removed once the season is published."
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect((screen.getByLabelText("Regular season end date") as HTMLInputElement).value).toBe("");
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/settings"), expect.anything());
+
+      // Discard still drops the edit.
+      fireEvent.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
+      fireEvent.click(
+        within(screen.getByRole("dialog", { name: "Save Upcoming Season changes" })).getByRole("button", {
+          name: "Discard changes"
+        })
+      );
+      expect(screen.queryByLabelText("Regular season end date")).toBeNull();
+    });
+
+    it("names the removed date when the edited row is on another page", async () => {
+      beforeTheSeason();
+      const leagues = Array.from({ length: 26 }, (_, index) =>
+        seasonDetail({
+          id: `season-${index + 1}`,
+          lifecycle_phase: "scheduled",
+          name: `League ${String(index + 1).padStart(3, "0")}`,
+          season_start_date: new Date(Date.UTC(2026, 5, 6 + index * 7)).toISOString().slice(0, 10),
+          status: "scheduled"
+        })
+      );
+      const fetchMock = upcomingFetch(leagues);
+      globalThis.fetch = openSeasonFetch(fetchMock);
+
+      renderAt("/commissioner/upcoming-seasons");
+
+      fireEvent.click((await screen.findAllByRole("button", { name: "Expand upcoming season" }))[0]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit settings" }));
+      fireEvent.change(screen.getByLabelText("Playoff end date"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Next seasons" }));
+      expect(screen.queryByLabelText("Playoff end date")).toBeNull();
+      fireEvent.click(screen.getAllByRole("button", { name: "Expand upcoming season" })[0]);
+      const dialog = saveFromTheDialog();
+
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(
+        "Playoff end date can't be removed once the season is published."
+      );
+      expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/settings"), expect.anything());
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Previous seasons" }));
+      expect((screen.getByLabelText("Playoff end date") as HTMLInputElement).value).toBe("");
+    });
+
+    it("still saves another edit of a season that never had a playoff end", async () => {
+      beforeTheSeason();
+      const legacy = seasonDetail({
+        lifecycle_phase: "scheduled",
+        name: "Upcoming Season",
+        playoff_end_date: null,
+        status: "scheduled"
+      });
+      const fetchMock = upcomingFetch([legacy]);
+      globalThis.fetch = openSeasonFetch(fetchMock);
+
+      renderAt("/commissioner/upcoming-seasons");
+
+      fireEvent.click(await screen.findByRole("button", { name: "Expand upcoming season" }));
+      fireEvent.click(screen.getByRole("button", { name: "Edit settings" }));
+      fireEvent.change(screen.getByLabelText("Participant limit"), { target: { value: "10" } });
+      fireEvent.click(screen.getByRole("button", { name: "Collapse upcoming season" }));
+      saveFromTheDialog();
+
+      expect(await screen.findByText("Upcoming season settings saved.")).toBeTruthy();
+      const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+      expect(puts.map(([, init]) => JSON.parse(String(init?.body)) as unknown)).toEqual([
+        expect.objectContaining({ participant_limit: 10, playoff_end_date: null })
+      ]);
+    });
+  });
+
   const leaveAndComeBack: [string, () => void][] = [
     [
       "paging away and back",
@@ -9410,8 +9529,13 @@ describe("Commissioner Manage Season", () => {
 
       const date = (await screen.findByLabelText(label)) as HTMLInputElement;
       expect(date.closest("label")?.querySelector(".psl-commissioner-required")).not.toBeNull();
+      // The mark is hidden from screen readers, so the input says it is required before it is cleared, once it is on
+      // (the start date waits for the published schedule check).
+      await waitFor(() => expect(date.disabled).toBe(false));
+      expect(date.getAttribute("aria-required")).toBe("true");
       fireEvent.change(date, { target: { value: "" } });
       expect(date.getAttribute("aria-invalid")).toBe("true");
+      expect(date.getAttribute("aria-required")).toBe("true");
       expect(describedByText(date)).toBe(`${label} can't be removed once the season is published.`);
 
       fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
@@ -9429,6 +9553,7 @@ describe("Commissioner Manage Season", () => {
 
     const seasonEnd = (await screen.findByLabelText("Regular season end date")) as HTMLInputElement;
     expect(seasonEnd.closest("label")?.querySelector(".psl-commissioner-required")).toBeNull();
+    expect(seasonEnd.getAttribute("aria-required")).toBeNull();
     fireEvent.change(seasonEnd, { target: { value: "" } });
     expect(seasonEnd.getAttribute("aria-invalid")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
@@ -9446,8 +9571,26 @@ describe("Commissioner Manage Season", () => {
     const playoffEnd = (await screen.findByLabelText("Playoff end date")) as HTMLInputElement;
     expect(playoffEnd.value).toBe("");
     expect(playoffEnd.getAttribute("aria-invalid")).toBeNull();
+    // Only a date the season has is required; its other dates still are.
+    expect(playoffEnd.getAttribute("aria-required")).toBeNull();
+    expect(screen.getByLabelText("Playoff start date").getAttribute("aria-required")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await findStepDialog("Save settings")).toBeTruthy();
+  });
+
+  it("gives a locked date no required state, since it can't be cleared (#911)", async () => {
+    // After the playoffs start, every date is locked.
+    vi.useFakeTimers({ now: new Date("2026-09-06T16:00:00Z"), toFake: ["Date"] });
+    globalThis.fetch = manageFetchMock() as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    await screen.findByLabelText("Season start date");
+    for (const label of ["Season start date", "Regular season end date", "Playoff start date", "Playoff end date"]) {
+      const date = screen.getByLabelText(label) as HTMLInputElement;
+      expect(date.disabled).toBe(true);
+      expect(date.getAttribute("aria-required")).toBeNull();
+    }
   });
 
   it("drops the server's old pack refusal when a wrong date refuses the next Save settings (#727)", async () => {

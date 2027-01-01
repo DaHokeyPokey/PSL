@@ -5,7 +5,13 @@ import { searchSets, type SetSearchItem } from "../../api/cards";
 import type { SeasonDetail, SeasonSettingsPayload, WeekDay } from "../../api/seasons";
 import { todayDateString } from "../../app/sandboxClock";
 import { playoffFormatSummary, playoffPlayerCount } from "../playoffs/playoffFormat";
-import { numberField, SEASON_SETTING_DEFAULTS, seasonDateErrors } from "../seasons/seasonSettings";
+import {
+  keptSeasonDates,
+  numberField,
+  removedDateErrors,
+  SEASON_SETTING_DEFAULTS,
+  seasonDateErrors
+} from "../seasons/seasonSettings";
 
 // The season settings fields that Create a Season, Upcoming Seasons and Manage season share (#694).
 
@@ -279,11 +285,6 @@ export function SetFields({ form, isNew = false, locks, onChange, showMissing = 
   );
 }
 
-// A published season, whose set dates can't be removed (update_season_settings, #911); null for a draft or a new one.
-function publishedSeason(season: SeasonDetail | undefined): SeasonDetail | null {
-  return season && season.status !== "draft" ? season : null;
-}
-
 // The season's dates, its week start day and its timezone.
 export function CalendarFields({
   form,
@@ -293,28 +294,30 @@ export function CalendarFields({
   season,
   showMissing = false
 }: SettingsFieldsProps & { season?: SeasonDetail }) {
-  const errors = seasonDateErrors(form);
-  const published = publishedSeason(season);
+  // A blank date breaks no order rule, so the two never meet on one field.
+  const errors = { ...seasonDateErrors(form), ...removedDateErrors(form, season) };
+  const kept = keptSeasonDates(season);
   return (
     <>
       <DateField
+        error={errors.seasonStartDate}
         help={isNew && form.seasonStartDate && form.seasonStartDate < todayDateString() ? CATCH_UP_START_HELP : undefined}
+        isKept={Boolean(kept.seasonStartDate)}
         isMissing={showMissing && !form.seasonStartDate}
-        isRequired={isNew || published !== null}
+        isRequired={isNew}
         label="Season start date"
         lockedReason={locks.seasonStartDate}
         onChange={(seasonStartDate) => onChange({ seasonStartDate })}
-        savedDate={published?.seasonStartDate}
         value={form.seasonStartDate}
       />
       <DateField
         error={errors.seasonEndDate}
+        isKept={Boolean(kept.seasonEndDate)}
         isMissing={showMissing && !form.seasonEndDate}
-        isRequired={isNew || published !== null}
+        isRequired={isNew}
         label="Regular season end date"
         lockedReason={locks.seasonEndDate}
         onChange={(seasonEndDate) => onChange({ seasonEndDate })}
-        savedDate={published?.seasonEndDate}
         value={form.seasonEndDate}
       />
       <SelectField
@@ -430,31 +433,31 @@ export function PlayoffFields({
   season,
   showMissing = false
 }: SettingsFieldsProps & { season?: SeasonDetail }) {
-  const errors = seasonDateErrors(form);
-  const published = publishedSeason(season);
+  const errors = { ...seasonDateErrors(form), ...removedDateErrors(form, season) };
+  const kept = keptSeasonDates(season);
   const limit = numberField(form.participantLimit, SEASON_SETTING_DEFAULTS.participantLimit);
   return (
     <>
       <DateField
         error={errors.playoffStartDate}
         help={isNew ? "Fills in the day after the regular season ends" : undefined}
+        isKept={Boolean(kept.playoffStartDate)}
         isMissing={showMissing && !form.playoffStartDate}
-        isRequired={isNew || published !== null}
+        isRequired={isNew}
         label="Playoff start date"
         lockedReason={locks.playoffs}
         onChange={(playoffStartDate) => onChange({ playoffStartDate })}
-        savedDate={published?.playoffStartDate}
         value={form.playoffStartDate}
       />
       <DateField
         error={errors.playoffEndDate}
         help={isNew ? "On or after the playoff start" : undefined}
+        isKept={Boolean(kept.playoffEndDate)}
         isMissing={showMissing && !form.playoffEndDate}
-        isRequired={isNew || published !== null}
+        isRequired={isNew}
         label="Playoff end date"
         lockedReason={locks.playoffs}
         onChange={(playoffEndDate) => onChange({ playoffEndDate })}
-        savedDate={published?.playoffEndDate}
         value={form.playoffEndDate}
       />
       <div className="psl-commissioner-field">
@@ -565,30 +568,34 @@ export function SelectField({
 }
 
 function DateField({
-  error: orderError,
+  error,
+  isKept = false,
   isMissing = false,
   onChange,
-  savedDate,
   value,
   ...field
 }: FieldProps & {
+  // A published season's saved date, which a save can't remove (keptSeasonDates, #911).
+  isKept?: boolean;
   isMissing?: boolean;
   onChange: (value: string) => void;
-  // A published season's saved date, which a save can't remove (#911).
-  savedDate?: string | null;
   value: string;
 }) {
-  const error =
-    orderError ?? (savedDate && !value ? `${field.label} can't be removed once the season is published.` : null);
   return (
-    <SettingsField {...field} error={error ?? (isMissing && !field.help ? "Needed to publish" : null)}>
+    <SettingsField
+      {...field}
+      error={error ?? (isMissing && !field.help ? "Needed to publish" : null)}
+      isRequired={field.isRequired || isKept}
+    >
       {(describedBy) => (
         <span className={`psl-commissioner-date${field.lockedReason ? " is-locked" : ""}`}>
           <input
             aria-describedby={describedBy}
-            // A blank date saves unless it removes a published season's date, so only a wrong or removed one is invalid.
+            // A blank date still saves unless the season keeps it, so only a wrong or removed one is invalid.
             aria-invalid={error ? true : undefined}
             aria-label={field.label}
+            // The required mark is hidden from screen readers, and a locked date can't be cleared at all.
+            aria-required={isKept && !field.lockedReason ? true : undefined}
             className={`input${isMissing ? " is-missing" : ""}`}
             disabled={Boolean(field.lockedReason)}
             onChange={(event) => onChange(event.target.value)}
