@@ -10,10 +10,11 @@ from typing import Any, Literal, Protocol, cast
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import CompoundSelect, func, select
+from sqlalchemy import CompoundSelect, exists, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.email import SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole, Role, UserRole
 from app.modules.auth.rbac import ADMIN_ROLE_SLUG, has_permission, load_user_rbac_state
@@ -29,9 +30,12 @@ from app.modules.seasons.models import (
     SeasonInvite,
     SeasonInviteStatus,
     SeasonMatch,
+    SeasonMatchResult,
+    SeasonMatchResultStatus,
     SeasonParticipant,
     SeasonParticipantRole,
     SeasonParticipantStatus,
+    SeasonResultSubmission,
     SeasonRulesVersion,
     SeasonSchedule,
     SeasonScheduleKind,
@@ -152,6 +156,9 @@ class SeasonDetailResult:
     min_season_pack_count: int = 0
     min_initial_pack_count: int = 0
     initial_pack_count_locked: bool = False
+    # Whether Cancel season would go through now, by the cancel's own rule (#910). No default:
+    # every detail, a settings save's too, asks _cancel_refusal.
+    can_cancel: bool = field(kw_only=True)
 
 @dataclass(frozen=True)
 class CreatedSeasonResult:
@@ -844,6 +851,52 @@ def _lifecycle_state(season: Season, *, now: datetime | None = None) -> SeasonLi
         auto_archive_due_at=auto_archive_due_at,
     )
 
+
+async def _cancel_refusal(
+    db: SeasonDbSession,
+    *,
+    season: Season,
+    lifecycle: SeasonLifecycleState,
+) -> SeasonValidationError | None:
+    """Why Cancel season refuses this season, or None: the one rule behind the cancel and the
+    detail's can_cancel (#910)."""
+    allowed_statuses = {SeasonStatus.SCHEDULED, SeasonStatus.ACTIVE}
+    # Catch-up holds a season current whatever its dates say, so it can be canceled (#633).
+    if season.status not in allowed_statuses or (
+        lifecycle.status not in allowed_statuses and not season.in_catch_up
+    ):
+        return SeasonValidationError(
+            code="season_cancel_not_allowed",
+            message="Only upcoming or current seasons can be canceled.",
+        )
+    # Play starts at the first entered or recorded result or saved Weekly Add, even one reset or
+    # taken back since (AID-995); a cancel would delete them.
+    play_started = select(
+        or_(
+            exists().where(SeasonResultSubmission.season_id == season.id),
+            exists().where(
+                SeasonMatchResult.season_id == season.id,
+                SeasonMatchResult.status.in_(
+                    (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
+                ),
+            ),
+            # A commissioner's score or forfeit has no entry, and a reset or match cancel since
+            # overwrites its result row; its audit row stays (AID-998).
+            exists().where(
+                AuditLog.season_id == season.id,
+                AuditLog.outcome == AuditOutcome.SUCCEEDED,
+                AuditLog.action.in_(("match.result_correct", "match.result_forfeit")),
+            ),
+            exists().where(SeasonCardPoolWeeklyIntakeEntry.season_id == season.id),
+        )
+    )
+    if (await db.execute(play_started)).scalars().first():
+        return SeasonValidationError(
+            code="season_cancel_not_allowed",
+            message="This season has results or Weekly Adds, so it can't be canceled.",
+        )
+    return None
+
 async def _load_allowed_set(
     db: SeasonDbSession, *, set_id: uuid.UUID, held: bool = False
 ) -> ScryfallSet | None:
@@ -1401,6 +1454,7 @@ async def _build_detail_result(
     )
     rules = await _load_current_rules(db, season_id=season.id)
     largest_pool, largest_pre_week_one = await _load_largest_pack_totals(db, season_id=season.id)
+    lifecycle = _lifecycle_state(season)
     return SeasonDetailResult(
         season=season,
         selected_set=selected_set,
@@ -1413,12 +1467,13 @@ async def _build_detail_result(
         user_has_pending_invite=any(
             invite.invitee_user_id == actor_user_id for invite in pending_invites
         ),
-        lifecycle=_lifecycle_state(season),
+        lifecycle=lifecycle,
         included_basic_land_fallback_set=included_basic_land_fallback_set,
         rules=rules,
         min_season_pack_count=_pack_count_floor(largest_pool, season.season_pack_count),
         min_initial_pack_count=_pack_count_floor(largest_pre_week_one, season.initial_pack_count),
         initial_pack_count_locked=_initial_pack_count_locked(season, _business_today()),
+        can_cancel=await _cancel_refusal(db, season=season, lifecycle=lifecycle) is None,
     )
 
 

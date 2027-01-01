@@ -475,6 +475,7 @@ def _detail(season: Season, rules: SeasonRulesState | None = None) -> SeasonDeta
             auto_archive_due_at=None,
         ),
         rules=rules,
+        can_cancel=True,
     )
 
 

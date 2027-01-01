@@ -163,6 +163,7 @@ def _weekly_add_current_week(world: SimpleNamespace) -> int:
         user_is_participant=True,
         user_has_pending_invite=False,
         lifecycle=shared._lifecycle_state(world.season),
+        can_cancel=False,
     )
     return SeasonDetailResponse.from_result(result).weekly_add_current_week
 

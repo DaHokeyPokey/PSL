@@ -12,7 +12,7 @@ export function CancelSeasonZone({
   season
 }: {
   onCanceled: (notice: string) => void;
-  season: Pick<SeasonDetail, "id" | "name" | "status">;
+  season: Pick<SeasonDetail, "canCancel" | "id" | "name" | "status">;
 }) {
   const [step, setStep] = useState<"final" | "first" | null>(null);
   const [isCanceling, setIsCanceling] = useState(false);
@@ -44,6 +44,11 @@ export function CancelSeasonZone({
     }
   }
 
+  // Once the season has results or Weekly Adds, the server refuses the cancel (#910).
+  if (!season.canCancel) {
+    return null;
+  }
+
   return (
     <>
       <div className="psl-commissioner-danger-zone">
@@ -52,8 +57,8 @@ export function CancelSeasonZone({
           <small>
             <span className="psl-text-long">
               {isUpcoming
-                ? `Deletes ${season.name} and releases its members and pending invites.`
-                : `Deletes ${season.name} with its members, matches and records.`}
+                ? `Deletes ${season.name} with its season decks and the season's cards in players' Vaults, and releases its members and pending invites.`
+                : `Deletes ${season.name} with its members, matches, season decks, records and the season's cards in players' Vaults.`}
             </span>{" "}
             {CANNOT_UNDO}
           </small>
@@ -113,7 +118,7 @@ export function CancelSeasonZone({
             <p>
               {`Canceling will delete ${season.name}, release all members, and remove ${
                 isUpcoming ? "outstanding invites" : "its schedule"
-              }.`}
+              }, its season decks and the season's cards in players' Vaults.`}
             </p>
             <p>{CANNOT_UNDO}</p>
             {error ? (
@@ -127,8 +132,8 @@ export function CancelSeasonZone({
             <p>
               {`This will cancel and delete ${season.name}. ${
                 isUpcoming
-                  ? "All members and pending invites will be released from this season."
-                  : "All members, matches, and season records will be removed."
+                  ? "All members and pending invites will be released from this season, and its season decks and the season's cards in players' Vaults will be removed."
+                  : "All members, matches, season decks, season records and the season's cards in players' Vaults will be removed."
               }`}
             </p>
             <p>{`Continue only if this ${kind.toLowerCase()} season should be permanently removed.`}</p>
