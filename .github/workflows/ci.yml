@@ -8,12 +8,11 @@ on:
       - 'feature/**'
       - 'hotfix/**'
       - nightly
-      - beta
       - main
 
 concurrency:
   # On feature and hotfix branches a newer push cancels the older run. Every other run (each
-  # nightly, beta or main push, a rerun, a dispatch) gets its own group, so nothing cancels it
+  # nightly or main push, a rerun, a dispatch) gets its own group, so nothing cancels it
   # and each of those commits keeps its own complete result.
   group: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/hotfix/')) && format('ci-{0}', github.ref) || format('ci-{0}-{1}', github.ref, github.run_id) }}
   cancel-in-progress: true

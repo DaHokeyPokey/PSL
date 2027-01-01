@@ -29,10 +29,10 @@ on:
         default: ""
         type: string
   # Weekly scheduled runs are dry-run unless the repository variable
-  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true". They treat the images the current
-  # beta and latest tags point at as deployed, because production pulls one of them, and
-  # stay report-only if neither tag exists and .github/ghcr-protection.json on main lists no
-  # deployed digest. Manual destructive cleanup still requires dry_run=false and the exact
+  # GHCR_SCHEDULED_DELETION_ENABLED is exactly "true". They treat the image the current
+  # latest tag points at as deployed, because production pulls it, and stay report-only if
+  # that tag does not exist and .github/ghcr-protection.json on main lists no deployed
+  # digest. Manual destructive cleanup still requires dry_run=false and the exact
   # confirmation above. The script re-reads the protection file from main before every
   # deletion group, so protection updates take effect mid-run.
   schedule:

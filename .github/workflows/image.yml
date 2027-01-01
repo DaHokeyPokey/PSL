@@ -1,6 +1,6 @@
 name: Container image
 
-# Started only on request: gh workflow run image.yml --ref nightly (or beta, main).
+# Started only on request: gh workflow run image.yml --ref nightly (or main).
 on:
   workflow_dispatch:
 
@@ -15,12 +15,12 @@ jobs:
     permissions: {}
 
     steps:
-      - name: Refuse any branch but nightly, beta and main
+      - name: Refuse any branch but nightly and main
         shell: bash
         run: |
           case "$GITHUB_REF" in
-            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
-            *) echo "::error::Start this run on nightly, beta or main."; exit 1 ;;
+            refs/heads/nightly|refs/heads/main) ;;
+            *) echo "::error::Start this run on nightly or main."; exit 1 ;;
           esac
 
   validation:
@@ -70,7 +70,6 @@ jobs:
             latest=false
           tags: |
             type=raw,value=nightly,enable=${{ github.ref == 'refs/heads/nightly' }}
-            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/beta' }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
       - name: Build the image once
@@ -421,7 +420,7 @@ jobs:
           set -euo pipefail
           # Actions compares strings case-insensitively; publishing refs must match exactly.
           case "$GITHUB_REF" in
-            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            refs/heads/nightly|refs/heads/main) ;;
             *) exit 1 ;;
           esac
           current_sha=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
@@ -455,7 +454,7 @@ jobs:
           set -euo pipefail
           # Actions compares strings case-insensitively; publishing refs must match exactly.
           case "$GITHUB_REF" in
-            refs/heads/nightly|refs/heads/beta|refs/heads/main) ;;
+            refs/heads/nightly|refs/heads/main) ;;
             *) exit 1 ;;
           esac
           current_sha=$(git ls-remote --exit-code "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_REF" | awk -v ref="$GITHUB_REF" '$2 == ref {print $1}')
@@ -486,7 +485,6 @@ jobs:
           # The publisher picks its one tag from the exact ref, never from another job's output.
           case "$GITHUB_REF" in
             refs/heads/nightly) image_tag="${IMAGE_NAME}:nightly" ;;
-            refs/heads/beta) image_tag="${IMAGE_NAME}:beta" ;;
             refs/heads/main) image_tag="${IMAGE_NAME}:latest" ;;
             *) exit 1 ;;
           esac

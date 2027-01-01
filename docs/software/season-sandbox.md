@@ -14,7 +14,7 @@ API details: [Season sandbox clock](../../backend/README.md#season-sandbox-clock
 
 ## 1. Turn it on
 
-You need two values: `PSL_SANDBOX_ENABLED=true`, and `PSL_ENVIRONMENT` set to `local`, `development`, or `test`. The frontend has no setting of its own. After sign-in it asks the backend for the sandbox status and shows the toolbar only when the backend answers, so the same build works with the Vite dev server and the Docker beta image.
+You need two values: `PSL_SANDBOX_ENABLED=true`, and `PSL_ENVIRONMENT` set to `local`, `development`, or `test`. The frontend has no setting of its own. After sign-in it asks the backend for the sandbox status and shows the toolbar only when the backend answers, so the same build works with the Vite dev server and the Docker image.
 
 The app refuses to start with the flag on in any other environment. Settings validation fails with:
 
@@ -48,12 +48,12 @@ From `frontend/`, start Vite and open `http://127.0.0.1:5173/login`:
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 ```
 
-### Docker beta image
+### Docker image
 
 `compose.yaml` passes `PSL_SANDBOX_ENABLED` through with a `false` default, and defaults `PSL_ENVIRONMENT` to `production`. Set both, along with the values Compose requires, in the shell (or the Compose `.env` file) before you run it. Use `local` email previews: the seeded accounts use `example.test` addresses, and the Compose default `resend` provider fails without an API key when an invite is sent.
 
 ```powershell
-$env:PSL_IMAGE='ghcr.io/dahokeypokey/psl:beta'
+$env:PSL_IMAGE='ghcr.io/dahokeypokey/psl:nightly'
 $env:PSL_ENVIRONMENT='test'
 $env:PSL_SANDBOX_ENABLED='true'
 $env:PSL_EMAIL_PROVIDER='local'

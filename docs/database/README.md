@@ -125,9 +125,9 @@ Before you start, load the target environment's own settings. `PSL_IMAGE` select
 
 ### Production
 
-Publishing an image never runs a production migration or replaces the web service. Use the approved `main` (`:latest`) publication for a stable production rollout. `beta` (`:beta`) is the release candidate for acceptance testing and `nightly` (`:nightly`) is for integration. Development and acceptance environments must never use the production database; reserve the production connection for the approved production rollout.
+Publishing an image never runs a production migration or replaces the web service. Use the approved `main` (`:latest`) publication for a stable production rollout. `nightly` (`:nightly`) is for integration. Development and acceptance environments must never use the production database; reserve the production connection for the approved production rollout.
 
-All three tags move. Copy the immutable digest from the selected CI publication summary and pin `PSL_IMAGE` before pulling:
+Both tags move. Copy the immutable digest from the selected CI publication summary and pin `PSL_IMAGE` before pulling:
 
 ```text
 export PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>
