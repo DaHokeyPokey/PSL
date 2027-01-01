@@ -119,7 +119,7 @@ Before you start, load the target environment's own settings. `PSL_IMAGE` select
    docker compose exec PSL python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())"
    ```
 
-   On `HTTP Error 503`, read the web service's log (`docker compose logs PSL`). A warning `Database migration revision '…' is not this code's head '…'` names both revisions: the database is behind or ahead of this image. A 503 without that warning means PostgreSQL isn't answering or the database has never been migrated (no `alembic_version` table).
+   On `HTTP Error 503`, read the web service's log (`docker compose logs PSL`), earlier lines included: the warning `Database migration revision '…' is not this code's head '…'` is logged once per revision, not on every poll. That warning names both revisions: the database is behind or ahead of this image. A 503 without it can mean PostgreSQL isn't answering, the database has never been migrated (no `alembic_version` table), or the revision can't be read for another reason, such as a missing permission. Once step 2 has confirmed the target, check the revision with `docker compose --profile ops run --rm migrate uv run --no-sync alembic current`.
 
 `docker rm psl-migrate` runs only after migration (and optional bootstrap) succeeds. A failed migration leaves `psl-migrate` available for `docker logs psl-migrate`; remove it after capturing output and before retrying. `migrate` and `bootstrap-admin` are not started by default `docker compose up`.
 
@@ -159,16 +159,21 @@ psl_one_off() {
    docker pull "$PSL_NEW_IMAGE"
    ```
 
-2. Check the migration target, then record its current revision. The first command prints only the host, port, database name and schema the migration would use; the second prints the revision:
+2. Check the migration target. This runs plain Python, not Alembic, and prints only the host, port, database name and schema the migration would use:
 
    ```bash
    psl_one_off --rm "$PSL_NEW_IMAGE" python -c "import os, urllib.parse; url = urllib.parse.urlsplit(os.environ['PSL_DATABASE_URL']); print(url.hostname, url.port, url.path.lstrip('/'), os.environ.get('PSL_DATABASE_SCHEMA', 'psl'))"
+   ```
+
+   Stop here unless all four values are the production database: run nothing else, Alembic included, because every Alembic command that connects (even `alembic current`) first runs `CREATE SCHEMA IF NOT EXISTS` on its target. A non-production database can share a host with production, so compare the port and database name too.
+
+3. Only once step 2 confirmed the target, record the database's current revision, then stop the app, so no image serves while the schema changes:
+
+   ```bash
    psl_one_off --rm "$PSL_NEW_IMAGE" uv run --no-sync alembic current
    ```
 
-   Stop unless all four values are the production database. A non-production database can share a host with production, so compare the port and database name too. Write down the revision: [Unraid migration failure](#unraid-migration-failure) compares with it.
-
-3. Stop the app, so no image serves while the schema changes:
+   Write down the revision it prints: [Unraid migration failure](#unraid-migration-failure) compares with it. If it can't read the revision, stop here and leave `PSL_App` running. Otherwise:
 
    ```bash
    docker stop PSL_App
@@ -185,18 +190,22 @@ psl_one_off() {
 
 5. Start `PSL_App` on exactly the image that migrated the database: in the Unraid Docker tab, **Edit** `PSL_App`, set **Repository** to `ghcr.io/dahokeypokey/psl@sha256:<image-digest>` (the digest from step 1), and **Apply**. Unraid recreates the container from that image and starts it. Don't use **Force update** unless the template already names that exact digest: it keeps whatever image the template names, and a moving tag can resolve to another image. Don't use `docker start PSL_App` either: that starts the old image again.
 
-6. Check that `PSL_App` runs the migrated image, then that `/readyz` says ready. The first command compares image IDs only; the second prints `{"status":"ready"}`, and a refused connection right after the start means the app is still starting, so retry:
+6. Check that `PSL_App` runs the migrated image and, only then, that `/readyz` says ready. This compares image IDs only; a failed `docker inspect` also takes the "repeat step 5" branch. The readiness check prints `{"status":"ready"}`; a refused connection right after the start means the app is still starting, so retry:
 
    ```bash
-   test "$(docker inspect --format '{{.Image}}' PSL_App)" = "$(docker image inspect --format '{{.Id}}' "$PSL_NEW_IMAGE")" \
-     && echo 'PSL_App runs the migrated image' \
-     || echo 'PSL_App runs another image: repeat step 5 with the exact digest'
-   docker exec PSL_App python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())"
+   if app_image="$(docker inspect --format '{{.Image}}' PSL_App)" \
+     && new_image="$(docker image inspect --format '{{.Id}}' "$PSL_NEW_IMAGE")" \
+     && [ "$app_image" = "$new_image" ]; then
+     echo 'PSL_App runs the migrated image'
+     docker exec PSL_App python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())"
+   else
+     echo 'PSL_App runs another image: repeat step 5 with the exact digest'
+   fi
    ```
 
-   On `HTTP Error 503`, read `docker logs PSL_App`. A warning `Database migration revision '…' is not this code's head '…'` names both revisions: the database is behind or ahead of this image. A 503 without that warning means PostgreSQL isn't answering or the database has never been migrated (no `alembic_version` table). Unraid's health status shows the same check, every 30 seconds.
+   On `HTTP Error 503`, read `docker logs PSL_App`, earlier lines included: the warning `Database migration revision '…' is not this code's head '…'` is logged once per revision, not on every poll. That warning names both revisions: the database is behind or ahead of this image. A 503 without it can mean PostgreSQL isn't answering, the database has never been migrated (no `alembic_version` table), or the revision can't be read for another reason, such as a missing permission. Check the revision with step 3's `alembic current`. Unraid's health status shows the same check, every 30 seconds.
 
-**Quick path.** Point `PSL_App` at the new digest first (step 5), then run the migration inside it at once:
+**Quick path.** Run the target check in step 2 first. Then point `PSL_App` at the new digest (step 5) and run the migration inside it at once:
 
 ```bash
 docker exec PSL_App uv run --no-sync alembic upgrade head
@@ -212,13 +221,13 @@ Until it finishes, the new image serves on the old schema: pages that read new t
    docker logs psl-migrate
    ```
 
-2. Check the revision, in the same one-off form as step 2:
+2. Check the revision, in the same one-off form as step 3 (the target was confirmed in step 2):
 
    ```bash
    psl_one_off --rm "$PSL_NEW_IMAGE" uv run --no-sync alembic current
    ```
 
-3. If it shows the revision you recorded in step 2, the failed migration rolled back. Remove the failed container (`docker rm psl-migrate`). Then either start the old image again with `docker start PSL_App` (the container still has its old image), or fix the image and rerun from step 4.
+3. If it shows the revision you recorded in step 3, the failed migration rolled back. Remove the failed container (`docker rm psl-migrate`). Then either start the old image again with `docker start PSL_App` (the container still has its old image), or fix the image and rerun from step 4.
 4. If it shows anything else, or fails, keep `PSL_App` stopped: no image may serve until the revision and schema are known. Follow [Migration failure recovery](#migration-failure-recovery) from step 3 (a verified backup before repair, then forward repair or a backup restore with explicit operator approval), and remove `psl-migrate` once its output is captured.
 
 ### Migration failure recovery
