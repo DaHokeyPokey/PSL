@@ -4903,10 +4903,13 @@ describe("a deck created after the deck list failed to load (#936)", () => {
 
     await createDeckFromHome(user, "New Deck");
     await user.click(screen.getByRole("button", { name: /^Back to decks$/i }));
+    // Only the failed request so far.
+    expect(listLoads()).toBe(1);
     const rightPane = await reopenDecks(user, "Decks");
 
-    await waitFor(() => expect(listLoads()).toBeGreaterThan(1));
+    await waitFor(() => expect(listLoads()).toBe(2));
     await expectEveryDeckOnce(rightPane);
+    expect(listLoads()).toBe(2);
   });
 
   it("loads the season deck list again, with every deck, after New Deck is created", async () => {
@@ -4916,10 +4919,13 @@ describe("a deck created after the deck list failed to load (#936)", () => {
 
     await createEmptySeasonDeck(user, "New Deck");
     await user.click(screen.getByRole("button", { name: /^Back to season decks$/i }));
+    // Only the failed request so far.
+    expect(listLoads()).toBe(1);
     const rightPane = await reopenDecks(user, "Season decks");
 
-    await waitFor(() => expect(listLoads()).toBeGreaterThan(1));
+    await waitFor(() => expect(listLoads()).toBe(2));
     await expectEveryDeckOnce(rightPane);
+    expect(listLoads()).toBe(2);
   });
 
   it("loads a list that failed again when Decks reopens, with no deck created", async () => {
