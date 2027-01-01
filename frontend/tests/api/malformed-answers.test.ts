@@ -171,7 +171,7 @@ const readers: Reader[] = [
   ["seasons.archiveSeason", () => seasons.archiveSeason("season-1")],
   ["seasons.finishCatchUp", () => seasons.finishCatchUp("season-1")],
   ["seasons.loadCatchUpStatus", () => seasons.loadCatchUpStatus("season-1")],
-  ["seasons.saveSeasonRules", () => seasons.saveSeasonRules("season-1", "Be kind.")],
+  ["seasons.saveSeasonRules", () => seasons.saveSeasonRules("season-1", "Be kind.", "")],
   ["seasons.listSeasonRulesVersions", () => seasons.listSeasonRulesVersions("season-1")],
   ["seasons.loadSeasonRulesVersionText", () => seasons.loadSeasonRulesVersionText("season-1", "version-1")],
   ["seasons.listSeasonRulesCopySources", () => seasons.listSeasonRulesCopySources()],
@@ -548,7 +548,8 @@ const resolvesToday: Record<string, string[]> = {
   SeasonListResponse: ["items"],
   SeasonParticipantsResponse: ["items", "pending_invites"],
   SeasonRulesCopySourcesResponse: ["items"],
-  SeasonRulesResponse: ["rules_text", "rules_updated_at", "rules_updated_by_name"],
+  // rules_version (#969) is read like settings_version, which the season detail's readers share.
+  SeasonRulesResponse: ["rules_text", "rules_updated_at", "rules_updated_by_name", "rules_version"],
   SeasonRulesVersionDetailResponse: ["created_at", "created_by_name", "id"],
   SeasonRulesVersionsResponse: ["items"],
   SetSearchResponse: ["items"],

@@ -1665,6 +1665,7 @@ async def update_season_rules(
             actor_user_id=context.user.id,
             actor_is_admin=GlobalRole.ADMIN in context.global_roles,
             rules_text=payload.rules_text,
+            rules_version=payload.rules_version,
             request_id=request_context.request_id,
         )
     except season_services.SeasonServiceError as exc:

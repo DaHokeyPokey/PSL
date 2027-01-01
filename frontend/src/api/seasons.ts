@@ -156,6 +156,9 @@ export interface SeasonRulesState {
   rulesText: string | null;
   rulesUpdatedAt: string | null;
   rulesUpdatedByName: string | null;
+  // The version these rules were read at ("" before any rules); a rules save sends it back, and the server refuses an
+  // old one (#969).
+  rulesVersion: string | null;
 }
 
 export interface SeasonRulesVersion {
@@ -771,12 +774,13 @@ export async function updateSeasonSettings(
 
 export async function saveSeasonRules(
   seasonId: string,
-  rulesText: string
+  rulesText: string,
+  rulesVersion: string | null
 ): Promise<SeasonRulesState> {
   const response = await apiFetch<ApiOperationResponse<"/api/v1/seasons/{season_id}/rules", "put">>(
     `/seasons/${encodeURIComponent(seasonId)}/rules`,
     {
-      body: { rules_text: rulesText } satisfies ApiOperationRequestBody<
+      body: { rules_text: rulesText, rules_version: rulesVersion } satisfies ApiOperationRequestBody<
         "/api/v1/seasons/{season_id}/rules",
         "put"
       >,
@@ -1566,7 +1570,8 @@ function normalizeSeasonRules(value: ApiSchema<"SeasonRulesResponse">): SeasonRu
   return {
     rulesText: readNullableString(value, "rules_text"),
     rulesUpdatedAt: readNullableString(value, "rules_updated_at"),
-    rulesUpdatedByName: readNullableString(value, "rules_updated_by_name")
+    rulesUpdatedByName: readNullableString(value, "rules_updated_by_name"),
+    rulesVersion: readNullableString(value, "rules_version")
   };
 }
 

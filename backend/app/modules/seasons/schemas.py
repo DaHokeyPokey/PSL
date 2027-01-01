@@ -130,6 +130,11 @@ SETTINGS_VERSION_DESCRIPTION = (
     "The season's updated_at as the settings form loaded it; a settings save from any other "
     "version, or with none, is refused with 409 season_settings_stale (#909)."
 )
+RULES_VERSION_DESCRIPTION = (
+    "The latest rules version's id as the rules editor loaded it, or an empty string before any "
+    "rules; a rules save from any other version, or with none, is refused with 409 "
+    "season_rules_stale (#969)."
+)
 
 
 class SeasonSettingsRequest(BaseModel):
@@ -290,6 +295,7 @@ class SeasonDetailResponse(BaseModel):
     rules_text: str | None
     rules_updated_at: datetime | None
     rules_updated_by_name: str | None
+    rules_version: str = Field(description=RULES_VERSION_DESCRIPTION)
     # The lowest pack counts the saved pools allow now; Initial packs locks once Pre-Week 1 closes.
     min_season_pack_count: int
     min_initial_pack_count: int
@@ -370,21 +376,30 @@ class SeasonDetailResponse(BaseModel):
 
 class SeasonRulesUpdateRequest(BaseModel):
     rules_text: str = Field(max_length=SEASON_RULES_MAX_LENGTH)
+    # Optional only in the schema: a save without it is refused like an old one (409), as the
+    # settings save's settings_version is (#909). A UUID is 36 characters.
+    rules_version: str | None = Field(
+        default=None, max_length=36, description=RULES_VERSION_DESCRIPTION
+    )
 
 
 class SeasonRulesResponse(BaseModel):
     rules_text: str | None
     rules_updated_at: datetime | None
     rules_updated_by_name: str | None
+    rules_version: str = Field(description=RULES_VERSION_DESCRIPTION)
 
     @classmethod
     def from_state(cls, state: SeasonRulesState | None) -> Self:
         if state is None:
-            return cls(rules_text=None, rules_updated_at=None, rules_updated_by_name=None)
+            return cls(
+                rules_text=None, rules_updated_at=None, rules_updated_by_name=None, rules_version=""
+            )
         return cls(
             rules_text=state.rules_text,
             rules_updated_at=state.updated_at,
             rules_updated_by_name=state.updated_by_name,
+            rules_version=str(state.id),
         )
 
 

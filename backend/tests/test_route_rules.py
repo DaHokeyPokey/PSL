@@ -1224,7 +1224,11 @@ REQUESTS: dict[str, SeasonRequest] = {
     "update_season_settings": SeasonRequest(
         "boss", lambda world: _settings(world, name="Renamed season")
     ),
-    "update_season_rules": SeasonRequest("boss", lambda world: {"rules_text": "New rules"}),
+    "update_season_rules": SeasonRequest(
+        # The rules version the page loaded (#969).
+        "boss",
+        lambda world: {"rules_text": "New rules", "rules_version": str(world.rules_version.id)},
+    ),
     "publish_season": SeasonRequest("boss"),
     "archive_season": SeasonRequest("boss"),
     "finish_catch_up": SeasonRequest("boss"),
@@ -1750,6 +1754,7 @@ VERSIONED_SAVES: dict[str, list[str]] = {
     "confirm_match_result": ["entry_version"],
     "dispute_match_result": ["entry_version"],
     "update_season_settings": ["settings_version"],
+    "update_season_rules": ["rules_version"],
 }
 _NOTHING_WRITTEN = "nothing written"
 _WRITTEN = "written over the newer save"
@@ -1917,8 +1922,12 @@ def _settled_with_as_edit(world: SimpleNamespace) -> bool:
     return settled == ("confirmed", 2, 0)
 
 
-def _stored_rules(world: SimpleNamespace) -> str:
-    return str(_read(world, "boss", f"/seasons/{world.season.id}")["season"]["rules_text"])
+def _rules_version(world: SimpleNamespace) -> str:
+    return str(_read(world, "boss", f"/seasons/{world.season.id}")["season"]["rules_version"])
+
+
+def _rules_save(world: SimpleNamespace, version: str, rules_text: str) -> httpx.Response:
+    return _save(world, "update_season_rules", {"rules_text": rules_text, "rules_version": version})
 
 
 def _pool_copies(world: SimpleNamespace) -> int:
@@ -2026,16 +2035,12 @@ STALE_SAVES: dict[str, StaleSave] = {
         now=_BEFORE_THE_SEASON,
         schedule_published=False,
     ),
+    # Nothing written covers the rules version and its "Season rules updated" notices.
     "update_season_rules": StaleSave(
-        _nothing_to_load,
-        lambda world, _: _save(world, "update_season_rules", {"rules_text": "Bring dice."}),
-        lambda world, _: _save(world, "update_season_rules", {"rules_text": "Bring a playmat."}),
-        fails(
-            "#969: the rules save takes no version",
-            (409, _NOTHING_WRITTEN),
-            today=(200, _WRITTEN),
-        ),
-        saved_old_copy=lambda world: _stored_rules(world) == "Bring a playmat.",
+        _rules_version,
+        lambda world, version: _rules_save(world, version, "Bring dice."),
+        lambda world, version: _rules_save(world, version, "Bring a playmat."),
+        "season_rules_stale",
     ),
     # The commissioner's page loaded A's 2 copies; another tab sets 3, then the page takes one out.
     "update_card_pool_entry": StaleSave(
@@ -2076,7 +2081,7 @@ def test_every_save_that_sends_a_version_has_a_stale_save_row() -> None:
     assert walked == VERSIONED_SAVES
     marked = {name for name, row in STALE_SAVES.items() if isinstance(row.refusal, Fails)}
     assert set(STALE_SAVES) - marked == set(VERSIONED_SAVES)
-    assert marked == {"resolve_match_result", "update_season_rules", "update_card_pool_entry"}
+    assert marked == {"resolve_match_result", "update_card_pool_entry"}
 
 
 @pytest.mark.parametrize(

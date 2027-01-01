@@ -5139,6 +5139,11 @@ export interface components {
             rules_updated_at: string | null;
             /** Rules Updated By Name */
             rules_updated_by_name: string | null;
+            /**
+             * Rules Version
+             * @description The latest rules version's id as the rules editor loaded it, or an empty string before any rules; a rules save from any other version, or with none, is refused with 409 season_rules_stale (#969).
+             */
+            rules_version: string;
             /** Season End Date */
             season_end_date: string | null;
             /** Season Pack Count */
@@ -5423,11 +5428,21 @@ export interface components {
             rules_updated_at: string | null;
             /** Rules Updated By Name */
             rules_updated_by_name: string | null;
+            /**
+             * Rules Version
+             * @description The latest rules version's id as the rules editor loaded it, or an empty string before any rules; a rules save from any other version, or with none, is refused with 409 season_rules_stale (#969).
+             */
+            rules_version: string;
         };
         /** SeasonRulesUpdateRequest */
         SeasonRulesUpdateRequest: {
             /** Rules Text */
             rules_text: string;
+            /**
+             * Rules Version
+             * @description The latest rules version's id as the rules editor loaded it, or an empty string before any rules; a rules save from any other version, or with none, is refused with 409 season_rules_stale (#969).
+             */
+            rules_version?: string | null;
         };
         /** SeasonRulesVersionDetailResponse */
         SeasonRulesVersionDetailResponse: {
