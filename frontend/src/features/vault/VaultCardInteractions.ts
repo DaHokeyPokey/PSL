@@ -783,18 +783,19 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     setActiveVaultDropTargetPane((currentPane) => (currentPane === pane ? null : currentPane));
   }
 
+  // How many copies it adds, 0 for none: a drop only asks whether it took them, an Add button says how many (#935).
   function addSourceCardsToDeck(
     deckId: string,
     selectionIds: string[],
     module: Extract<VaultModule, "Search" | "Vault"> | null
-  ): boolean {
+  ): number {
     if (!module) {
-      return false;
+      return 0;
     }
 
     const cardsToAdd = selectedSourceCards(module, selectionIds);
     if (cardsToAdd.length === 0) {
-      return false;
+      return 0;
     }
 
     addCardsToDeck(deckId, cardsToAdd);
@@ -805,14 +806,14 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     }
     sourceDropHandledRef.current = true;
     clearSourceDragState();
-    return true;
+    return cardsToAdd.length;
   }
 
-  function addSourceCardsToVault(selectionIds: string[], pane: VaultPane): boolean {
+  function addSourceCardsToVault(selectionIds: string[], pane: VaultPane): number {
     const cardsToAdd = selectedSourceCards("Search", selectionIds);
     // A Vault still loading, or one that failed to load, takes no cards (#627).
     if (!isWorkspaceVaultLoaded || cardsToAdd.length === 0) {
-      return false;
+      return 0;
     }
 
     setOwnedCards((currentOwnedCards) => addCardsToOwnedVault(currentOwnedCards, cardsToAdd));
@@ -825,7 +826,7 @@ function toggleSearchCardSelection(selectionId: string, isSelected: boolean) {
     }
     sourceDropHandledRef.current = true;
     clearSourceDragState();
-    return true;
+    return cardsToAdd.length;
   }
 
   function dropSourceCardsIntoDeck(event: DragEvent<HTMLElement>, deckId: string) {

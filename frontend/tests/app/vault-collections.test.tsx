@@ -288,6 +288,37 @@ describe("Collections (#283)", () => {
     expect(within(vaultPanel).getByRole("article", { name: "Serra Angel" })).toBeTruthy();
   }, 20000);
 
+  // The selection bar's Add button refuses what a drop refuses (#935), in the page's toast, so a phone showing only the
+  // Vault pane shows it too, and the selection stays for another try.
+  it("refuses a Vault card's Add to a Collection with the drop's message, in the page toast, keeping the selection", async () => {
+    globalThis.fetch = collectionFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+    const panel = await openCollection(user);
+    const vaultPanel = await openSourceFromHome(user, "Vault", "left");
+    const serra = await within(vaultPanel).findByRole("article", { name: "Serra Angel" });
+    await user.click(within(serra).getByRole("checkbox", { name: "Select Serra Angel" }));
+
+    await user.click(
+      within(within(vaultPanel).getByRole("group", { name: "Selection" })).getByRole("button", { name: "Add to Core Set" })
+    );
+
+    const refusal = await screen.findByText(
+      "Core Set is a Collection: its cards come from your Vault, so add them there."
+    );
+    expect(refusal.closest('[role="status"]')).toBeTruthy();
+    expect(panel.contains(refusal)).toBe(false);
+    expect(vaultPanel.contains(refusal)).toBe(false);
+    expect(within(panel).queryByRole("article", { name: "Serra Angel" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      (within(vaultPanel).getByRole("checkbox", { name: "Select Serra Angel" }) as HTMLInputElement).checked
+    ).toBe(true);
+    expect(within(vaultPanel).getByRole("group", { name: "Selection" })).toBeTruthy();
+    expect((within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement).disabled).toBe(true);
+  }, 20000);
+
   it("follows a saved Vault change at once, and not an unsaved one", async () => {
     const fetchMock = collectionFetch();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
