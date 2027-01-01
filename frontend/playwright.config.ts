@@ -15,7 +15,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
   workers: 1,
-  reporter: [["list"]],
+  reporter: [["list"], ["./e2e/retriedTestsReporter.ts"]],
   use: {
     baseURL,
     trace: "retain-on-failure",
