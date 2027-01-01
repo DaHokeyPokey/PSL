@@ -20,6 +20,7 @@ _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _POSTGRES_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Hostnames and IPv4 literals, after case-folding; IPv6 literals are checked with ipaddress.
 _ORIGIN_HOSTNAME_PATTERN = re.compile(r"[a-z0-9.-]+")
+_IPV4_LAST_LABEL_PATTERN = re.compile(r"[0-9]+|0x[0-9a-f]*")
 
 
 def normalized_origin(value: str) -> str | None:
@@ -197,6 +198,26 @@ class Settings(BaseSettings):
         raise RuntimeError("PSL_AUDIT_CORRELATION_KEY is not configured.")
 
 
+def _may_be_loopback_url(value: str) -> bool:
+    """_is_loopback_url plus the spellings a browser may still read as loopback, for the web start check.
+
+    Kept apart so local environments accept no more than before: a trailing-dot localhost name, and
+    an IPv4 host that is not a canonical dotted quad (127.1, 2130706433, 0x7f.0.0.1, 0177.0.0.1).
+    """
+    if _is_loopback_url(value):
+        return True
+    host = (urlsplit(value.strip()).hostname or "").removesuffix(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    # WHATWG URL: a host whose last label is decimal digits or 0x hex is an IPv4 address.
+    if ":" not in host and _IPV4_LAST_LABEL_PATTERN.fullmatch(host.rsplit(".", 1)[-1]):
+        try:
+            return ipaddress.IPv4Address(host).is_loopback
+        except ValueError:
+            return True  # a spelling ipaddress refuses; browsers may read it as 127.0.0.1
+    return False
+
+
 def reject_unsafe_web_start_settings(settings: Settings) -> None:
     """Outside local environments, refuse to start the web app with a setting every player would hit.
 
@@ -215,7 +236,7 @@ def reject_unsafe_web_start_settings(settings: Settings) -> None:
     if settings.email_provider.strip().casefold() != "resend":
         raise ValueError("PSL_EMAIL_PROVIDER must be resend outside local environments.")
     # It is the only trusted CSRF origin here, so the localhost default would 403 every signed-in change.
-    if _is_loopback_url(settings.frontend_base_url):
+    if _may_be_loopback_url(settings.frontend_base_url):
         raise ValueError(
             "PSL_FRONTEND_BASE_URL must be the public site address, not a loopback host, "
             "outside local environments."

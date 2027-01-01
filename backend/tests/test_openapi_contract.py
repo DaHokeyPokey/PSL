@@ -50,6 +50,17 @@ def test_season_member_avatar_is_documented_as_an_image() -> None:
     }
 
 
+def _record_export_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record every variable render_openapi() changes, so monkeypatch's undo restores it."""
+    from scripts.export_openapi import _EXPORT_ENVIRONMENT, _EXPORT_UNSET_ENVIRONMENT
+
+    for name, value in _EXPORT_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+    # A present value is recorded for restoring; an absent one stays absent.
+    for name in _EXPORT_UNSET_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def export_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """render_openapi() sets its production environment in this process; undo it afterwards.
@@ -57,12 +68,30 @@ def export_environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     Otherwise later tests would see its placeholder Resend setup and its cached production settings.
     """
     from app.core.config import get_settings
-    from scripts.export_openapi import _EXPORT_ENVIRONMENT
 
-    for name, value in _EXPORT_ENVIRONMENT.items():
-        monkeypatch.setenv(name, value)  # recorded, so teardown restores the value from before
+    _record_export_environment(monkeypatch)
     yield
     get_settings.cache_clear()
+
+
+def test_the_export_environment_is_restored_after_the_export_sets_and_deletes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts.export_openapi import _EXPORT_ENVIRONMENT, _configure_export_environment
+
+    synthetic_database_url = "postgresql+asyncpg://synthetic-user@127.0.0.1:5432/synthetic_db"
+    monkeypatch.setenv("PSL_DATABASE_URL", synthetic_database_url)  # present before the export
+    monkeypatch.delenv("PSL_DEBUG", raising=False)  # absent before the export
+    before = {name: os.environ.get(name) for name in _EXPORT_ENVIRONMENT}
+
+    recorded = pytest.MonkeyPatch()
+    _record_export_environment(recorded)
+    _configure_export_environment()  # what render_openapi() does to this process
+    recorded.undo()
+
+    assert os.environ.get("PSL_DATABASE_URL") == synthetic_database_url
+    assert "PSL_DEBUG" not in os.environ
+    assert {name: os.environ.get(name) for name in _EXPORT_ENVIRONMENT} == before
 
 
 @pytest.mark.usefixtures("export_environment")

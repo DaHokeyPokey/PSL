@@ -210,6 +210,14 @@ def _use_production_settings(
         ({"frontend_base_url": "https://psl.localhost"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
         ({"frontend_base_url": "http://127.0.0.1:8000"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
         ({"frontend_base_url": "http://[::1]:8000"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        # A trailing DNS dot, and IPv4 spellings a browser reads as 127.0.0.1 (WHATWG URL).
+        ({"frontend_base_url": "https://localhost."}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "https://app.localhost."}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://127.0.0.1."}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://127.1"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://2130706433"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://0x7f.0.0.1"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
+        ({"frontend_base_url": "http://0177.0.0.1"}, _PROXY_ADDRESS, "PSL_FRONTEND_BASE_URL"),
         ({}, None, "FORWARDED_ALLOW_IPS"),
         ({}, "", "FORWARDED_ALLOW_IPS"),
         ({}, "  ", "FORWARDED_ALLOW_IPS"),
@@ -238,6 +246,10 @@ def test_production_start_refuses_a_setting_that_would_fail_every_player(
         ({}, _PROXY_ADDRESS),
         ({}, "172.18.0.0/16"),
         ({"email_provider": " Resend "}, _PROXY_ADDRESS),
+        ({"frontend_base_url": "https://203.0.113.7"}, _PROXY_ADDRESS),
+        ({"frontend_base_url": "https://[2001:db8::1]"}, _PROXY_ADDRESS),
+        # A numeric label that is not the last one is an ordinary hostname.
+        ({"frontend_base_url": "https://127.example.test"}, _PROXY_ADDRESS),
     ],
 )
 def test_production_starts_when_every_setting_is_in_place(
