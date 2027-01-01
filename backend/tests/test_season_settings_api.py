@@ -85,6 +85,7 @@ def test_season_create_returns_participant_detail_and_safe_fields(
                     can_archive=False,
                     auto_archive_due_at=None,
                 ),
+                can_cancel=False,
             )
         )
 
@@ -217,6 +218,7 @@ def test_season_create_contract_omits_removed_public_fields(
                     can_archive=False,
                     auto_archive_due_at=None,
                 ),
+                can_cancel=False,
             )
         )
 
@@ -289,6 +291,7 @@ def test_season_create_contract_includes_secondary_set_pack_settings(
                     can_archive=False,
                     auto_archive_due_at=None,
                 ),
+                can_cancel=False,
             )
         )
 
@@ -376,6 +379,7 @@ def test_season_create_contract_round_trips_ordered_additional_sets(
                     can_archive=False,
                     auto_archive_due_at=None,
                 ),
+                can_cancel=False,
             )
         )
 
@@ -478,6 +482,7 @@ def test_update_season_settings_passes_all_additional_sets_to_service(
                 can_archive=False,
                 auto_archive_due_at=None,
             ),
+            can_cancel=False,
         )
 
     monkeypatch.setattr(season_services, "update_season_settings", fake_update_season_settings)

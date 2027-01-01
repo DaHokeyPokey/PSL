@@ -74,6 +74,9 @@ class FakeExecuteResult:
 
 
 class FakeSeasonSession:
+    # Whether the season's play has started, as Cancel season asks it (#910).
+    play_started = False
+
     def __init__(self, execute_results: list[list[object]] | None = None) -> None:
         self.execute_results = execute_results or []
         self.added: list[object] = []
@@ -87,9 +90,9 @@ class FakeSeasonSession:
     async def execute(self, statement: object) -> FakeExecuteResult:
         if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
             return FakeExecuteResult([0])
-        if str(statement).startswith(
-            (PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL, SEASON_PLAY_STARTED_SQL)
-        ):
+        if str(statement).startswith(SEASON_PLAY_STARTED_SQL):
+            return FakeExecuteResult([self.play_started])
+        if str(statement).startswith((PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL)):
             return FakeExecuteResult([])
         return FakeExecuteResult(self.execute_results.pop(0))
 
@@ -1467,6 +1470,25 @@ def test_a_settings_save_that_changes_nothing_keeps_its_version() -> None:
 
     # Another page that loaded the same copy can still save.
     assert detail.season.updated_at == loaded
+
+
+# The commissioner pages keep a save's answer, so it must offer Cancel as a read does (#910).
+@pytest.mark.parametrize("play_started", [False, True], ids=["no-play", "play-started"])
+def test_a_settings_save_answers_can_cancel_as_the_season_detail_does(play_started: bool) -> None:
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    saving = _dates_session(season)
+    saving.play_started = play_started
+    reading = LenientSeasonSession([])
+    reading.play_started = play_started
+
+    saved = asyncio.run(_save_settings(saving, season, season_pack_count=16))
+    read = asyncio.run(
+        season_shared._build_detail_result(
+            reading, season=season, selected_set=None, actor_user_id=season.created_by_user_id
+        )
+    )
+
+    assert (saved.can_cancel, read.can_cancel) == (not play_started, not play_started)
 
 
 def test_a_draft_schedule_moves_with_the_season_start_date() -> None:

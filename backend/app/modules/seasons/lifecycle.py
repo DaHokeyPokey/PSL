@@ -323,6 +323,8 @@ async def create_season(
         included_basic_land_fallback_set = await _load_included_basic_land_fallback_set(
             db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
         )
+        lifecycle = _lifecycle_state(season)
+        can_cancel = await _cancel_refusal(db, season=season, lifecycle=lifecycle) is None
         await db.commit()
         return CreatedSeasonResult(
             detail=SeasonDetailResult(
@@ -335,9 +337,10 @@ async def create_season(
                 current_user_role=SeasonParticipantRole.COMMISSIONER,
                 user_is_participant=True,
                 user_has_pending_invite=False,
-                lifecycle=_lifecycle_state(season),
+                lifecycle=lifecycle,
                 included_basic_land_fallback_set=included_basic_land_fallback_set,
                 rules=rules,
+                can_cancel=can_cancel,
             )
         )
     except Exception:
@@ -1219,6 +1222,8 @@ async def update_season_settings(
             db, selected_set=selected_set, additional_selected_sets=additional_selected_sets
         )
         rules = await _load_current_rules(db, season_id=season.id)
+        lifecycle = _lifecycle_state(season)
+        can_cancel = await _cancel_refusal(db, season=season, lifecycle=lifecycle) is None
         await db.commit()
         return SeasonDetailResult(
             season=season,
@@ -1232,7 +1237,7 @@ async def update_season_settings(
             user_has_pending_invite=any(
                 invite.invitee_user_id == actor_user_id for invite in pending_invites
             ),
-            lifecycle=_lifecycle_state(season),
+            lifecycle=lifecycle,
             included_basic_land_fallback_set=included_basic_land_fallback_set,
             rules=rules,
             min_season_pack_count=_pack_count_floor(largest_pool, season.season_pack_count),
@@ -1240,6 +1245,7 @@ async def update_season_settings(
                 largest_pre_week_one, season.initial_pack_count
             ),
             initial_pack_count_locked=_initial_pack_count_locked(season, _business_today()),
+            can_cancel=can_cancel,
         )
     except Exception:
         await db.rollback()

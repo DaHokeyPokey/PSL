@@ -14,6 +14,7 @@ from sqlalchemy import CompoundSelect, exists, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.core.security import generate_urlsafe_token, hash_secret, secrets_match, utc_now
+from app.modules.audit.models import AuditLog, AuditOutcome
 from app.modules.auth.email import SeasonInviteEmailPreview
 from app.modules.auth.models import GlobalRole, Role, UserRole
 from app.modules.auth.rbac import ADMIN_ROLE_SLUG, has_permission, load_user_rbac_state
@@ -155,8 +156,9 @@ class SeasonDetailResult:
     min_season_pack_count: int = 0
     min_initial_pack_count: int = 0
     initial_pack_count_locked: bool = False
-    # Whether Cancel season would go through now, by the cancel's own rule (#910).
-    can_cancel: bool = False
+    # Whether Cancel season would go through now, by the cancel's own rule (#910). No default:
+    # every detail, a settings save's too, asks _cancel_refusal.
+    can_cancel: bool = field(kw_only=True)
 
 @dataclass(frozen=True)
 class CreatedSeasonResult:
@@ -877,6 +879,13 @@ async def _cancel_refusal(
                 SeasonMatchResult.status.in_(
                     (SeasonMatchResultStatus.CONFIRMED, SeasonMatchResultStatus.FORFEIT)
                 ),
+            ),
+            # A commissioner's score or forfeit has no entry, and a reset or match cancel since
+            # overwrites its result row; its audit row stays (AID-998).
+            exists().where(
+                AuditLog.season_id == season.id,
+                AuditLog.outcome == AuditOutcome.SUCCEEDED,
+                AuditLog.action.in_(("match.result_correct", "match.result_forfeit")),
             ),
             exists().where(SeasonCardPoolWeeklyIntakeEntry.season_id == season.id),
         )

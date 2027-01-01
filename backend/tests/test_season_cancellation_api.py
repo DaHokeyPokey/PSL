@@ -591,12 +591,36 @@ _PLAY_STARTED_ROWS: dict[str, list[tuple[str, dict[str, object]]]] = {
         ("season_card_pool_weekly_intake_entries", {"quantity_delta": 1}),
         ("season_card_pool_weekly_intake_entries", {"quantity_delta": -1}),
     ],
+    # A commissioner's score or forfeit writes no entry, and a later reset or match cancel
+    # overwrites its result row; its audit row still shows it was recorded (AID-998).
+    **{
+        f"{recorded}-then-{undone}": [
+            ("audit_logs", {"action": action}),
+            ("audit_logs", {"action": undo_action}),
+            ("season_match_results", result),
+        ]
+        for recorded, action in (
+            ("result-entered-by-commissioner", "match.result_correct"),
+            ("forfeit", "match.result_forfeit"),
+        )
+        for undone, undo_action, result in (
+            ("reset", "dispute.reset", {"status": "pending", "attempt_number": 2}),
+            ("match-cancelled", "match.cancel", {"status": "cancelled", "attempt_number": 1}),
+        )
+    },
 }
 _NO_PLAY_ROWS: dict[str, list[tuple[str, dict[str, object]]]] = {
     "nothing-played": [],
     # A withdrawn entry leaves its result pending with no entry.
     "entry-withdrawn": [("season_match_results", {"status": "pending", "attempt_number": 1})],
-    "match-cancelled": [("season_match_results", {"status": "cancelled", "attempt_number": 1})],
+    "match-cancelled": [
+        ("audit_logs", {"action": "match.cancel"}),
+        ("season_match_results", {"status": "cancelled", "attempt_number": 1}),
+    ],
+    "never-scored-match-reset": [
+        ("audit_logs", {"action": "dispute.reset"}),
+        ("season_match_results", {"status": "pending", "attempt_number": 2}),
+    ],
 }
 
 
@@ -669,6 +693,12 @@ def _seed_current_season(
             "card_printing_id": card_id,
             "finish": "nonfoil",
             "entry_type": "player_add",
+        },
+        "audit_logs": {
+            "outcome": "succeeded",
+            "actor_user_id": actor_id,
+            "resource_type": "season_match",
+            "resource_id": match_id,
         },
     }
     for table_name, values in [
@@ -783,8 +813,17 @@ def test_cancel_still_deletes_a_current_season_with_no_play(
         )
 
         # Every row goes, the pool rows too, and the Vault floor sync drops the season-only card.
-        assert _all_rows(sqlite_session) == {
-            model.__table__.name: set() for model in _CANCEL_MODELS_WITH_VAULT
+        # The audit rows stay, unlinked from the season.
+        rows_after = _all_rows(sqlite_session)
+        audit_season_ids = {
+            season_id
+            for (season_id,) in sqlite_session.execute(text('SELECT season_id FROM "audit_logs"'))
+        }
+        assert audit_season_ids <= {None}
+        assert {name: rows for name, rows in rows_after.items() if name != "audit_logs"} == {
+            model.__table__.name: set()
+            for model in _CANCEL_MODELS_WITH_VAULT
+            if model.__table__.name != "audit_logs"
         }
         assert (db.commit_count, db.rollback_count) == (1, 0)
 
@@ -792,14 +831,12 @@ def test_cancel_still_deletes_a_current_season_with_no_play(
 @pytest.mark.parametrize(
     ("rows", "now", "can_cancel"),
     [
-        (_NO_PLAY_ROWS["nothing-played"], _REGULAR_SEASON_NOW, True),
-        (_NO_PLAY_ROWS["entry-withdrawn"], _REGULAR_SEASON_NOW, True),
-        (_PLAY_STARTED_ROWS["result-entered-by-commissioner"], _REGULAR_SEASON_NOW, False),
-        (_PLAY_STARTED_ROWS["weekly-add"], _REGULAR_SEASON_NOW, False),
+        *((rows, _REGULAR_SEASON_NOW, True) for rows in _NO_PLAY_ROWS.values()),
+        *((rows, _REGULAR_SEASON_NOW, False) for rows in _PLAY_STARTED_ROWS.values()),
         # Its dates have all passed and it isn't in catch-up.
         (_NO_PLAY_ROWS["nothing-played"], datetime(2026, 10, 1, 13, 0, tzinfo=UTC), False),
     ],
-    ids=["no-play", "entry-withdrawn", "result-entered", "weekly-add", "season-ended"],
+    ids=[*_NO_PLAY_ROWS, *_PLAY_STARTED_ROWS, "season-ended"],
 )
 def test_the_season_detail_offers_cancel_only_when_cancel_would_go_through(
     rows: list[tuple[str, dict[str, object]]],

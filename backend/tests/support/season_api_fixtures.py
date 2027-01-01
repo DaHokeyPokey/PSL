@@ -111,10 +111,12 @@ PUBLISHED_SCHEDULE_LAST_ROUND_SQL = "SELECT max(season_schedule_rounds.round_num
 # sessions answer it outside the queue.
 SEASON_WINDOW_LOCK_SQL = "SELECT pg_advisory_xact_lock("
 # Whether a season's play has started, behind Cancel season and its can_cancel (#910). The fake
-# sessions answer that it hasn't, outside the queue.
+# sessions answer it outside the queue, from play_started.
 SEASON_PLAY_STARTED_SQL = "SELECT (EXISTS (SELECT * \nFROM season_result_submissions"
 
 class FakeSeasonSession:
+    play_started = False
+
     def __init__(self, execute_results: list[list[object]]) -> None:
         self.execute_results = execute_results
         self.executed_statements: list[object] = []
@@ -130,9 +132,9 @@ class FakeSeasonSession:
         self.executed_statements.append(statement)
         if str(statement).startswith(LARGEST_PACK_TOTAL_SQL):
             return FakeExecuteResult([0])
-        if str(statement).startswith(
-            (PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL, SEASON_PLAY_STARTED_SQL)
-        ):
+        if str(statement).startswith(SEASON_PLAY_STARTED_SQL):
+            return FakeExecuteResult([self.play_started])
+        if str(statement).startswith((PUBLISHED_SCHEDULE_LAST_ROUND_SQL, SEASON_WINDOW_LOCK_SQL)):
             return FakeExecuteResult([])
         if self.execute_results:
             return FakeExecuteResult(self.execute_results.pop(0))

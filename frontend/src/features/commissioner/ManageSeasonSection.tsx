@@ -398,6 +398,8 @@ export function ManageSeasonSection({
         ? { ...current, entries: withPoolEntry(current.entries, entry) }
         : current
     );
+    // An adjusted Weekly Add is play, so the server refuses Cancel season from now on (#910).
+    setSeason((current) => (current ? { ...current, canCancel: false } : current));
     handlePoolChanged("Weekly Add adjusted.");
   }
 

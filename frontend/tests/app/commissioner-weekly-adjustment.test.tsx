@@ -200,7 +200,7 @@ function fetchMock({
           email_verified: true,
           disabled: false,
           roles,
-          permissions: ["season_settings.write", "season_vault.write"]
+          permissions: ["season_settings.write", "season_vault.write", "season_lifecycle.write"]
         }
       });
     }
@@ -251,6 +251,11 @@ function fetchMock({
         intake: { id: "intake-1" },
         entry: poolEntry(body.card_printing_id, body.finish, pool[key])
       });
+    }
+    if (path === "/api/v1/seasons/season-1/card-pool/entries" && method === "PUT") {
+      const body = JSON.parse(String(init?.body)) as { card_printing_id: string; finish: string; quantity: number };
+      pool[`${body.card_printing_id}:${body.finish}`] = body.quantity;
+      return jsonResponse({ entry: poolEntry(body.card_printing_id, body.finish, body.quantity) });
     }
     const reopenings = "/api/v1/seasons/season-1/card-pool/weekly-reopenings";
     if (path.startsWith(reopenings)) {
@@ -558,6 +563,47 @@ describe("Commissioner Adjust a Weekly Add (#731)", () => {
     expect(postedAdjustments(mock)).toEqual([
       { card_printing_id: "card-1", finish: "nonfoil", owner_user_id: "user-2", quantity_delta: -1, week_number: 3 }
     ]);
+  });
+
+  // An adjusted Weekly Add is play, so the server refuses Cancel season from then on (#910).
+  it("takes Cancel season off once a Weekly Add is adjusted, and keeps the unsaved settings", async () => {
+    globalThis.fetch = fetchMock({ season: { can_cancel: true } }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    expect(await screen.findByRole("button", { name: "Cancel season" })).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Deck minimum size"), "60");
+    await openAdjustFor(user);
+    await adjustHelpfulHunterFoilByTwo(user);
+
+    expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
+    expect(document.querySelector(".psl-commissioner-danger-zone")).toBeNull();
+    expect((screen.getByLabelText("Deck minimum size") as HTMLSelectElement).value).toBe("60");
+  });
+
+  it("keeps Cancel season after a refused adjustment or a pool edit, which aren't play (#910)", async () => {
+    globalThis.fetch = fetchMock({
+      adjust: () => jsonResponse({ error: { code: "invalid_quantity", message: "No copies to take out." } }, { status: 422 }),
+      season: { can_cancel: true }
+    }) as unknown as typeof fetch;
+    const user = userEvent.setup();
+
+    renderManagePage();
+    await openAdjustFor(user);
+    await user.type(screen.getByLabelText("Quantity change for Helpful Hunter"), "-1");
+    await user.click(screen.getByRole("button", { name: "Adjust Helpful Hunter" }));
+    await confirmStep(user, "Adjust");
+    expect(await within(await findStepDialog("Adjust")).findByText("No copies to take out.")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Cancel season" })).toBeTruthy();
+
+    const quantity = await correctionQuantityForFoil(user);
+    await user.clear(quantity);
+    await user.type(quantity, "3");
+    await user.click(screen.getByRole("button", { name: "Save Helpful Hunter quantity" }));
+    await confirmStep(user, "Save quantity");
+    expect(await screen.findByText("Quantity saved.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel season" })).toBeTruthy();
   });
 
   // The mockup's rows have no labels to see, so each control's accessible name says what it is, and of which card (#722).

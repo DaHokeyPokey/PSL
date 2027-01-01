@@ -1463,6 +1463,14 @@ describe("Commissioner portal routes", () => {
       if (url.endsWith("/seasons/season-1/cancel")) {
         return cancel.promise;
       }
+      if (url.endsWith("/seasons/season-1/settings")) {
+        // A save answers the season as a read does, can_cancel too (#910).
+        const answered =
+          label === "Upcoming"
+            ? { active_participant_count: 1, lifecycle_phase: "scheduled", name: "Upcoming Season", status: "scheduled" }
+            : { lifecycle_phase: "regular_season", status: "active" };
+        return seasonEnvelope({ ...answered, participant_limit: 9, ...season });
+      }
       return jsonResponse({ error: { code: "not_found", message: "Not found." } }, { status: 404 });
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
@@ -1490,6 +1498,27 @@ describe("Commissioner portal routes", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel season" })).toBeNull();
     expect(document.querySelector(".psl-commissioner-danger-zone")).toBeNull();
+  });
+
+  // The page keeps the save's answer, which offers Cancel as a read does (#910).
+  it.each(cancelSeasonPages)("keeps Cancel season on $label after a settings save (#910)", async (page) => {
+    const { user } = await renderCancelSeasonPage(page);
+    const upcoming = page.label === "Upcoming";
+    if (upcoming) {
+      await user.click(await screen.findByRole("button", { name: "Edit settings" }));
+    }
+    await user.selectOptions(await screen.findByLabelText("Participant limit"), "9");
+    if (upcoming) {
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      const dialog = screen.getByRole("dialog", { name: "Save Upcoming Season changes" });
+      await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    } else {
+      await user.click(screen.getByRole("button", { name: "Save settings" }));
+      await confirmStep(user, "Save settings");
+    }
+
+    expect(await screen.findByText(upcoming ? "Upcoming season settings saved." : "Season settings saved.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel season" })).toBeTruthy();
   });
 
   it.each(cancelSeasonPages)("keeps the season on Escape at both steps of Cancel $label Season (#729)", async (page) => {
