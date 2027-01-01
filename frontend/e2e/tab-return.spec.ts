@@ -40,6 +40,7 @@ test("the Season page shows the playoffs once the season moved on while the tab 
   // The seeded season is in its regular season; the chip names the week, which moves with the date.
   const stage = page.getByRole("region", { name: activeSeasonName }).locator(".psl-season-stage");
   await expect(stage).toHaveText(/^Regular season/);
+  const regularSeason = (await stage.textContent()) ?? "";
 
   await leaveTab(page);
   await page.route(
@@ -52,9 +53,15 @@ test("the Season page shows the playoffs once the season moved on while the tab 
   );
   // The page's own return refresh (#514) reloads the standings.
   await returnAndSee(page, (url) => url.pathname === `${seasonApi}/standings`);
-  await knownFailure("#942", /^#942: the Season page shows the playoffs after the return/, async () => {
-    await expect(stage, "#942: the Season page shows the playoffs after the return").toHaveText("Playoffs");
-  });
+  await knownFailure(
+    "#942",
+    /^#942: the Season page shows the playoffs after the return/,
+    async () => {
+      await expect(stage, "#942: the Season page shows the playoffs after the return").toHaveText("Playoffs");
+    },
+    // Today the stage stays as it was; a missing or any other stage fails.
+    () => expect(stage, "the Season page still shows its stage from before the return").toHaveText(regularSeason)
+  );
 
   // Control: a fresh load shows the patched stage, so the answer above is one the page reads.
   await page.reload();
@@ -101,11 +108,20 @@ test("Home shows the new unread notifications after the return (#943)", async ({
     }
   );
   await returnAndSee(page, sessionCheck);
-  await knownFailure("#943", /^#943: Home's Profile tile shows the new unread count/, async () => {
-    await expect(profileTile, "#943: Home's Profile tile shows the new unread count after the return").toContainText(
-      "2 unread"
-    );
-  });
+  await knownFailure(
+    "#943",
+    /^#943: Home's Profile tile shows the new unread count/,
+    async () => {
+      await expect(profileTile, "#943: Home's Profile tile shows the new unread count after the return").toContainText(
+        "2 unread"
+      );
+    },
+    // Today the tile stays as it was, with no unread count; a missing tile or any other count fails.
+    async () => {
+      await expect(profileTile, "Home's Profile tile still shows").toBeVisible();
+      await expect(profileTile, "Home's Profile tile still shows no unread count").not.toContainText("unread");
+    }
+  );
 
   // Control: a fresh load shows the patched count, so the answer above is one Home reads.
   await page.reload();
@@ -126,14 +142,23 @@ test("the season workspace asks for its Weekly Add again after the return (#943)
   await page.waitForLoadState("networkidle");
   const loadedRequests = weeklyAddRequests;
   expect(loadedRequests, "the workspace's own Weekly Add load").toBeGreaterThan(0);
+  const weeklyAdd = page.locator(".psl-season-vault-weekly-add");
+  await expect(weeklyAdd, "the workspace's Weekly Add").toBeVisible();
+  const weeklyAddState = (await weeklyAdd.textContent()) ?? "";
 
   await leaveTab(page);
   await returnAndSee(page, sessionCheck);
-  await knownFailure("#943", /^#943: the season workspace asks for its Weekly Add again/, async () => {
-    await expect
-      .poll(() => weeklyAddRequests, { message: "#943: the season workspace asks for its Weekly Add again after the return" })
-      .toBeGreaterThan(loadedRequests);
-  });
+  await knownFailure(
+    "#943",
+    /^#943: the season workspace asks for its Weekly Add again/,
+    async () => {
+      await expect
+        .poll(() => weeklyAddRequests, { message: "#943: the season workspace asks for its Weekly Add again after the return" })
+        .toBeGreaterThan(loadedRequests);
+    },
+    // Today the workspace keeps the Weekly Add it loaded; a missing or any other one fails.
+    () => expect(weeklyAdd, "the workspace still shows its Weekly Add from before the return").toHaveText(weeklyAddState)
+  );
 });
 
 test("the Commissioner dashboard lists a dispute made while the tab was away (#943)", async ({ page }) => {
@@ -179,9 +204,15 @@ test("the Commissioner dashboard lists a dispute made while the tab was away (#9
     }
   );
   await returnAndSee(page, sessionCheck);
-  await knownFailure("#943", /^#943: the Commissioner dashboard lists the dispute/, async () => {
-    await expect(disputes, "#943: the Commissioner dashboard lists the dispute after the return").toHaveText("Disputes · 1");
-  });
+  await knownFailure(
+    "#943",
+    /^#943: the Commissioner dashboard lists the dispute/,
+    async () => {
+      await expect(disputes, "#943: the Commissioner dashboard lists the dispute after the return").toHaveText("Disputes · 1");
+    },
+    // Today the count stays as it was; a missing button or any other count fails.
+    () => expect(disputes, "the Commissioner dashboard still shows no dispute").toHaveText("Disputes · 0")
+  );
 
   // Control: a fresh load shows the patched dispute, so the answer above is one the dashboard reads.
   await page.reload();

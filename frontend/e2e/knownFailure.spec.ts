@@ -24,6 +24,34 @@ test.describe("knownFailure", () => {
     ).rejects.toThrow(/^the deck opens/);
   });
 
+  test("passes when the page still shows today's state after the issue's own failure", async () => {
+    await knownFailure(
+      "#1",
+      /^#1: the stage shows the playoffs/,
+      async () => {
+        expect("Regular season", "#1: the stage shows the playoffs").toBe("Playoffs");
+      },
+      async () => {
+        expect("Regular season", "the stage still shows the regular season").toBe("Regular season");
+      }
+    );
+  });
+
+  test("throws when today's state is gone too, so a view that broke or moved elsewhere still fails", async () => {
+    await expect(
+      knownFailure(
+        "#1",
+        /^#1: the stage shows the playoffs/,
+        async () => {
+          expect("", "#1: the stage shows the playoffs").toBe("Playoffs");
+        },
+        async () => {
+          expect("", "the stage still shows the regular season").toBe("Regular season");
+        }
+      )
+    ).rejects.toThrow(/^the stage still shows the regular season/);
+  });
+
   test("asks for the mark to go once the check passes", async () => {
     await expect(knownFailure("#1", /^#1: /, async () => undefined)).rejects.toThrow("fixed: remove the #1 mark");
   });

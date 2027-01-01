@@ -5,10 +5,16 @@ import { knownFailure } from "./knownFailure";
 
 // #936: a deck made after the deck list failed to load counts the list as loaded with only that deck. Once fixed, the
 // next Decks asks for the list again and every deck shows.
+const deckPrefixes = ["Issue 952 Old Deck ", "Issue 952 New Deck "];
+
+// A failed run, the mark's own "fixed" included, still removes both decks.
+test.afterEach(async ({ page }) => {
+  await deleteDecks(page, deckPrefixes);
+});
+
 test("creating a deck after the deck list failed to load still shows the player's other decks", async ({ page }) => {
   // Their own names each run, so decks an earlier, failed run left can't be mistaken for these.
   const runId = Date.now();
-  const deckPrefixes = ["Issue 952 Old Deck ", "Issue 952 New Deck "];
   const oldDeckName = `${deckPrefixes[0]}${runId}`;
   const newDeckName = `${deckPrefixes[1]}${runId}`;
   await loginAs(page, users.secondPlayer);
@@ -55,13 +61,20 @@ test("creating a deck after the deck list failed to load still shows the player'
   await right.getByRole("button", { name: /^Back to decks$/i }).click();
   await right.getByRole("tab", { name: "Vault", exact: true }).click();
   await right.getByRole("tab", { name: "Decks", exact: true }).click();
-  await knownFailure("#936", /^#936: reopening Decks asks for the deck list again/, async () => {
-    await expect
-      .poll(() => listRequestsAfterCreate, { message: "#936: reopening Decks asks for the deck list again" })
-      .toBeGreaterThan(0);
-    await expect(right.getByRole("button", { name: new RegExp(`^${oldDeckName}`) }), "the earlier deck shows").toBeVisible();
-    await expect(right.getByRole("button", { name: new RegExp(`^${newDeckName}`) }), "the new deck shows").toBeVisible();
-  });
-
-  await deleteDecks(page, deckPrefixes);
+  // The new deck shows today too, so an empty or broken library fails here, outside the mark.
+  await expect(right.getByRole("button", { name: new RegExp(`^${newDeckName}`) }), "the new deck shows").toBeVisible();
+  await knownFailure(
+    "#936",
+    /^#936: the earlier deck shows/,
+    async () => {
+      await expect(
+        right.getByRole("button", { name: new RegExp(`^${oldDeckName}`) }),
+        "#936: the earlier deck shows after reopening Decks"
+      ).toBeVisible();
+    },
+    // Today's cause: reopening Decks asks for no deck list, so the one that failed stays.
+    async () => {
+      expect(listRequestsAfterCreate, "deck list requests since the new deck").toBe(0);
+    }
+  );
 });
