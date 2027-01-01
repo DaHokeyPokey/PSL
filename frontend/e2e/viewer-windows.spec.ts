@@ -47,7 +47,7 @@ function countLoads(page: Page, pattern: RegExp): () => number {
 // are rate-limited per account across the whole suite, so each extra login here risks the member's later sign-ins.
 test("member opens viewers in their own windows", async ({ context, page }) => {
   await context.route("**/api/v1/seasons/*/card-pool/weekly-submission**", serveOpenWeek);
-  await loginAs(page, users.member);
+  await loginAs(page, users.seasonReader);
   const seasonHref =
     (await page
       .getByRole("region", { name: activeSeasonName })

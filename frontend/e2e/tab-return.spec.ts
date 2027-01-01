@@ -168,7 +168,8 @@ test("the season workspace asks for its Weekly Add again after the return (#943)
 });
 
 test("the Commissioner dashboard lists a dispute made while the tab was away (#943)", async ({ page }) => {
-  await loginAs(page, users.commissioner);
+  // By username: the commissioner's email spends its budget elsewhere (#980).
+  await loginAs(page, { email: users.commissioner.username, username: users.commissioner.username });
   const scheduleApi = `/api/v1${await activeSeasonPath(page)}/schedule`;
   type ScheduleBody = { schedule: { matches: { id: string; result_summary: Record<string, unknown> | null }[] } };
   const schedule = await page.request.get(`${scheduleApi}?view=published`);

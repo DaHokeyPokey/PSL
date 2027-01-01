@@ -6,7 +6,7 @@ const deniedMessage = "You do not have permission to view this page.";
 
 test.describe("authorization", () => {
   test("member cannot open Commissioner or Admin routes", async ({ page }) => {
-    await loginAs(page, users.member);
+    await loginAs(page, users.readOnlyMember);
 
     await page.goto("/commissioner");
     await expect(page.getByText(deniedMessage)).toBeVisible();

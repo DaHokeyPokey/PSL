@@ -4,7 +4,7 @@ import { e2ePassword, loginAs, users } from "./helpers";
 
 test.describe("authentication", () => {
   test("logs in and logs out through the session UI", async ({ page }) => {
-    await loginAs(page, users.member);
+    await loginAs(page, users.authMember);
 
     await page.getByRole("button", { name: "Open user menu" }).click();
     await page.getByRole("menuitem", { name: "Logout" }).click();
@@ -18,7 +18,7 @@ test.describe("authentication", () => {
 
   test("shows safe feedback for invalid credentials", async ({ page }) => {
     await page.goto("/login");
-    await page.getByLabel("Username or email").fill(users.member.email);
+    await page.getByLabel("Username or email").fill(users.authMember.email);
     await page.getByLabel("Password").fill(`${e2ePassword()}-wrong`);
     await page.getByRole("button", { name: "Log in" }).click();
 
