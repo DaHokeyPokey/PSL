@@ -730,7 +730,7 @@ function UpcomingSettings({
             <SetFields {...fields} />
           </SettingsSection>
           <SettingsSection heading="h5" label="Calendar">
-            <CalendarFields {...fields} />
+            <CalendarFields {...fields} season={season} />
           </SettingsSection>
           <SettingsSection heading="h5" label="Members, decks and packs">
             <ParticipantLimitField {...fields} />

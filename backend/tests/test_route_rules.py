@@ -782,26 +782,11 @@ PUBLISHED_FIELD_WRITES = frozenset({"update_season_settings"})
 PUBLISHED_FIELDS: dict[str, tuple[dict[str, object], Answer | Fails]] = {
     "name": ({"name": ""}, Answer(422, "validation_error")),
     "selected set": ({"selected_set_id": None}, Answer(422, "selected_set_locked")),
-    "season start date": (
-        {"season_start_date": None},
-        fails("#911: a settings save empties the season start date", _DATE_REQUIRED, today=_SAVED),
-    ),
-    "regular season end date": (
-        {"season_end_date": None},
-        fails(
-            "#911: a settings save empties the regular season end date",
-            _DATE_REQUIRED,
-            today=_SAVED,
-        ),
-    ),
-    "playoff start date": (
-        {"playoff_start_date": None},
-        fails("#911: a settings save empties the playoff start date", _DATE_REQUIRED, today=_SAVED),
-    ),
-    "playoff end date": (
-        {"playoff_end_date": None},
-        fails("#911: a settings save empties the playoff end date", _DATE_REQUIRED, today=_SAVED),
-    ),
+    # A set date can't be removed once the season is published (#911).
+    "season start date": ({"season_start_date": None}, _DATE_REQUIRED),
+    "regular season end date": ({"season_end_date": None}, _DATE_REQUIRED),
+    "playoff start date": ({"playoff_start_date": None}, _DATE_REQUIRED),
+    "playoff end date": ({"playoff_end_date": None}, _DATE_REQUIRED),
     "playoff slots": ({"playoff_slots": 0}, Answer(422, "invalid_playoff_slots")),
     "more initial packs than season packs": (
         {"initial_pack_count": 16},

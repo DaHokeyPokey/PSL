@@ -1167,7 +1167,8 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
       )
     ).toEqual([
       ["Primary deck set", "Additional sets"],
-      ["Season start date", "Regular season end date", "Week starts on", "Timezone"],
+      // A published season's dates can't be removed, so they are marked required (#911).
+      ["Season start date *", "Regular season end date *", "Week starts on", "Timezone"],
       [
         "Participant limit",
         "Include me as a member",
@@ -1177,7 +1178,7 @@ describe("Commissioner portal redesign (#722): Manage season", () => {
         "Season packs",
         "Additional set packs"
       ],
-      ["Playoff start date", "Playoff end date", "Playoff format"]
+      ["Playoff start date *", "Playoff end date *", "Playoff format"]
     ]);
     const grids = sections.map((section) => section.querySelector(".psl-commissioner-fields")!);
     expect(grids.map((grid) => style(grid, "grid-template-columns"))).toEqual([

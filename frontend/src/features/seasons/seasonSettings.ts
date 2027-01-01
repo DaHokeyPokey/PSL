@@ -35,7 +35,8 @@ export function numberField(value: string, fallback: number, min = 1): number {
 }
 
 // The server's date-order rules a settings form breaks, in its words (_validate_settings, seasons/shared.py), each on
-// the later date of its pair and in page order. A blank date breaks none. Create a Season and Manage Season (#727).
+// the later date of its pair and in page order. A blank date breaks none: a published season's removed date is
+// DateField's own message (SeasonSettingsFields.tsx, #911). Create a Season and Manage Season (#727).
 export function seasonDateErrors(
   dates: Record<"playoffEndDate" | "playoffStartDate" | "seasonEndDate" | "seasonStartDate", string>
 ): Partial<typeof dates> {

@@ -1267,11 +1267,14 @@ class ScheduleRoundsSession(FakeSeasonSession):
                 [match for match in self.matches if match.round_id in params["round_id_1"]]
             )
         if sql.startswith("SELECT max(season_schedule_rounds.round_start_date)"):
-            # The start of the stored bracket's last round.
+            # The start of the stored bracket's last round; NULL, as in SQL, without one.
             last_round_start = max(
-                round_record.round_start_date
-                for round_record in self.rounds
-                if round_record.round_start_date is not None
+                (
+                    round_record.round_start_date
+                    for round_record in self.rounds
+                    if round_record.round_start_date is not None
+                ),
+                default=None,
             )
             return FakeExecuteResult([last_round_start])
         return await super().execute(statement)
@@ -1491,6 +1494,79 @@ def test_a_settings_save_answers_can_cancel_as_the_season_detail_does(play_start
     assert (saved.can_cancel, read.can_cancel) == (not play_started, not play_started)
 
 
+def _season_with_every_date(status: SeasonStatus, **overrides: object) -> Season:
+    # Saturday to Saturday, with the playoffs from the day after the regular season ends.
+    dates: dict[str, object] = {
+        "season_start_date": date(2099, 1, 3),
+        "week_start_day": WeekDay.SATURDAY,
+        "season_end_date": date(2099, 3, 6),
+        "playoff_start_date": date(2099, 3, 7),
+        "playoff_end_date": date(2099, 4, 3),
+    }
+    return _season(uuid.uuid4(), None, status=status, **{**dates, **overrides})
+
+
+# A published season keeps its dates, so it still archives on time and holds its window (#911).
+@pytest.mark.parametrize(
+    ("cleared", "name"),
+    [
+        (("season_start_date",), "Season start date"),
+        (("season_end_date",), "Regular season end date"),
+        (("playoff_start_date",), "Playoff start date"),
+        (("playoff_end_date",), "Playoff end date"),
+        (("playoff_start_date", "playoff_end_date"), "Playoff start date"),
+    ],
+    ids=["start", "regular_end", "playoff_start", "playoff_end", "both_playoff_dates"],
+)
+def test_a_settings_save_cannot_clear_a_published_seasons_date(
+    cleared: tuple[str, ...], name: str
+) -> None:
+    season = _season_with_every_date(SeasonStatus.SCHEDULED)
+    stored = {field: getattr(season, field) for field in cleared}
+    window = season_shared._season_lifecycle_window(season)
+    db = _dates_session(season)
+
+    with pytest.raises(season_services.SeasonValidationError) as raised:
+        asyncio.run(_save_settings(db, season, **dict.fromkeys(cleared)))
+
+    assert (raised.value.code, raised.value.message) == (
+        "season_date_required",
+        f"{name} can't be removed once the season is published.",
+    )
+    assert {field: getattr(season, field) for field in cleared} == stored
+    assert window is not None
+    assert season_shared._season_lifecycle_window(season) == window
+    assert db.commit_count == 0
+
+
+@pytest.mark.parametrize(
+    ("status", "stored", "changes"),
+    [
+        (
+            SeasonStatus.DRAFT,
+            {},
+            dict.fromkeys(
+                ("season_start_date", "season_end_date", "playoff_start_date", "playoff_end_date")
+            ),
+        ),
+        (SeasonStatus.SCHEDULED, {}, {"season_end_date": date(2099, 3, 5)}),
+        # Only a set date must stay: a legacy season without a playoff end still saves.
+        (SeasonStatus.SCHEDULED, {"playoff_end_date": None}, {"season_pack_count": 16}),
+    ],
+    ids=["a_draft_clears_every_date", "a_published_date_moves", "a_legacy_unset_date_stays_unset"],
+)
+def test_a_settings_save_still_clears_a_draft_date_and_moves_a_published_one(
+    status: SeasonStatus, stored: dict[str, Any], changes: dict[str, Any]
+) -> None:
+    season = _season_with_every_date(status, **stored)
+    db = _dates_session(season)
+
+    asyncio.run(_save_settings(db, season, **changes))
+
+    assert {name: getattr(season, name) for name in changes} == changes
+    assert db.commit_count == 1
+
+
 def test_a_draft_schedule_moves_with_the_season_start_date() -> None:
     # A draft season can already hold a draft schedule.
     season = _season(uuid.uuid4(), None, status=SeasonStatus.DRAFT)
@@ -1516,7 +1592,8 @@ def test_a_draft_schedule_moves_with_the_season_start_date() -> None:
 
 
 def test_an_unset_start_date_can_be_set_again_once_its_schedule_is_published() -> None:
-    season = _season(uuid.uuid4(), None, status=SeasonStatus.SCHEDULED)
+    # Only a draft can clear its start now (#911); older data has published seasons without one.
+    season = _season(uuid.uuid4(), None, status=SeasonStatus.DRAFT)
     schedule, rounds = _schedule(
         season,
         kind=SeasonScheduleKind.REGULAR_SEASON,
@@ -1527,6 +1604,7 @@ def test_an_unset_start_date_can_be_set_again_once_its_schedule_is_published() -
     # Clearing the start leaves the draft's rounds undated, and publishing doesn't check dates.
     asyncio.run(_save_settings(db, season, season_start_date=None))
     assert [round_record.round_start_date for round_record in rounds] == [None, None, None]
+    season.status = SeasonStatus.SCHEDULED
     schedule.status = SeasonScheduleStatus.PUBLISHED
 
     db.execute_results = _save_queue(season)

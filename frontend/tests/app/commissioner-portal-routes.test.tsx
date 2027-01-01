@@ -9398,6 +9398,58 @@ describe("Commissioner Manage Season", () => {
     expect(requestBodies(fetchMock, "PUT", "/settings")).toEqual([]);
   });
 
+  // The server refuses it too: a published season that lost a date never archives on time (#911).
+  it.each(["Season start date", "Regular season end date", "Playoff start date", "Playoff end date"])(
+    "marks %s required on a published season and refuses Save settings when it is cleared (#911)",
+    async (label) => {
+      beforeTheSeason();
+      const fetchMock = manageFetchMock({ season: { lifecycle_phase: "scheduled", status: "scheduled" } });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      renderAt("/commissioner/seasons/season-1/manage");
+
+      const date = (await screen.findByLabelText(label)) as HTMLInputElement;
+      expect(date.closest("label")?.querySelector(".psl-commissioner-required")).not.toBeNull();
+      fireEvent.change(date, { target: { value: "" } });
+      expect(date.getAttribute("aria-invalid")).toBe("true");
+      expect(describedByText(date)).toBe(`${label} can't be removed once the season is published.`);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      expect(document.activeElement).toBe(date);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(requestBodies(fetchMock, "PUT", "/settings")).toEqual([]);
+    }
+  );
+
+  it("still lets a draft clear a date (#911)", async () => {
+    beforeTheSeason();
+    globalThis.fetch = manageFetchMock({ season: { lifecycle_phase: "draft", status: "draft" } }) as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const seasonEnd = (await screen.findByLabelText("Regular season end date")) as HTMLInputElement;
+    expect(seasonEnd.closest("label")?.querySelector(".psl-commissioner-required")).toBeNull();
+    fireEvent.change(seasonEnd, { target: { value: "" } });
+    expect(seasonEnd.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await findStepDialog("Save settings")).toBeTruthy();
+  });
+
+  it("still saves a published season that never had a playoff end (#911)", async () => {
+    beforeTheSeason();
+    globalThis.fetch = manageFetchMock({
+      season: { lifecycle_phase: "scheduled", playoff_end_date: null, status: "scheduled" }
+    }) as unknown as typeof fetch;
+
+    renderAt("/commissioner/seasons/season-1/manage");
+
+    const playoffEnd = (await screen.findByLabelText("Playoff end date")) as HTMLInputElement;
+    expect(playoffEnd.value).toBe("");
+    expect(playoffEnd.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await findStepDialog("Save settings")).toBeTruthy();
+  });
+
   it("drops the server's old pack refusal when a wrong date refuses the next Save settings (#727)", async () => {
     beforeTheSeason();
     const belowPool = "Season packs can't go below 12: a player already has 12 packs' worth of cards.";
