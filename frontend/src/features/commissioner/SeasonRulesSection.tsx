@@ -73,6 +73,8 @@ export function SeasonRulesSection({
   const canEdit = season !== null && canEditSeasonRules(season, session);
   const isArchived = season?.status === "archived";
   const isUnchanged = rulesText === (savedRules?.rulesText ?? "");
+  // "Yours match the saved copy" stops being true once the editor differs from the reloaded rules (#969).
+  const shownError = error === RULES_MATCH_SAVED_COPY && !isUnchanged ? null : error;
   const { confirmAction, confirmElements, showSuccess } = useConfirmAction({ hasQuietCancel: true });
   const leaveWarning = useUnsavedChangesWarning(savedRules !== null && !isArchived && !isUnchanged, "the season rules");
 
@@ -324,9 +326,9 @@ export function SeasonRulesSection({
           {success}
         </ToastNotification>
       ) : null}
-      {error ? (
+      {shownError ? (
         <p className="psl-match-inline is-error" role="alert">
-          {error}
+          {shownError}
         </p>
       ) : null}
       {season === null ? (

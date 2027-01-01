@@ -7658,14 +7658,19 @@ describe("Commissioner season rules", () => {
   it("says the rules match the saved copy when another device saved the same text first (#969)", async () => {
     // Two tabs cleared the same rules; this one saves second, from the version both loaded.
     let stored: Record<string, unknown> = savedRules;
-    const fetchMock = rulesFetchMock({}, (method, path) => {
+    const fetchMock = rulesFetchMock({}, (method, path, body) => {
       if (method === "GET" && path === "/api/v1/seasons/season-1") {
         return seasonEnvelope({ lifecycle_phase: "regular_season", status: "active", ...stored });
       }
-      if (method === "PUT" && path === "/api/v1/seasons/season-1/rules") {
+      if (method !== "PUT" || path !== "/api/v1/seasons/season-1/rules") {
+        return undefined;
+      }
+      const sent = body as { rules_text: string; rules_version: string };
+      if (sent.rules_version !== stored.rules_version) {
         return jsonResponse({ error: { code: "season_rules_stale", message: RULES_STALE } }, { status: 409 });
       }
-      return undefined;
+      stored = { ...stored, rules_text: sent.rules_text, rules_version: "version-4" };
+      return jsonResponse(stored);
     });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const user = userEvent.setup();
@@ -7690,6 +7695,17 @@ describe("Commissioner season rules", () => {
     expect(screen.getByText("Last updated Dec 1, 2026 by Admin Helper")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement).disabled).toBe(true);
     expect(rulesWrites(fetchMock)).toHaveLength(1);
+
+    // An edit after that is unsaved again, so the match goes, and its save sends the reloaded version.
+    fireEvent.change(editor, { target: { value: "# Mine" } });
+    expect(screen.queryByText(RULES_MATCH)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    await confirmStep(user, "Save rules");
+    expect(await screen.findByText("Rules saved.")).toBeTruthy();
+    expect(rulesWrites(fetchMock).map(([, init]) => init?.body)).toEqual([
+      JSON.stringify({ rules_text: "", rules_version: "version-2" }),
+      JSON.stringify({ rules_text: "# Mine", rules_version: "version-3" })
+    ]);
   });
 
   it("lists the saved versions, opens one read-only and restores it into the editor", async () => {
@@ -8791,7 +8807,7 @@ describe("Commissioner season rules", () => {
   );
 
   it.each(["Save draft", "Save and publish"])(
-    "says the rules match the saved copy when %s finds the same rules saved elsewhere, and sends them no more (#969)",
+    "says the rules match the saved copy when %s finds the same rules saved elsewhere, until they're edited again (#969)",
     async (action) => {
       const server = settingsServer(savedRules);
       const fetchMock = draftServerFetch(server);
@@ -8821,7 +8837,9 @@ describe("Commissioner season rules", () => {
       expect(draftWrites(fetchMock)).toEqual([SETTINGS_SAVE, RULES_SAVE]);
       expect(server.season).toMatchObject({ status: "draft" });
 
-      // The rules are the draft's own now, so the next save sends only the settings.
+      // An edit after that is unsaved again, so the match goes, and the next save sends the reloaded version.
+      fireEvent.change(screen.getByLabelText("Rules text"), { target: { value: "# Other rules" } });
+      expect(screen.queryByText(RULES_MATCH)).toBeNull();
       await user.click(screen.getByRole("button", { name: action }));
       await fireConfirmStep(action);
       await waitFor(() => {
@@ -8829,9 +8847,15 @@ describe("Commissioner season rules", () => {
           SETTINGS_SAVE,
           RULES_SAVE,
           SETTINGS_SAVE,
+          RULES_SAVE,
           ...(action === "Save and publish" ? ["POST /api/v1/seasons/season-1/publish"] : [])
         ]);
       });
+      expect(sentRules(fetchMock)).toEqual([
+        { rules_text: "# Draft rules", rules_version: "rules-1" },
+        { rules_text: "# Other rules", rules_version: "rules-2" }
+      ]);
+      expect(server.season).toMatchObject({ rules_text: "# Other rules" });
     }
   );
 

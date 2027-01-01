@@ -182,6 +182,9 @@ export function CreateSeasonForm({
   const isFormDirty =
     JSON.stringify(form) !==
     JSON.stringify(activeDraft ? formFromSeason(activeDraft) : formWithCreateDefaults(createDefaults));
+  // "Yours match the saved copy" stops being true once the rules differ from the reloaded draft's (#969).
+  const shownError =
+    error === RULES_MATCH_SAVED_COPY && form.rulesText !== (activeDraft?.rulesText ?? "") ? null : error;
   const leaveWarning = useUnsavedChangesWarning(isFormDirty, "this form");
   const canPublishSeason =
     session.status === "authenticated" &&
@@ -581,9 +584,9 @@ export function CreateSeasonForm({
         </section>
         <div className="psl-commissioner-create">
           <div className="box psl-season-panel">
-            {error ? (
+            {shownError ? (
               <p className="psl-match-inline is-error" role="alert">
-                {error}
+                {shownError}
               </p>
             ) : publishReadinessError ? (
               <p className="psl-match-inline is-error">{publishReadinessError}</p>
