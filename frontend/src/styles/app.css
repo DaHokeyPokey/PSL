@@ -10231,10 +10231,11 @@ html.psl-document-vault {
   font-size: 0.8rem;
 }
 
-/* The mockup's 32px .selbar: a normal line of text between 7px paddings. */
+/* The mockup's 32px .selbar: a normal line of text between 7px paddings. A narrow pane, such as a 390px phone's,
+   wraps its controls onto more lines, far enough apart that the links' 24px targets never overlap (#935). */
 .psl-vault-selection-bar {
-  flex-wrap: nowrap;
-  gap: 0.875rem;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.875rem;
   padding: 0.4375rem 0.875rem;
   border: 0;
   border-bottom: 1px solid var(--border-color);
@@ -10283,6 +10284,13 @@ html.psl-document-vault {
 
 .psl-vault-selection-hint {
   color: var(--text-secondary);
+}
+
+/* Add to <deck> (#935): a long deck name ends in an ellipsis in the pane, and its title shows it whole. */
+.psl-vault-selection-add {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Cards in the panes: a selected card has its stepper under it (#674). The checkbox shows on hover, on keyboard focus

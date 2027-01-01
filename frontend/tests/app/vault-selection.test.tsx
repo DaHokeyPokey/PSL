@@ -22,6 +22,7 @@ import {
   workspacePane,
   paneShowing,
   deckCount,
+  requestUrl,
   resultsCount,
 } from "./vault-test-support";
 
@@ -430,6 +431,176 @@ describe("Vault selection and quantities", () => {
     ).toBeNull();
     expect(screen.getByRole("button", { name: /open right vault/i }).className).not.toContain(
       "psl-vault-drop-target"
+    );
+  }, 20000);
+});
+
+// The selection bar's Add buttons (#935): a key, a tap or a click adds the selected cards where a drag drops them.
+describe("Adding selected cards without a drag (#935)", () => {
+  // fe-collection-4: a keyboard adds a Card Search card to the open deck.
+  it("adds a Card Search card selected by keyboard to the open deck with Add to <deck>", async () => {
+    const fetchMock = vaultRouteFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const deckPanel = await createDeckFromHome(user, "Deck A");
+    const saveDeck = () => within(deckPanel).getByRole("button", { name: "Save Deck" }) as HTMLButtonElement;
+    expect(saveDeck().disabled).toBe(true);
+
+    await searchPaneCards(user, searchPanel, "Bolt");
+    const boltTile = await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD);
+    within(boltTile).getByRole("checkbox", { name: "Select Lightning Bolt" }).focus();
+    await user.keyboard(" ");
+    const selection = within(searchPanel).getByRole("group", { name: "Selection" });
+    expect(within(selection).getByText("Add, or drag onto a deck or the Vault tab")).toBeTruthy();
+    const ownershipChecks = () =>
+      fetchMock.mock.calls.filter(([input]) => requestUrl(input).pathname.endsWith("/ownership-check")).length;
+    const checksBeforeAdd = ownershipChecks();
+
+    const addButton = within(selection).getByRole("button", { name: /\badd\b.*\bdeck\b/i });
+    expect(addButton.textContent).toBe("Add to Deck A");
+    addButton.focus();
+    await user.keyboard("{Enter}");
+
+    expect(await within(deckPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(saveDeck().disabled).toBe(false);
+    // Said in the page's polite status, outside both panes, so a screen reader and a phone's one pane get it.
+    const notice = await screen.findByText("Added 1 card to Deck A.");
+    expect(notice.closest('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
+    expect(workspacePane("left").contains(notice) || workspacePane("right").contains(notice)).toBe(false);
+    // As after a drop: the selection clears, and the deck's ownership check runs again.
+    expect(within(searchPanel).queryByRole("group", { name: "Selection" })).toBeNull();
+    await waitFor(() => expect(ownershipChecks()).toBeGreaterThan(checksBeforeAdd));
+  }, 20000);
+
+  it("adds Card Search cards to the Vault with Add to Vault: the other pane's Vault, or else this pane's", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    const saveVault = () => within(vaultPanel).getByRole("button", { name: "Save Vault" }) as HTMLButtonElement;
+    expect(saveVault().disabled).toBe(true);
+
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    await user.click(
+      within(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    // Two copies, so the notice counts the copies added, as the deck's and the Vault's counts do.
+    fireEvent.click(
+      within(getNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("button", { name: "Add one Lightning Bolt" })
+    );
+    const selection = within(searchPanel).getByRole("group", { name: "Selection" });
+    // No deck is open, so the Vault's is the only Add.
+    expect(within(selection).queryByRole("button", { name: /\badd\b.*\bdeck\b/i })).toBeNull();
+    await user.click(within(selection).getByRole("button", { name: "Add to Vault" }));
+
+    await waitFor(() => {
+      expect(
+        within(getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("2 cards in Lightning Bolt stack")
+      ).toBeTruthy();
+    });
+    expect((await screen.findByText("Added 2 cards to the Vault.")).closest('[role="status"]')).toBeTruthy();
+    expect(saveVault().disabled).toBe(false);
+    expect(within(searchPanel).queryByRole("group", { name: "Selection" })).toBeNull();
+    expect(workspacePane("left").getAttribute("aria-label")).toBe("Card search");
+
+    // With the Vault closed, the Vault opens in this pane, as a card dropped on its Vault tab does.
+    await user.click(within(vaultPanel).getByRole("tab", { name: "Decks" }));
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    await user.click(
+      within(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    await user.click(
+      within(within(searchPanel).getByRole("group", { name: "Selection" })).getByRole("button", { name: "Add to Vault" })
+    );
+    const leftVaultPanel = await paneShowing(workspacePane("left"), "Vault");
+    await waitFor(() => {
+      expect(
+        within(getNamedCardTile(leftVaultPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("3 cards in Lightning Bolt stack")
+      ).toBeTruthy();
+    });
+    expect(await screen.findByText("Added 1 card to the Vault.")).toBeTruthy();
+  }, 20000);
+
+  it("adds selected Vault cards to the open deck with Add to <deck>, and says how before a deck opens", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    await screen.findByRole("group", { name: "Workspace panes" });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    const vaultPanel = await openSourceFromHome(user, "Vault", "right");
+    await addSearchCardToVault(user, searchPanel, vaultPanel, BASE_LIGHTNING_BOLT_CARD, 3);
+    await user.click(
+      within(await findNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    const selection = () => within(vaultPanel).getByRole("group", { name: "Selection" });
+    expect(within(selection()).getByText("Open a deck to add, or drag onto one")).toBeTruthy();
+    expect(within(selection()).queryByRole("button", { name: /^Add to / })).toBeNull();
+
+    const deckPanel = await createDeckFromHome(user, "Keyboard Deck", "left");
+    expect(within(selection()).getByText("Add, or drag onto a deck")).toBeTruthy();
+    // Only Card Search adds to the Vault.
+    expect(within(selection()).queryByRole("button", { name: "Add to Vault" })).toBeNull();
+    await user.click(within(selection()).getByRole("button", { name: "Add to Keyboard Deck" }));
+
+    expect(await within(deckPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect(within(deckPanel).getByText(deckCount("1 of 60 cards"))).toBeTruthy();
+    expect((within(deckPanel).getByRole("button", { name: "Save Deck" }) as HTMLButtonElement).disabled).toBe(false);
+    // A deck takes a copy; the Vault keeps its cards.
+    expect(
+      within(getNamedCardTile(vaultPanel, BASE_LIGHTNING_BOLT_CARD)).getByLabelText("3 cards in Lightning Bolt stack")
+    ).toBeTruthy();
+    expect(within(vaultPanel).queryByRole("group", { name: "Selection" })).toBeNull();
+  }, 20000);
+
+  // Under 1050px one pane shows at a time (phones at 390px), so the deck is never on screen beside the cards.
+  it("adds a card tapped in the source pane to the deck in the hidden pane", async () => {
+    globalThis.fetch = vaultRouteFetch() as unknown as typeof fetch;
+    const user = userEvent.setup();
+    renderVaultRoute();
+    const paneSwitcher = await screen.findByRole("group", { name: "Workspace panes" });
+    const tap = (target: Element) => user.pointer({ keys: "[TouchA]", target });
+
+    const searchPanel = await openSourceFromHome(user, "Card Search");
+    await tap(within(paneSwitcher).getByRole("button", { name: "Right home workspace" }));
+    const deckPanel = await createDeckFromHome(user, "Phone Deck");
+    await tap(within(paneSwitcher).getByRole("button", { name: "Card search workspace" }));
+    expect(workspacePane("right").className).not.toContain("psl-vault-mobile-pane-active");
+
+    await searchPaneCards(user, searchPanel, BASE_LIGHTNING_BOLT_CARD.query);
+    await tap(
+      within(await findNamedCardTile(searchPanel, BASE_LIGHTNING_BOLT_CARD)).getByRole("checkbox", {
+        name: "Select Lightning Bolt"
+      })
+    );
+    await tap(
+      within(within(searchPanel).getByRole("group", { name: "Selection" })).getByRole("button", {
+        name: "Add to Phone Deck"
+      })
+    );
+
+    await tap(within(paneSwitcher).getByRole("button", { name: "Decks workspace" }));
+    expect(workspacePane("right").className).toContain("psl-vault-mobile-pane-active");
+    expect(await within(deckPanel).findByRole("article", { name: "Lightning Bolt" })).toBeTruthy();
+    expect((within(deckPanel).getByRole("button", { name: "Save Deck" }) as HTMLButtonElement).disabled).toBe(false);
+
+    // The bar fits a 390px pane: its controls wrap onto more lines, and a long deck name ends in an ellipsis.
+    expect(normalizedAppStyles).toContain(".psl-vault-selection-bar {\n  flex-wrap: wrap;");
+    expect(normalizedAppStyles).toContain(
+      ".psl-vault-selection-add {\n  max-width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}"
     );
   }, 20000);
 });

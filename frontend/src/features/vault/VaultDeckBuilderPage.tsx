@@ -35,7 +35,7 @@ import {
   useAnnouncements,
   type OpenerReply
 } from "../../app/viewerWindows";
-import { ToastNotification } from "../../components/ToastNotification";
+import { ToastNotification, type ToastTone } from "../../components/ToastNotification";
 import { CANNOT_UNDO, useConfirmAction } from "../../components/useConfirmAction";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { ChevronLeft, ChevronRight, Save } from "lucide-react";
@@ -54,7 +54,7 @@ import { useVaultCardFilters, type VaultCardFilterState } from "./useVaultCardFi
 import type { LibraryDensity, LibraryView } from "./LibraryPrimitives";
 import { useDeckCardView, useDeckLibraryDensity } from "./useDeckLibraryView";
 import { useHideLands } from "./useHideLands";
-import { createVaultWorkspaceRenderers, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
+import { createVaultWorkspaceRenderers, otherVaultPane, vaultModuleLabel, vaultPaneHomeLabel } from "./VaultWorkspacePanels";
 import type { DeckNameDraft } from "./ActiveDeckHeader";
 import { CollectionSetPicker } from "./CollectionSetPicker";
 import { DeckCoverDialog } from "./DeckCoverDialog";
@@ -135,10 +135,6 @@ import {
 // The Vault pane lists every card until a search narrows it, as the Weekly Add mini Vault does.
 const NO_VAULT_FILTERS: VaultCardFilters = { manaColors: [], manaValues: [], query: "", rarities: [], setCodes: [] };
 
-function otherVaultPane(pane: VaultPane): VaultPane {
-  return pane === "left" ? "right" : "left";
-}
-
 function deckWithCardsAdded(deck: VaultDeck, cardsToAdd: VaultCardSummary[]): VaultDeck {
   if (cardsToAdd.length === 0) {
     return deck;
@@ -188,6 +184,11 @@ interface VaultWorkspacePanes {
   // Every module on the page as the pane's tabs (#674): its own, the free ones, and the other pane's, dimmed.
   tabs: (pane: VaultPane) => VaultPaneTab[];
   openOption: (pane: VaultPane, id: VaultPaneModuleId) => void;
+  // The deck open in the other pane, which the pane's Add button puts its selected cards in (#935), and why it refuses
+  // them, as a dropped card is refused: the other workspace's deck (#471), a Collection, a locked season's deck.
+  otherPaneDeck: (pane: VaultPane) => { name: string; refusal: () => string | null } | null;
+  // Shows a message in the page's toast (#935).
+  notify: (message: string, tone: ToastTone) => void;
 }
 
 interface VaultWorkspaceOptions
@@ -232,7 +233,8 @@ export function VaultDeckBuilderPage({
   const [collapsedPane, setCollapsedPane] = useState<VaultPane | null>(null);
   // Moved on by every change of what the panes show (#755): see VaultWorkspacePanes.view.
   const paneViewRef = useRef(0);
-  const [dropRefusal, setDropRefusal] = useState<string | null>(null);
+  // The page's toast, on screen whichever pane shows: a refused drop or Add, and what an Add added (#471, #935).
+  const [pageNotice, setPageNotice] = useState<{ message: string; tone: ToastTone } | null>(null);
   const currentSeason = useCurrentSeason();
   // Once a season module opens, the modules keep that season until the page reloads, so a menu reload that
   // finds another season never mixes two seasons' pools and decks.
@@ -422,7 +424,20 @@ export function VaultDeckBuilderPage({
       view: () => paneViewRef.current,
       viewChanged: () => {
         paneViewRef.current += 1;
-      }
+      },
+      otherPaneDeck: (pane) => {
+        const id = paneModuleId(otherVaultPane(pane));
+        const deck = id !== null && moduleOfId(id) === "Deck" ? workspaceFor(id).openDeck : null;
+        if (id === null || deck === null) {
+          return null;
+        }
+        // The other world's deck refuses first, as the pane's drop guard does before the deck's own checks.
+        return {
+          name: deck.name,
+          refusal: () => (isSeasonModuleId(id) === isSeasonModules ? deck.refusal() : crossWorkspaceMessage(id))
+        };
+      },
+      notify: (message, tone) => setPageNotice({ message, tone })
     };
   }
 
@@ -439,14 +454,17 @@ export function VaultDeckBuilderPage({
     if (!source.cardDragIsOut()) {
       return null;
     }
-    // A deck says which cards it takes; any other pane only that the two worlds don't mix.
-    const message =
-      moduleOfId(id) !== "Deck"
-        ? "Cards can't move between your season and your Vault."
-        : target.isSeasonWorkspace
-          ? "Season decks can only use cards from your Season Pool."
-          : "Profile decks can only use cards from Card Search and your Vault.";
-    return { message, source };
+    return { message: crossWorkspaceMessage(id), source };
+  }
+
+  // Why the module refuses the other workspace's cards: a deck says which cards it takes; any other pane only that
+  // the two worlds don't mix.
+  function crossWorkspaceMessage(id: VaultPaneModuleId): string {
+    return moduleOfId(id) !== "Deck"
+      ? "Cards can't move between your season and your Vault."
+      : workspaceFor(id).isSeasonWorkspace
+        ? "Season decks can only use cards from your Season Pool."
+        : "Profile decks can only use cards from Card Search and your Vault.";
   }
 
   function refuseCrossWorkspaceDrop(
@@ -456,7 +474,7 @@ export function VaultDeckBuilderPage({
     event.preventDefault();
     event.stopPropagation();
     source.refuseCardDrop();
-    setDropRefusal(message);
+    setPageNotice({ message, tone: "warning" });
   }
 
   function paneDropGuards(pane: VaultPane) {
@@ -596,9 +614,9 @@ export function VaultDeckBuilderPage({
       {workspace.dialogs}
       {seasonModules.dialogs}
       {isSeasonWorkspace ? null : weeklyAdd.dialogs}
-      {dropRefusal ? (
-        <ToastNotification onDismiss={() => setDropRefusal(null)} tone="warning">
-          {dropRefusal}
+      {pageNotice ? (
+        <ToastNotification onDismiss={() => setPageNotice(null)} tone={pageNotice.tone}>
+          {pageNotice.message}
         </ToastNotification>
       ) : null}
       {/* Last, so Back or a link opens it over any dialog still open with unsaved changes (#361). */}
@@ -1746,13 +1764,9 @@ function useVaultWorkspace({
   function addCardsToDeck(deckId: string, cardsToAdd: VaultCardSummary[]) {
     const targetDeck = decks.find((deck) => deck.deckId === deckId);
     // The drop counts as handled, so a dragged Vault card stays in the Vault.
-    if (targetDeck?.isCollection) {
-      setDeckError(`${targetDeck.name} is a Collection: its cards come from your Vault, so add them there.`);
-      return;
-    }
-    const lockReason = seasonDeckLockReason();
-    if (lockReason) {
-      setDeckError(lockReason);
+    const refusal = deckAddRefusal(targetDeck);
+    if (refusal) {
+      setDeckError(refusal);
       return;
     }
     if (targetDeck?.isLoaded === false) {
@@ -1765,6 +1779,15 @@ function useVaultWorkspace({
     setDecks((currentDecks) =>
       currentDecks.map((deck) => (deck.deckId === deckId ? deckWithCardsAdded(deck, cardsToAdd) : deck))
     );
+  }
+
+  // Why a deck takes no added cards, for a drop and an Add button (#935): a Collection's come from the Vault, and a
+  // locked season's decks never change.
+  function deckAddRefusal(deck: VaultDeck | undefined): string | null {
+    if (deck?.isCollection) {
+      return `${deck.name} is a Collection: its cards come from your Vault, so add them there.`;
+    }
+    return seasonDeckLockReason();
   }
 
   function openCreateDeckDialog() {
@@ -2326,6 +2349,8 @@ function useVaultWorkspace({
     leaveDeckDropTarget,
     enterVaultDropTarget,
     leaveVaultDropTarget,
+    addSourceCardsToDeck,
+    addSourceCardsToVault,
     dropSourceCardsIntoDeck,
     dropSourceCardsIntoVault,
     releaseSourceCardsIntoDeck,
@@ -2668,6 +2693,8 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     activeDeckStacks,
     activeDeckSummary,
     activeDeckTotalCardCount,
+    addSourceCardsToDeck,
+    addSourceCardsToVault,
     adjustSourceCardQuantity,
     allVisibleDeckCardsSelected,
     allVisibleVaultCardsSelected,
@@ -2775,6 +2802,9 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
       }
     },
     openPaneModule: panes.openOption,
+    otherPaneDeck: panes.otherPaneDeck,
+    notify: panes.notify,
+    isWorkspaceVaultLoaded,
     // The saved Vault or Season Pool (#274).
     openSourceExport: () => {
       if (isSeasonWorkspace) {
@@ -3147,6 +3177,11 @@ function updateModuleSearchQuery(module: Extract<VaultModule, "Search" | "Vault"
     dialogs,
     finishUnhandledPointerDrag,
     isSeasonWorkspace,
+    // The open deck while its cards show, for the other pane's Add button (#935): the deck a drop on it goes into.
+    openDeck:
+      deckPaneView === "workspace" && activeDeck
+        ? { name: activeDeck.name, refusal: () => deckAddRefusal(activeDeck) }
+        : null,
     paneShowsHomeSurface,
     pointerDragMovedTo,
     prepareModule,

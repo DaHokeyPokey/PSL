@@ -16,7 +16,7 @@ import type {
   SetStateAction
 } from "react";
 
-import { ToastNotification } from "../../components/ToastNotification";
+import { ToastNotification, type ToastTone } from "../../components/ToastNotification";
 import { ActiveDeckHeader, type DeckNameDraft } from "./ActiveDeckHeader";
 import { ActiveDeckList } from "./ActiveDeckList";
 import { CollectionSetsPanel } from "./CollectionSetsPanel";
@@ -88,6 +88,10 @@ export function vaultPaneHomeLabel(pane: VaultPane): string {
   return pane === "left" ? "Left home" : "Right home";
 }
 
+export function otherVaultPane(pane: VaultPane): VaultPane {
+  return pane === "left" ? "right" : "left";
+}
+
 // A drag or pointer event on the pane's tab row (#682).
 function isOnPaneTabs(event: DragEvent<HTMLElement> | MouseEvent<HTMLElement>): boolean {
   return event.target instanceof Element && event.target.closest(".psl-vault-pane-tabs") !== null;
@@ -106,6 +110,9 @@ export interface VaultWorkspaceRendererModel {
   activeDeckStacks: DeckCardStack[];
   activeDeckSummary: DeckDraftSummary | null;
   activeDeckTotalCardCount: number;
+  // What a drop does, for the selection bar's Add buttons (#935); each answers how many copies it added.
+  addSourceCardsToDeck: (deckId: string, selectionIds: string[], module: SourceModule | null) => number;
+  addSourceCardsToVault: (selectionIds: string[], pane: VaultPane) => number;
   adjustSourceCardQuantity: (
     module: VaultModule,
     selectionId: string,
@@ -212,6 +219,12 @@ export interface VaultWorkspaceRendererModel {
   openDeleteSelectedDeckCardsDialog: () => void;
   openImportWizard: () => void;
   openPaneModule: (pane: VaultPane, module: VaultPaneModuleId) => void;
+  // The deck open in the other pane, the Add button's deck (#935), with why it refuses cards, as a drop is refused.
+  otherPaneDeck: (pane: VaultPane) => { name: string; refusal: () => string | null } | null;
+  // The page's toast, on screen whichever pane shows, for what an Add added or why it was refused (#935).
+  notify: (message: string, tone: ToastTone) => void;
+  // The Vault takes cards only once loaded (#627).
+  isWorkspaceVaultLoaded: boolean;
   /** Opens the export dialog for the Vault or Season Pool (#274). */
   openSourceExport: () => void;
   ownedCards: OwnedVaultCard[];
@@ -348,7 +361,8 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
     vaultExpandedSetGroups, vaultOpenFilter, vaultOrder, vaultPageSize, vaultSelectedCardIds,
     vaultSelectedManaColors, vaultSelectedManaValues, vaultSelectedRarities, vaultSelectedSetCodes,
     vaultSetFilterQuery, vaultDropTargetClassName, vaultTotalsText, showUnownedCards, setShowUnownedCards,
-    hideLands, updateHideLands, unownedCardsStatus, sourceActions } = model;
+    hideLands, updateHideLands, unownedCardsStatus, sourceActions,
+    addSourceCardsToDeck, addSourceCardsToVault, otherPaneDeck, notify, isWorkspaceVaultLoaded } = model;
 
   // The pane's tabs (#674); its own Vault tab takes dropped cards, as the Vault tile does.
   function renderPaneTabs(pane: VaultPane): ReactNode {
@@ -460,6 +474,28 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
       (total, selectionId) => total + selectedSourceCardQuantity(module, selectionId),
       0
     );
+    const deckTarget = otherPaneDeck(pane);
+
+    // A refused Add keeps the selection; both outcomes show in the page's toast, since a phone hides the deck (#935).
+    function addSelectionToDeck(deckName: string, refusal: string | null) {
+      if (refusal) {
+        notify(refusal, "warning");
+        return;
+      }
+      const added = addSourceCardsToDeck(activeDeckIdOrFallback, selectedCardIds, module);
+      if (added > 0) {
+        notify(`Added ${countLabel(added, "card")} to ${deckName}.`, "success");
+      }
+    }
+
+    function addSelectionToVault() {
+      // The Vault the other pane shows, or else this pane's, as the pane's Vault tab takes a drop.
+      const vaultPane = paneModule(otherVaultPane(pane)) === "Vault" ? otherVaultPane(pane) : pane;
+      const added = addSourceCardsToVault(selectedCardIds, vaultPane);
+      if (added > 0) {
+        notify(`Added ${countLabel(added, "card")} to the Vault.`, "success");
+      }
+    }
     // Card Search keeps the grid; #89 adds table view to Vault and Season Pool only.
     const showVaultCardTable = !isSearchModule && vaultCardView === "table";
     const cardScrollAreaClassName = [
@@ -617,22 +653,51 @@ export function createVaultWorkspaceRenderers(model: VaultWorkspaceRendererModel
             <VaultSelectionBar
               allSelected={allVisibleCardsSelected}
               bulkAction={
-                !isSearchModule && !isSeasonWorkspace ? (
-                  <button
-                    aria-label="Bulk delete selected Vault cards"
-                    className="psl-vault-selection-link psl-vault-selection-danger"
-                    disabled={isSavingProfileVault}
-                    onClick={deleteSelectedVaultCards}
-                    type="button"
-                  >
-                    <Trash2 aria-hidden="true" className="psl-vault-icon" size={14} />
-                    <span>Delete selected</span>
-                  </button>
-                ) : undefined
+                <>
+                  {/* Adds what a drop adds, with a tap or a key: a phone shows one pane, so never the deck (#935). */}
+                  {deckTarget ? (
+                    <button
+                      className="psl-vault-selection-link psl-vault-selection-add"
+                      onClick={() => addSelectionToDeck(deckTarget.name, deckTarget.refusal())}
+                      title={`Add to ${deckTarget.name}`}
+                      type="button"
+                    >
+                      {`Add to ${deckTarget.name}`}
+                    </button>
+                  ) : null}
+                  {isSearchModule ? (
+                    <button
+                      className="psl-vault-selection-link"
+                      disabled={!isWorkspaceVaultLoaded}
+                      onClick={addSelectionToVault}
+                      type="button"
+                    >
+                      Add to Vault
+                    </button>
+                  ) : null}
+                  {!isSearchModule && !isSeasonWorkspace ? (
+                    <button
+                      aria-label="Bulk delete selected Vault cards"
+                      className="psl-vault-selection-link psl-vault-selection-danger"
+                      disabled={isSavingProfileVault}
+                      onClick={deleteSelectedVaultCards}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden="true" className="psl-vault-icon" size={14} />
+                      <span>Delete selected</span>
+                    </button>
+                  ) : null}
+                </>
               }
               copies={selectedCopies}
               count={selectedCardIds.length}
-              hint={isSearchModule ? "Drag onto a deck or the Vault tab" : "Drag onto a deck"}
+              hint={
+                isSearchModule
+                  ? "Add, or drag onto a deck or the Vault tab"
+                  : deckTarget
+                    ? "Add, or drag onto a deck"
+                    : "Open a deck to add, or drag onto one"
+              }
               onSelectAll={isSearchModule ? selectAllVisibleSearchCards : selectAllVisibleVaultCards}
               onSelectNone={isSearchModule ? () => setSearchSelectedCardIds([]) : () => setVaultSelectedCardIds([])}
               selectAllLabel="Select all source cards"
