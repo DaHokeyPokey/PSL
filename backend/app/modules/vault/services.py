@@ -694,13 +694,15 @@ def _ensure_player_weekly_intake_window_open(
     timestamp: datetime,
 ) -> None:
     today = _business_today(timestamp)
+    # A week can't outlive its season, though it has no date deadline (D-154), nor can catch-up
+    # keep it open once the season's cards moved to the Vaults (#919).
+    ended = season.status in ENDED_SEASON_STATUSES
     # Catch-up keeps every week from 1 to the current one open, so past weeks can be entered.
-    if season.in_catch_up and week_number <= _catch_up_current_week(season, today):
+    if not ended and season.in_catch_up and week_number <= _catch_up_current_week(season, today):
         return
-    # A week can't outlive its season, though it has no date deadline (D-154).
-    if season.status in ENDED_SEASON_STATUSES or _week_close(
-        season=season, rounds=rounds, week_number=week_number
-    ).locked(timestamp):
+    if ended or _week_close(season=season, rounds=rounds, week_number=week_number).locked(
+        timestamp
+    ):
         raise CardPoolValidationError(
             code="weekly_intake_window_closed",
             message="This week's Weekly Add is closed.",
@@ -731,7 +733,7 @@ def _weekly_windows(
         opened = _week_opened(season=season, rounds=rounds, week_number=week_number, today=today)
         if opened and not (ended or close.locked(timestamp)):
             open_weeks.append((week_number, close))
-        elif week_number <= catch_up_week:
+        elif not ended and week_number <= catch_up_week:
             open_weeks.append((week_number, _WeekClose("catch_up")))
         elif opened:
             locked_weeks.append(week_number)
