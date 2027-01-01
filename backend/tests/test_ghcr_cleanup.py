@@ -1066,6 +1066,28 @@ def test_enabled_scheduled_run_treats_only_current_latest_as_deployed(
     assert f"configured deployed digests: {latest.digest}\n" in output
 
 
+def test_enabled_scheduled_run_with_only_a_leftover_beta_tag_stays_report_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Only the leftover :beta tag exists: no :latest, no :nightly and nothing configured as
+    # deployed. Beta never counts as deployed (D-310), so eligible history is only reported.
+    leftover = version(1, 1, tags=("beta",), image_digest=digest("b"))
+    old = version(2, 2)
+    deleted: list[int] = []
+    scheduled_environment(monkeypatch, enabled="true")
+    scheduled_run_fakes(monkeypatch, (leftover, old), deleted, leftover_beta=leftover.digest)
+
+    result = run(cleanup_args())
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert deleted == []
+    assert "execution mode: dry-run" in output
+    assert "deletion candidates: 1" in output
+    assert "configured deployed digests: none" in output
+    assert "no latest tag and no deployed digest configured; running report-only" in output
+
+
 def test_destructive_run_revalidates_each_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     first = version(1, 1)
     second = version(2, 2)
