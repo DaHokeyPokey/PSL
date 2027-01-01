@@ -215,7 +215,16 @@ export function WeeklyAddAdjustmentControls({
   return (
     <form className="psl-commissioner-pool-controls" onSubmit={handleAdjust}>
       {confirmElements}
-      <FinishField card={card} finish={finish} finishes={finishes} onChange={setFinish} />
+      <FinishField
+        card={card}
+        finish={finish}
+        finishes={finishes}
+        onChange={(nextFinish) => {
+          // A picked finish keeps the change shown, never one hidden with a finish no longer offered.
+          setTypedDelta(delta);
+          setFinish(nextFinish);
+        }}
+      />
 
       <input
         aria-label={`Quantity change for ${card.name}`}
