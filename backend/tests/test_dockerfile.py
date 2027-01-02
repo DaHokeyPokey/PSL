@@ -549,6 +549,9 @@ def test_ci_docs_name_the_image_run_schedule_and_no_removed_job() -> None:
             "push run for the exact head commit",
             "check the push run",
             "not proof that the push passed",
+            "fork-validation /",
+            "dependabot-validation /",
+            "trusted-validation /",
         ):
             assert removed not in text, (name, removed)
     for name in ("README.md", "docs/software/README.md"):
@@ -565,9 +568,11 @@ def test_ci_docs_name_the_image_run_schedule_and_no_removed_job() -> None:
     assert "`validation / backend`" in docs["docs/software/README.md"]
     assert "ci-validation.yml" in docs["docs/security/dependency-audit.md"]
     assert "hotfix/**" in docs["performance/k6/README.md"]
-    # Pull request runs name the suite after their own caller job (ci-pr.yml).
-    for name in ("`<caller job> / k6-smoke`", "`fork-validation`", "`dependabot-validation`", "`trusted-validation`"):
-        assert name in docs["performance/k6/README.md"], name
+    # Every caller job is named `validation` (D-317); the ids of the pull request jobs are not shown.
+    k6 = docs["performance/k6/README.md"]
+    assert "`validation / k6-smoke` in push, pull request and image runs" in k6
+    for name in ("<caller job>", "`fork-validation`", "`dependabot-validation`", "`trusted-validation`"):
+        assert name not in k6, name
     # A red or stale run does not prove the tag stayed put: a push can land before a later check fails.
     software = docs["docs/software/README.md"]
     assert "the earlier run's publish still completes" not in software
@@ -691,31 +696,32 @@ def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     assert pull_request_workflow.count("uses: ./.github/workflows/ci-validation.yml") == 3
 
 
+def _job_display_names(workflow: str) -> dict[str, str]:
+    # GitHub shows a job, and names its check, by the job's `name:` if it has one, else its id.
+    names = {}
+    for job_id in _workflow_jobs(workflow):
+        display = re.search(r"^    name: (.+)$", _workflow_job(workflow, job_id), re.MULTILINE)
+        names[job_id] = display.group(1).strip().strip("'\"") if display else job_id
+    return names
+
+
 def test_every_pull_request_reports_the_checks_the_channel_rule_requires() -> None:
     # The channel-branch ruleset requires `validation / <job>` for each suite job (D-317). Push CI
     # covers feature PRs and PR CI covers the rest, so every caller must report that name.
-    validation = _without_comment_lines(_workflow_text("ci-validation.yml"))
-    assert _workflow_jobs(validation) == {
-        "backend",
-        "backend-postgres-integration",
-        "frontend",
-        "e2e",
-        "k6-smoke",
-    }
+    suite_jobs = ("backend", "backend-postgres-integration", "frontend", "e2e", "k6-smoke")
+    assert _job_display_names(_workflow_text("ci-validation.yml")) == {job: job for job in suite_jobs}
     callers = []
-    for name in ("ci.yml", "ci-pr.yml"):
+    for name in ("ci.yml", "ci-pr.yml", "image.yml"):
         workflow = _workflow_text(name)
-        for job_id in sorted(_workflow_jobs(workflow)):
-            job = _workflow_job(workflow, job_id)
-            if "uses: ./.github/workflows/ci-validation.yml" not in job:
-                continue
-            display = re.search(r"^    name: (.+)$", job, re.MULTILINE)
-            callers.append((name, job_id, display.group(1) if display else job_id))
+        for job_id, display in sorted(_job_display_names(workflow).items()):
+            if "uses: ./.github/workflows/ci-validation.yml" in _workflow_job(workflow, job_id):
+                callers.append((name, job_id, display))
     assert callers == [
         ("ci.yml", "validation", "validation"),
         ("ci-pr.yml", "dependabot-validation", "validation"),
         ("ci-pr.yml", "fork-validation", "validation"),
         ("ci-pr.yml", "trusted-validation", "validation"),
+        ("image.yml", "validation", "validation"),
     ]
 
 
