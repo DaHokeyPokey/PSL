@@ -207,7 +207,7 @@ Pull requests never publish. For a same-repository `feature/**` pull request int
 ```mermaid
 flowchart LR
     n["nightly<br/>05:00 UTC, when changed"]:::branch --> nightly["ghcr.io/dahokeypokey/psl:nightly<br/>integration"]:::image
-    m["main<br/>every merge"]:::branch --> latest["ghcr.io/dahokeypokey/psl:latest<br/>stable release"]:::image
+    m["main<br/>every push"]:::branch --> latest["ghcr.io/dahokeypokey/psl:latest<br/>stable release"]:::image
     nightly -.->|pin the digest| deploy["Deploy the pinned<br/>PSL_IMAGE=...@sha256:digest"]:::deploy
     latest -.->|pin the digest| deploy
 
@@ -217,7 +217,7 @@ flowchart LR
     classDef deploy fill:#1a7f37,stroke:#116329,color:#ffffff
 ```
 
-- Only the image run (`image.yml`) builds and publishes an image, from `nightly` or `main` in the canonical repository. It builds `:nightly` every day at 05:00 UTC (midnight in New York in winter, 1 a.m. in summer) when `nightly` has new commits, and `:latest` on every merge into `main`. For a rebuild, start it with `gh workflow run image.yml --ref nightly` (or `main`); it refuses any other branch. No other push and no pull request publishes.
+- Only the image run (`image.yml`) builds and publishes an image, from `nightly` or `main` in the canonical repository. It builds `:nightly` every day at 05:00 UTC (midnight in New York in winter, 1 a.m. in summer) when `nightly` has new commits, and `:latest` on every push to `main`, merges included. For a rebuild, start it with `gh workflow run image.yml --ref nightly` (or `main`); it refuses any other branch. No push to another branch and no pull request publishes.
 - The run checks that commit with the full validation suite, builds the image once, checks that image (the Compose sequence with `migrate` and a ready `/readyz`, migrations inside the image, a PostgreSQL outage, the avatar volume and the production CSP), then pushes that same image. **Publishing does not deploy.** See the [controlled rollout checklist](docs/software/README.md#controlled-rollout).
 - Tags move: `nightly` and `latest` are moving selectors, not rollback identifiers. Pin `PSL_IMAGE=ghcr.io/dahokeypokey/psl@sha256:<image-digest>` to the immutable digest in the publication summary for both migration and web startup.
 - Before rollback, confirm schema compatibility and [protect the known-good digest](docs/software/README.md#ghcr-history-retention-and-cleanup) in `.github/ghcr-protection.json` on `main`.

@@ -364,7 +364,7 @@ def test_ci_validates_all_development_and_release_branch_pushes() -> None:
 
 
 def test_push_and_pull_request_ci_never_builds_starts_or_publishes_an_image() -> None:
-    # D-314: only image.yml builds an image, and the only push that starts it is a merge into main
+    # D-314: only image.yml builds an image, and the only push that starts it is a push to main
     # (its push filter is checked with its triggers). A called suite runs as its caller.
     started = _workflows_started_by({"push", "pull_request", "pull_request_target"})
 
@@ -542,13 +542,16 @@ def test_ci_docs_name_the_image_run_schedule_and_no_removed_job() -> None:
             "Pushes never publish",
             "No push or pull request",
             "No push builds",
+            # Any push to main starts the image run, not only a merge.
+            "every merge into `main`",
+            "No other push",
         ):
             assert removed not in text, (name, removed)
     for name in ("README.md", "docs/software/README.md"):
         for expected in (
             "`:nightly` every day at 05:00 UTC",
             "when `nightly` has new commits",
-            "`:latest` on every merge into `main`",
+            "`:latest` on every push to `main`, merges included",
             "For a rebuild, start it with `gh workflow run image.yml --ref nightly`",
         ):
             assert expected in docs[name], (name, expected)
@@ -811,7 +814,8 @@ def test_image_run_starts_nightly_on_schedule_main_on_push_or_on_request_and_run
     publication = _workflow_job(workflow, "docker-image")
 
     # D-314: nightly at 05:00 UTC (a scheduled run uses the default branch, nightly), main on
-    # every merge into it, and either on request. No other branch's push and no pull request.
+    # every push to it (merges included), and either on request. No other branch's push and no
+    # pull request.
     assert _workflow_triggers(workflow) == {"workflow_dispatch", "schedule", "push"}
     assert (
         '\non:\n  workflow_dispatch:\n  schedule:\n    - cron: "0 5 * * *"\n  push:\n    branches:\n      - main\n\n'
@@ -873,6 +877,48 @@ def test_image_run_refuses_every_ref_but_the_two_channels(ref: str, status: int,
     assert result.returncode == status, result.stdout + result.stderr
 
 
+NIGHTLY_CHECK = "Skip a scheduled run when nightly is unchanged"
+REVISION_FORMAT = '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}'
+
+
+def _run_nightly_check(
+    tmp_path: Path, script: str, event: str, ref: str, image_revision: str
+) -> subprocess.CompletedProcess[str]:
+    # Stands in for the public registry, asked without a credential. It logs every call and
+    # answers only the query for :nightly's revision label: that label, a failure as for an image
+    # that does not exist ("missing"), or the run's commit and then a failure ("partial").
+    fake_docker = (
+        "docker() {\n"
+        '  echo "$*" >> "$DOCKER_CALLS"\n'
+        '  [ "$#" -eq 6 ] || return 2\n'
+        '  [ "$*" = "buildx imagetools inspect ghcr.io/dahokeypokey/psl:nightly --format $REVISION_FORMAT" ] || return 2\n'
+        '  case "$IMAGE_REVISION" in\n'
+        '    missing) echo "not found" >&2; return 1 ;;\n'
+        '    partial) printf "%s\\n" "$GITHUB_SHA"; return 1 ;;\n'
+        "  esac\n"
+        '  printf "%s\\n" "$IMAGE_REVISION"\n'
+        "}\n"
+    )
+    bash = shutil.which("bash")
+    assert bash, "bash runs the nightly check in CI"
+    return subprocess.run(
+        [bash, "-c", fake_docker + script],
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_REF": ref,
+            "GITHUB_SHA": TIP_SHA,
+            "GITHUB_OUTPUT": (tmp_path / "github-output").as_posix(),
+            "IMAGE_NAME": "ghcr.io/dahokeypokey/psl",
+            "IMAGE_REVISION": image_revision,
+            "REVISION_FORMAT": REVISION_FORMAT,
+            "DOCKER_CALLS": (tmp_path / "docker-calls").as_posix(),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
 @pytest.mark.parametrize(
     ("event", "ref", "image_revision", "output"),
     [
@@ -881,49 +927,45 @@ def test_image_run_refuses_every_ref_but_the_two_channels(ref: str, status: int,
         # Fail open: no :nightly image yet, or a revision the run cannot read, builds.
         pytest.param("schedule", "refs/heads/nightly", "missing", "build=true\n", id="no-image"),
         pytest.param("schedule", "refs/heads/nightly", "", "build=true\n", id="no-label"),
+        # A failed inspection never counts, even when it printed the run's commit first.
+        pytest.param("schedule", "refs/heads/nightly", "partial", "build=true\n", id="inspect-fails-after-sha"),
         # Only the schedule skips: a manual run and a push to main always build.
         pytest.param("workflow_dispatch", "refs/heads/nightly", TIP_SHA, "build=true\n", id="manual-nightly"),
         pytest.param("workflow_dispatch", "refs/heads/main", TIP_SHA, "build=true\n", id="manual-main"),
-        pytest.param("push", "refs/heads/main", TIP_SHA, "build=true\n", id="merge-into-main"),
+        pytest.param("push", "refs/heads/main", TIP_SHA, "build=true\n", id="push-to-main"),
     ],
 )
 def test_a_scheduled_image_run_skips_an_unchanged_nightly_and_fails_open(
     tmp_path: Path, event: str, ref: str, image_revision: str, output: str
 ) -> None:
-    job = _workflow_job(_workflow_text("image.yml"), "ref")
-    script = _step_script(job, "Skip a scheduled run when nightly is unchanged")
-    # Stands in for the public registry, asked without a credential: prints the current :nightly
-    # image's revision label, or fails as for an image that does not exist ("missing").
-    fake_docker = (
-        "docker() {\n"
-        '  [ "$1 $2 $3 $4" = "buildx imagetools inspect ghcr.io/dahokeypokey/psl:nightly" ] || return 2\n'
-        '  [ "$IMAGE_REVISION" != missing ] || { echo "not found" >&2; return 1; }\n'
-        '  printf "%s\\n" "$IMAGE_REVISION"\n'
-        "}\n"
-    )
-    bash = shutil.which("bash")
-    assert bash, "bash runs the nightly check in CI"
-    github_output = tmp_path / "github-output"
+    script = _step_script(_workflow_job(_workflow_text("image.yml"), "ref"), NIGHTLY_CHECK)
 
-    result = subprocess.run(
-        [bash, "-c", fake_docker + script],
-        env={
-            "PATH": os.environ["PATH"],
-            "GITHUB_EVENT_NAME": event,
-            "GITHUB_REF": ref,
-            "GITHUB_SHA": TIP_SHA,
-            "GITHUB_OUTPUT": github_output.as_posix(),
-            "IMAGE_NAME": "ghcr.io/dahokeypokey/psl",
-            "IMAGE_REVISION": image_revision,
-        },
-        capture_output=True,
-        text=True,
-    )
+    result = _run_nightly_check(tmp_path, script, event, ref, image_revision)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert github_output.read_text(encoding="utf-8") == output
+    assert (tmp_path / "github-output").read_text(encoding="utf-8") == output
     unchanged = "::notice::nightly is unchanged since the current :nightly image; nothing to build."
     assert (unchanged in result.stdout) == (output == "build=false\n"), result.stdout
+    # Only a scheduled run asks the registry; a manual run or a push to main never does.
+    assert (tmp_path / "docker-calls").exists() == (event == "schedule")
+
+
+@pytest.mark.parametrize(
+    ("original", "patched"),
+    [
+        pytest.param('"org.opencontainers.image.revision"', '"org.opencontainers.image.version"', id="other-label"),
+        pytest.param(f" --format '{REVISION_FORMAT}'", "", id="no-format"),
+    ],
+)
+def test_the_nightly_check_skips_only_on_the_oci_revision_label(tmp_path: Path, original: str, patched: str) -> None:
+    # Reading any other field must build, not skip: the fake registry answers only the exact query.
+    script = _step_script(_workflow_job(_workflow_text("image.yml"), "ref"), NIGHTLY_CHECK)
+    assert original in script
+
+    result = _run_nightly_check(tmp_path, script.replace(original, patched), "schedule", "refs/heads/nightly", TIP_SHA)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "github-output").read_text(encoding="utf-8") == "build=true\n"
 
 
 def test_ci_publishes_only_allowlisted_moving_channel_tags() -> None:

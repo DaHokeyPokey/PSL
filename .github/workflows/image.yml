@@ -1,6 +1,7 @@
 name: Container image
 
-# D-314: :nightly at 05:00 UTC when nightly has new commits, :latest on every merge into main.
+# D-314: :nightly at 05:00 UTC when nightly has new commits, :latest on every push to main
+# (merges included).
 # For a rebuild: gh workflow run image.yml --ref nightly (or main).
 on:
   workflow_dispatch:
@@ -38,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           build=true
-          # Only the schedule skips (AID-1033): a manual run and a merge into main always build.
+          # Only the schedule skips (AID-1033): a manual run and a push to main always build.
           if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$GITHUB_REF" = refs/heads/nightly ]; then
             # The public registry answers without a token. No image or an unreadable label builds.
             built_from=$(docker buildx imagetools inspect "${IMAGE_NAME}:nightly" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}') || {
