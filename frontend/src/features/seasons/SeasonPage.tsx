@@ -963,7 +963,8 @@ function WeeklyAddCard({
   onPoolsChanged: () => void;
   season: SeasonDetail;
 }) {
-  const weeklyAdd = useWeeklyAdd(season.id, season.name);
+  // A Weekly Add kept open as the season ends locks with it, even when its own read fails (#942).
+  const weeklyAdd = useWeeklyAdd(season.id, season.name, undefined, seasonStage(season) === "finished");
   // Closing or leaving the page with unsaved picks asks first (#361).
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
   const { allowance, isOpen, poolReloadKey } = weeklyAdd;

@@ -10245,7 +10245,7 @@ describe("season page redesign (#704)", () => {
         answers.submission = weeklyAddStatusWith({ submitted_cards: 2, remaining_cards: 0, ...allowance }, twoHunters);
       };
       refreshWith({ open_weeks: [weekOpen(2)] });
-      seasonPageFetch(answers);
+      const fetchMock = seasonPageFetch(answers);
       beforeRender();
       const user = userEvent.setup();
       renderAt("/seasons/season-1");
@@ -10258,6 +10258,7 @@ describe("season page redesign (#704)", () => {
       return {
         answers,
         dialog,
+        fetchMock,
         refresh: (allowance: Record<string, unknown>) => {
           refreshWith(allowance);
           act(() => {
@@ -10583,9 +10584,10 @@ describe("season page redesign (#704)", () => {
       // The page and the Weekly Add's read for the lock hear the same news.
       pageAnswer = newer;
       refresh(LOCKED);
-      expect(await within(dialog).findByText("Locked")).toBeTruthy();
+      // The lock shows, and its read is out; a page that heard the season is over gives the reason already.
+      await waitFor(() => expect(reads).toHaveLength(2));
+      expect(await within(dialog).findByText(isOver ? "Locked: the season is over" : "Locked")).toBeTruthy();
       expect(pageAnswer).toBeNull();
-      expect(reads).toHaveLength(2);
 
       await act(async () => reads[1]?.(newer()));
       expect(await within(dialog).findByText(text)).toBeTruthy();
@@ -10606,6 +10608,55 @@ describe("season page redesign (#704)", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "Weekly Add" })).toBeNull());
       expect(screen.queryByRole("article", { name: "Weekly Add" }) === null).toBe(isOver);
+    });
+
+    it.each([
+      { isOver: true, name: "locks it at once when the page hears the season is over", season: { status: "completed" } },
+      { isOver: false, name: "keeps it editable while the season goes on", season: {} }
+    ])("$name, while the Weekly Add's own read is out and after it fails (#942)", async ({ isOver, season }) => {
+      const { answers, dialog, fetchMock, user, week } = await editedWeekly(/^Remove one Helpful Hunter/);
+      const saves = answerEdits();
+      await user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add/ }));
+      const step = await findStepDialog("Save Weekly Add");
+      const reads = holdAnswers((url, init) => url.includes("/weekly-submission") && init?.method !== "PUT");
+
+      answers.season = seasonWith(season);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+      // The page's reload has landed: its pools load again after it.
+      await waitFor(() => expect(callsTo(fetchMock, POOL_BREAKDOWN_URL)).toBe(2));
+      expect(reads).toHaveLength(1);
+      // A step not yet confirmed goes with the editor the season's end locked.
+      expect(step.isConnected).toBe(!isOver);
+      if (!isOver) {
+        await user.click(within(step).getByRole("button", { name: "Cancel" }));
+      }
+
+      const expectEditor = () => {
+        expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+        expect(week().value).toBe("2");
+        if (isOver) {
+          expect(within(dialog).getByText("Locked: the season is over")).toBeTruthy();
+          expect(week().selectedOptions[0]?.textContent).toBe("Week 1 (locked)");
+          expect(within(dialog).getByRole("listitem").textContent).toMatch(/^1 × Helpful Hunter/);
+          expect(within(dialog).getByText(NOT_SAVED)).toBeTruthy();
+          expect(within(dialog).getByRole("button", { name: "Close" })).toBeTruthy();
+          expect(within(dialog).queryByRole("list", { name: "Weekly Add picks" })).toBeNull();
+          expect(within(dialog).queryByRole("button", { name: "Import" })).toBeNull();
+          expect(within(dialog).queryByRole("button", { name: /^Save Weekly Add/ })).toBeNull();
+        } else {
+          expect(within(dialog).getByRole("list", { name: "Weekly Add picks" })).toBeTruthy();
+          expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
+          expect(within(dialog).queryByText(NOT_SAVED)).toBeNull();
+          expect(within(dialog).getByRole("button", { name: "Import" })).toHaveProperty("disabled", false);
+          expect(within(dialog).getByRole("button", { name: /^Save Weekly Add/ })).toHaveProperty("disabled", false);
+        }
+      };
+      expectEditor();
+      await reads[0].land(jsonResponse({}, { status: 500 }));
+      expectEditor();
+      expect(saves).toEqual([]);
     });
   });
 
