@@ -847,3 +847,38 @@ describe("Weekly Add: a locked week (frame 6, #702)", () => {
     expect(within(header).getByRole("button", { name: "Import" })).toBeTruthy();
   });
 });
+
+describe("Weekly Add: back to the tab (#943)", () => {
+  it("loads the season workspace's Weekly Add and deadline again when the player comes back to the tab", async () => {
+    // Read at each answer, so the week can change while the tab is away.
+    const allowance: Record<string, unknown> = {};
+    const fetchMock = serveWeeklyAdd({ allowance });
+    const weeklyAddReads = () =>
+      fetchMock.mock.calls.filter(
+        ([input, init]) =>
+          (init?.method ?? "GET") === "GET" && requestUrl(input).pathname.endsWith("/card-pool/weekly-submission")
+      ).length;
+
+    renderSeasonVaultRoute();
+    const back = await screen.findByRole("link", { name: "Back to season page" });
+    const strip = back.closest(".psl-season-vault-strip") as HTMLElement;
+    expect(await within(strip).findByText(DEADLINE)).toBeTruthy();
+    await act(async () => undefined);
+    const loadedReads = weeklyAddReads();
+    expect(loadedReads).toBeGreaterThan(0);
+
+    // A result entered elsewhere moved the week on: it now stays open until the first playoff match.
+    allowance.open_weeks = [
+      { week_number: 3, closes_at: null, closes_with: "first_playoff_match", eligible: true, submitted_cards: 0 }
+    ];
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    // A reload after a return can take longer than Testing Library's 1 s default on a CI runner.
+    expect(await within(strip).findByText("Open until your first playoff match", undefined, { timeout: 3_000 })).toBeTruthy();
+    expect(weeklyAddReads()).toBeGreaterThan(loadedReads);
+  });
+});

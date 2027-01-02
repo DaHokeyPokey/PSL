@@ -18,7 +18,7 @@ import {
   type SeasonNotification,
   type SeasonSchedule
 } from "../../api/seasons";
-import { currentOrUpcomingSeason, useAuthSession } from "../../app/AuthSessionContext";
+import { currentOrUpcomingSeason, useAuthSession, useAuthSessionActions } from "../../app/AuthSessionContext";
 import {
   addDays,
   agreedMatchStart,
@@ -35,6 +35,7 @@ import { NotificationItem } from "../../components/NotificationItem";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
+import { useRefreshOnReturn } from "../../components/useRefreshOnReturn";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
@@ -53,8 +54,8 @@ interface HomeTile {
 }
 
 type SeasonLoad = { status: "loading" } | { status: "error" } | { status: "loaded"; season: ProfileCurrentSeason };
-// The current season's phase, published schedule and published bracket (null when it has none).
-type SeasonPlay = { bracket: PlayoffBracket | null; phase: string; schedule: SeasonSchedule | null };
+// The current season's phase, published schedule and published bracket (null when it has none), by its id.
+type SeasonPlay = { bracket: PlayoffBracket | null; phase: string; schedule: SeasonSchedule | null; seasonId: string };
 // null when the viewer has no current season.
 type PlayLoad = "loading" | "error" | SeasonPlay | null;
 type HomeWeek = { count: number; roundNumber: number; roundStartDate: string | null };
@@ -67,11 +68,15 @@ type UnreadLoad = { items: SeasonNotification[]; hasMore: boolean } | "error" | 
 
 export function HomePage() {
   const session = useAuthSession();
+  const { syncMenuProfile } = useAuthSessionActions();
   const [seasonLoad, setSeasonLoad] = useState<SeasonLoad>({ status: "loading" });
-  // Bumped by Try again, so the profile loads again (#744).
-  const [profileLoadKey, setProfileLoadKey] = useState(0);
+  // Bumped by Try again (#744), on each return to the tab and after each Weekly Add save (#943), so the profile and
+  // notifications load again, in that one order: only the newest answer lands. Only Try again shows a loading state;
+  // the others keep the page as it is until their answers are in.
+  const [loadKey, setLoadKey] = useState(0);
   const [play, setPlay] = useState<PlayLoad>("loading");
   const [notifications, setNotifications] = useState<UnreadLoad>(null);
+  useRefreshOnReturn(() => setLoadKey((key) => key + 1));
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -79,9 +84,6 @@ export function HomePage() {
     }
 
     let isMounted = true;
-    setSeasonLoad({ status: "loading" });
-    setPlay("loading");
-
     void loadProfile()
       .then(async (profile) => {
         if (!isMounted) {
@@ -89,6 +91,10 @@ export function HomePage() {
         }
         const { currentSeason } = profile;
         setSeasonLoad({ status: "loaded", season: currentSeason });
+        // A reload's season moves the top bar's Season link with Home's, as a Profile page save does (#943).
+        if (loadKey > 0) {
+          syncMenuProfile(profile);
+        }
         const { seasonId } = currentSeason;
         if (currentSeason.state !== "current" || !seasonId) {
           setPlay(null);
@@ -101,7 +107,7 @@ export function HomePage() {
           loadSeason(seasonId),
           orNotFound(loadPlayoffBracket(seasonId), "playoff_not_found")
         ]).then(
-          ([schedule, season, bracket]): PlayLoad => ({ bracket, phase: season.lifecyclePhase, schedule }),
+          ([schedule, season, bracket]): PlayLoad => ({ bracket, phase: season.lifecyclePhase, schedule, seasonId }),
           (): PlayLoad => "error"
         );
         if (isMounted) {
@@ -110,14 +116,15 @@ export function HomePage() {
       })
       .catch(() => {
         if (isMounted) {
-          setSeasonLoad({ status: "error" });
+          // A failed reload on return keeps the season shown, and an open Weekly Add with its picks (#943).
+          setSeasonLoad((shown) => (shown.status === "loaded" ? shown : { status: "error" }));
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [session.status, profileLoadKey]);
+  }, [session.status, loadKey, syncMenuProfile]);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -140,39 +147,29 @@ export function HomePage() {
     return () => {
       isMounted = false;
     };
-  }, [session.status]);
+  }, [session.status, loadKey]);
 
   const season = seasonLoad.status === "loaded" ? seasonLoad.season : null;
   // Only a player in the season has a record; an admin viewing a season they aren't in has none ("Admin access.").
   const playingSeasonId =
     season?.state === "current" && season.currentRecord !== null ? (season.seasonId ?? undefined) : undefined;
-  // The season workspace's Weekly Add: the same open rules, window and in-page fallback (#742).
-  const weeklyAdd = useWeeklyAdd(playingSeasonId, season?.seasonName ?? null);
+  // The season workspace's Weekly Add: the same open rules, window and in-page fallback (#742). One open in the page
+  // stays on its season until it closes, though a reload moved Home to another (#943): its week and unsaved picks
+  // stay, and never save under the other season.
+  const [weeklyAddSeasonId, setWeeklyAddSeasonId] = useState(playingSeasonId);
+  const weeklyAdd = useWeeklyAdd(weeklyAddSeasonId, season?.seasonName ?? null);
+  if (weeklyAddSeasonId !== playingSeasonId && !weeklyAdd.isOpen) {
+    setWeeklyAddSeasonId(playingSeasonId);
+  }
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
   const { poolReloadKey } = weeklyAdd;
 
-  // A Weekly Add saved here or in its window changes the packs left: the profile loads again, and the page stays.
+  // A Weekly Add saved here or in its window changes the packs left: Home loads again in place, in the same order as
+  // a return's reload, so an older answer never brings back the count from before the save (#943).
   useEffect(() => {
-    if (poolReloadKey === 0) {
-      return;
+    if (poolReloadKey > 0) {
+      setLoadKey((key) => key + 1);
     }
-    let isCurrent = true;
-    void loadProfile().then(
-      ({ currentSeason }) => {
-        if (isCurrent) {
-          setSeasonLoad((shown) =>
-            shown.status === "loaded" && shown.season.seasonId === currentSeason.seasonId
-              ? { status: "loaded", season: currentSeason }
-              : shown
-          );
-        }
-      },
-      // The count shown stays; the next save or visit loads it again.
-      () => undefined
-    );
-    return () => {
-      isCurrent = false;
-    };
   }, [poolReloadKey]);
 
   if (session.status !== "authenticated") {
@@ -180,7 +177,10 @@ export function HomePage() {
   }
 
   const userId = session.user.id;
-  const seasonPlay = play !== null && typeof play === "object" ? play : null;
+  // Play loaded for another season than the one shown, as after a reload moved Home on, waits for its own (#943).
+  const shownPlay: PlayLoad =
+    play !== null && typeof play === "object" && play.seasonId !== season?.seasonId ? "loading" : play;
+  const seasonPlay = shownPlay !== null && typeof shownPlay === "object" ? shownPlay : null;
   const stage = seasonPlay ? seasonStage(seasonPlay) : null;
   const week = seasonPlay?.schedule && stage === "Regular season" ? currentWeek(seasonPlay.schedule) : null;
   const yourMatch = seasonPlay && stage ? findYourMatch(seasonPlay, stage, userId, week) : null;
@@ -253,7 +253,11 @@ export function HomePage() {
       ) : seasonLoad.status === "error" ? (
         <LoadError
           message="We couldn't load your season."
-          onRetry={() => setProfileLoadKey((key) => key + 1)}
+          onRetry={() => {
+            setSeasonLoad({ status: "loading" });
+            setPlay("loading");
+            setLoadKey((key) => key + 1);
+          }}
         />
       ) : (
         <SeasonBand
@@ -267,6 +271,7 @@ export function HomePage() {
 
       {season && playingSeasonId ? (
         <YourWeek
+          loadKey={loadKey}
           notifications={unread?.items ?? (notifications === "error" ? "error" : null)}
           season={season}
           seasonId={playingSeasonId}
@@ -278,7 +283,7 @@ export function HomePage() {
               Open Weekly Add<span aria-hidden="true"> ›</span>
             </>
           )}
-          yourMatch={play === "loading" || play === "error" ? play : yourMatch}
+          yourMatch={shownPlay === "loading" || shownPlay === "error" ? shownPlay : yourMatch}
         />
       ) : null}
 
@@ -422,6 +427,7 @@ function SeasonBand({
 }
 
 function YourWeek({
+  loadKey,
   notifications,
   season,
   seasonId,
@@ -430,6 +436,8 @@ function YourWeek({
   weeklyAddButton,
   yourMatch
 }: {
+  // Home's reload count, so Your match reads its result again with each reload.
+  loadKey: number;
   notifications: SeasonNotification[] | "error" | null;
   season: ProfileCurrentSeason;
   seasonId: string;
@@ -455,7 +463,13 @@ function YourWeek({
       </h2>
       <div className="psl-home-week">
         {yourMatch !== null && typeof yourMatch === "object" && yourMatch.kind === "match" ? (
-          <MatchCard label={yourMatch.label} match={yourMatch.match} seasonId={seasonId} userId={userId} />
+          <MatchCard
+            label={yourMatch.label}
+            loadKey={loadKey}
+            match={yourMatch.match}
+            seasonId={seasonId}
+            userId={userId}
+          />
         ) : (
           <WeekCard className="psl-home-week-card-wide" icon={Flag} title="Your match">
             {yourMatch === "loading" || yourMatch === "error" || yourMatch === null ? (
@@ -529,11 +543,13 @@ function YourWeek({
 
 function MatchCard({
   label,
+  loadKey,
   match,
   seasonId,
   userId
 }: {
   label: string;
+  loadKey: number;
   match: ScheduleMatch;
   seasonId: string;
   userId: string;
@@ -544,7 +560,8 @@ function MatchCard({
   useTimerAt(start?.getTime() ?? null, showAgain);
   const hasStarted = start !== null && start.getTime() <= appNow();
 
-  // The schedule doesn't say who entered a result; the result the match page reads does (#741 frame 3).
+  // The schedule doesn't say who entered a result; the result the match page reads does (#741 frame 3). Each reload
+  // reads it again, as an entry can be withdrawn and another made on the same match while Home is away (#943).
   const isEntered = match.resultSummary?.status === "entered";
   const [readResult, setReadResult] = useState<MatchResult | null>(null);
   useEffect(() => {
@@ -560,13 +577,17 @@ function MatchCard({
           setReadResult(result);
         }
       },
-      // The card keeps the schedule's neutral wording.
-      () => undefined
+      // The card says no more than the schedule does: never an earlier read's entry.
+      () => {
+        if (isCurrent) {
+          setReadResult(null);
+        }
+      }
     );
     return () => {
       isCurrent = false;
     };
-  }, [isEntered, match.id, seasonId]);
+  }, [isEntered, loadKey, match.id, seasonId]);
   const result = isEntered && readResult?.matchId === match.id ? readResult : null;
 
   const opponent = match.playerOne?.id === userId ? match.playerTwo : match.playerOne;

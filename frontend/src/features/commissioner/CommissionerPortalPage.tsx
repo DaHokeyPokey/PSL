@@ -75,6 +75,7 @@ import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { ToastNotification } from "../../components/ToastNotification";
 import { useConfirmAction } from "../../components/useConfirmAction";
 import { useIsPhone } from "../../components/useIsPhone";
+import { useRefreshOnReturn } from "../../components/useRefreshOnReturn";
 import { leaveWarningMessage, useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { WeekPicker } from "../../components/WeekPicker";
 import { CatchUpBanner } from "../seasons/CatchUpBanner";
@@ -628,13 +629,37 @@ function DashboardContent({
     }
   }
 
-  // The league date playoff prep reads, again on focus so a tab left open past midnight moves on (#679).
+  // The league date playoff prep reads, again on return so a tab left open past midnight moves on (#679).
   const [today, setToday] = useState(todayDateString);
-  useEffect(() => {
-    const refreshToday = () => setToday(todayDateString());
-    window.addEventListener("focus", refreshToday);
-    return () => window.removeEventListener("focus", refreshToday);
-  }, []);
+  // The loads a return to the tab started in place (#943), each taken out by its own load.
+  const quietLoadsRef = useRef(new Set<"playoff" | "schedule" | "standings">());
+  // Counts the match edits opened and the schedule changes saved here: a return's schedule read sent before one is
+  // older than the schedule shown, and is dropped (#943).
+  const scheduleChangesRef = useRef(0);
+  // On return the schedule, standings and bracket load again too, so a dispute or result entered since shows (#943).
+  // An open match edit stays as it is, with nothing loaded under it.
+  useRefreshOnReturn(() => {
+    setToday(todayDateString());
+    if (editingMatchId !== null) {
+      return;
+    }
+    // What has loaded stays until its new answer is in, and when that fails; one still loading or failed loads as
+    // at the start.
+    const quietLoads = quietLoadsRef.current;
+    quietLoads.clear();
+    if (schedule !== null) {
+      quietLoads.add("schedule");
+    }
+    if (standings !== null) {
+      quietLoads.add("standings");
+    }
+    if (!isPlayoffLoading && playoffError === null) {
+      quietLoads.add("playoff");
+    }
+    setScheduleReloadKey((key) => key + 1);
+    setStandingsReloadKey((key) => key + 1);
+    setPlayoffReloadKey((key) => key + 1);
+  });
 
   const isCurrentSeason = dashboard.focus === "current";
   const currentSeasonId = isCurrentSeason && focusedSeason ? focusedSeason.id : "";
@@ -650,12 +675,16 @@ function DashboardContent({
 
   useEffect(() => {
     let isMounted = true;
-    setSchedule(null);
-    setCanInviteUsers(false);
-    setScheduleError(null);
-    setDraftProblem(null);
-    setEditingMatchId(null);
-    setEditForm(emptyMatchEditForm());
+    // A reload on return keeps the schedule shown and the week it is on (#943).
+    const isQuiet = quietLoadsRef.current.delete("schedule");
+    if (!isQuiet) {
+      setSchedule(null);
+      setCanInviteUsers(false);
+      setScheduleError(null);
+      setDraftProblem(null);
+      setEditingMatchId(null);
+      setEditForm(emptyMatchEditForm());
+    }
 
     if (!currentSeasonId) {
       setIsScheduleLoading(false);
@@ -664,17 +693,25 @@ function DashboardContent({
       };
     }
 
-    setIsScheduleLoading(true);
+    if (!isQuiet) {
+      setIsScheduleLoading(true);
+    }
+    const changes = scheduleChangesRef.current;
     void loadSeasonSchedule(currentSeasonId, "published")
       .then((response) => {
-        if (isMounted) {
-          const weeks = buildScheduleWeeks(response);
-          const currentWeek = findCurrentWeek(weeks, todayDateString());
+        if (isMounted && (!isQuiet || changes === scheduleChangesRef.current)) {
           setSchedule(response);
-          setSchedulePageIndex(currentWeek ? weeks.indexOf(currentWeek) : 0);
+          if (!isQuiet) {
+            const weeks = buildScheduleWeeks(response);
+            const currentWeek = findCurrentWeek(weeks, todayDateString());
+            setSchedulePageIndex(currentWeek ? weeks.indexOf(currentWeek) : 0);
+          }
         }
       })
       .catch(async (caught) => {
+        if (isQuiet) {
+          return;
+        }
         // Publishing the regular schedule closes invites, so only ask about them before that.
         if (caught instanceof ApiClientError && caught.code === "schedule_not_found") {
           void loadSeasonParticipants(currentSeasonId)
@@ -710,8 +747,12 @@ function DashboardContent({
 
   useEffect(() => {
     let isMounted = true;
-    setStandings(null);
-    setStandingsError(null);
+    // A reload on return keeps the standings shown (#943).
+    const isQuiet = quietLoadsRef.current.delete("standings");
+    if (!isQuiet) {
+      setStandings(null);
+      setStandingsError(null);
+    }
 
     if (currentSeasonId) {
       void loadSeasonStandings(currentSeasonId)
@@ -721,7 +762,7 @@ function DashboardContent({
           }
         })
         .catch((caught) => {
-          if (isMounted) {
+          if (isMounted && !isQuiet) {
             setStandingsError(safeSeasonError(caught, "The standings couldn't be loaded."));
           }
         });
@@ -734,8 +775,12 @@ function DashboardContent({
 
   useEffect(() => {
     let isMounted = true;
-    setPlayoffBracket(null);
-    setPlayoffError(null);
+    // A reload on return keeps the bracket shown, and the disputes worked out from it (#943).
+    const isQuiet = quietLoadsRef.current.delete("playoff");
+    if (!isQuiet) {
+      setPlayoffBracket(null);
+      setPlayoffError(null);
+    }
 
     if (!playoffSeasonId) {
       setIsPlayoffLoading(false);
@@ -744,7 +789,9 @@ function DashboardContent({
       };
     }
 
-    setIsPlayoffLoading(true);
+    if (!isQuiet) {
+      setIsPlayoffLoading(true);
+    }
     void loadOptionalPublishedPlayoffBracket(playoffSeasonId)
       .then((response) => {
         if (isMounted) {
@@ -752,7 +799,7 @@ function DashboardContent({
         }
       })
       .catch((caught) => {
-        if (isMounted) {
+        if (isMounted && !isQuiet) {
           setPlayoffError(safeSeasonError(caught, "The playoff status couldn't be loaded."));
         }
       })
@@ -802,9 +849,11 @@ function DashboardContent({
   }
 
   const disputedMatches = findDisputedMatches();
+  // A return's reload bumps the schedule's key with the others, so who disputed reads again with it (#943).
   const disputeResults = useMatchResults(
     focusedSeason?.id ?? "",
-    (disputedMatches ?? []).map((match) => match.matchId)
+    (disputedMatches ?? []).map((match) => match.matchId),
+    scheduleReloadKey
   );
   const disputes: DisputedMatch[] | null =
     disputedMatches?.map((match) => ({ ...match, details: disputeDetails(disputeResults[match.matchId]) })) ?? null;
@@ -923,6 +972,7 @@ function DashboardContent({
 
   function startEditingMatch(match: ScheduleMatch) {
     const start = () => {
+      scheduleChangesRef.current += 1;
       setEditingMatchId(match.id);
       setEditForm(matchEditFormFromMatch(match));
       setScheduleError(null);
@@ -1049,6 +1099,7 @@ function DashboardContent({
     setIsSavingMatch(true);
     try {
       const updatedMatch = await setScheduleMainTable(seasonId, match.id, isMainTable);
+      scheduleChangesRef.current += 1;
       setSchedule((current) =>
         current
           ? {
@@ -1113,6 +1164,7 @@ function DashboardContent({
     setIsSavingMatch(true);
     try {
       const updatedMatch = await editPublishedMatch(seasonId, matchId, payload);
+      scheduleChangesRef.current += 1;
       setSchedule((current) =>
         current
           ? {
@@ -1314,8 +1366,9 @@ function DashboardContent({
   );
 }
 
-// Each match's result, loaded once while the match is listed; one that can't load is left out.
-function useMatchResults(seasonId: string, matchIds: string[]): Record<string, MatchResult> {
+// Each match's result, loaded while the match is listed and again each time reloadKey moves, as a reset result keeps
+// its match (#943); only the newest read lands. One that can't load is left out.
+function useMatchResults(seasonId: string, matchIds: string[], reloadKey: number): Record<string, MatchResult> {
   const [results, setResults] = useState<Record<string, MatchResult>>({});
   const idList = matchIds.join(",");
   useEffect(() => {
@@ -1333,7 +1386,7 @@ function useMatchResults(seasonId: string, matchIds: string[]): Record<string, M
     return () => {
       isMounted = false;
     };
-  }, [idList, seasonId]);
+  }, [idList, reloadKey, seasonId]);
   return results;
 }
 

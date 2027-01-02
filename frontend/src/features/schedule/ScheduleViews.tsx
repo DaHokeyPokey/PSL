@@ -37,6 +37,7 @@ import { announce, useAnnouncements } from "../../app/viewerWindows";
 import { BackLink } from "../../components/BackLink";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { type ConfirmActionRequest, useConfirmAction } from "../../components/useConfirmAction";
+import { useRefreshOnReturn } from "../../components/useRefreshOnReturn";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { slotSource } from "../playoffs/playoffBracketLayout";
@@ -627,20 +628,7 @@ function useMatchRefresh(seasonId: string | undefined, matchId: string | undefin
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
 
-  useEffect(() => {
-    function refreshWhenShown() {
-      if (document.visibilityState === "visible") {
-        refresh();
-      }
-    }
-
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refreshWhenShown);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refreshWhenShown);
-    };
-  }, [refresh]);
+  useRefreshOnReturn(refresh);
 
   useAnnouncements((message) => {
     if (message.type === "match-result-changed" && message.seasonId === seasonId && message.matchId === matchId) {

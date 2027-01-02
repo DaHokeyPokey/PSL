@@ -27,6 +27,7 @@ import { ConfirmationDialog } from "../../components/ConfirmationDialog";
 import { Meter } from "../../components/Meter";
 import { ToastNotification } from "../../components/ToastNotification";
 import { type ConfirmActionRequest, useConfirmAction } from "../../components/useConfirmAction";
+import { useRefreshOnReturn } from "../../components/useRefreshOnReturn";
 import { safeSeasonError } from "../seasons/seasonErrors";
 import { weeklyAddWeekLabel } from "../seasons/weeklyAddWeeks";
 import { ImportWizardDialog } from "../vault/ImportWizardDialog";
@@ -285,12 +286,14 @@ export function useWeeklyAdd(
   }
 
   // The page came back into view (#704): a result entered since can open or lock a week, so the allowance, its
-  // weeks and deadline load again in place. An open Weekly Add keeps its week and unsaved picks.
+  // weeks and deadline load again in place. An open Weekly Add keeps its week and unsaved picks. Every page with a
+  // Weekly Add, and its own window, does so on each return to the tab (#943).
   function refresh() {
     if (seasonId) {
       refreshOpenSubmission(seasonId, { followNewestWeek: !isWeeklyAddOpen });
     }
   }
+  useRefreshOnReturn(refresh);
 
   function showWeeks(answeredSeasonId: string, { lockedWeeks: locked, openWeeks: open }: WeeklySubmissionAllowance) {
     const shownLocks = shownLocksRef.current;
@@ -798,7 +801,6 @@ export function useWeeklyAdd(
     isDirty: isWeeklyAddOpen && picksDiffer,
     isOpen: isWeeklyAddOpen,
     isSeasonArchived,
-    refresh,
     poolReloadKey,
     renderButton,
     seasonName,

@@ -1673,7 +1673,11 @@ describe("Commissioner portal routes", () => {
       });
     }
 
-    function disputedResult(matchId: string): Response {
+    // Worf (user-1) entered it and Yar (user-2) disputed it, unless the test names others.
+    function disputedResult(
+      matchId: string,
+      { disputedAt = "2026-06-16T01:00:00Z", disputer = "user-2", entrant = "user-1" } = {}
+    ): Response {
       const submission = (id: string, userId: string, kind: string, submittedAt: string) => ({
         id,
         user_id: userId,
@@ -1706,9 +1710,9 @@ describe("Commissioner portal routes", () => {
           resolved_at: null,
           resolution_source: null,
           submissions: [
-            submission("entry-1", "user-1", "entry", "2026-06-14T16:00:00Z"),
-            // 9 PM Monday in New York, already Tuesday in UTC.
-            submission("dispute-1", "user-2", "dispute", "2026-06-16T01:00:00Z")
+            submission("entry-1", entrant, "entry", "2026-06-14T16:00:00Z"),
+            // By default 9 PM Monday in New York, already Tuesday in UTC.
+            submission("dispute-1", disputer, "dispute", disputedAt)
           ]
         }
       });
@@ -2056,6 +2060,163 @@ describe("Commissioner portal routes", () => {
       expect(within(row).getByText("Disputed").className).toBe("psl-season-status is-bad");
       expect(style(within(row).getByRole("button"), "min-block-size")).toBe("1.875rem");
       expect(style(within(center).getByText(/^Resolve it on the match page/), "font-size")).toBe("0.78125rem");
+    });
+
+    // #943: the dashboard loads its schedule, standings and bracket again, in place, when the commissioner comes back.
+    describe("back to the tab (#943)", () => {
+      // A reload after a return can take longer than Testing Library's 1 s default on a CI runner.
+      const RELOAD_WAIT = { timeout: 3_000 };
+
+      function returnToTab() {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+        act(() => {
+          window.dispatchEvent(new Event("focus"));
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      }
+
+      it("lists a dispute entered while the tab was away, with the schedule and its week kept in place", async () => {
+        const { answers, countOf, user } = renderDashboard({ [weekTwoResult]: () => disputedResult("match-2") });
+        const center = await messageCenter();
+        expect(await within(center).findByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+        const schedule = await scheduleSection();
+        expect(await within(schedule).findByText(weekShown("Week 2 of 3"))).toBeTruthy();
+        await user.click(within(schedule).getByRole("button", { name: "Previous week" }));
+        expect(within(schedule).getByText(weekShown("Week 1 of 3"))).toBeTruthy();
+        expect(countOf(SCHEDULE)).toBe(1);
+
+        // Yar disputed Worf's Week 2 result meanwhile. The new schedule is held, to see the page while it is out.
+        const held: Array<() => void> = [];
+        answers[SCHEDULE] = () => new Promise<Response>((resolve) => held.push(() => resolve(threeWeeks("dispute"))));
+        returnToTab();
+        await waitFor(() => expect(held.length).toBeGreaterThan(0), RELOAD_WAIT);
+        await act(async () => undefined);
+
+        // Nothing empties while the reload is out.
+        expect(within(schedule).getByText(weekShown("Week 1 of 3"))).toBeTruthy();
+        expect(within(center).getByRole("button", { name: "Disputes · 0" })).toBeTruthy();
+        expect(within(screen.getByLabelText("Current season standings")).getByText("Ember Mage")).toBeTruthy();
+
+        await act(async () => held.forEach((answer) => answer()));
+        expect(await within(center).findByRole("button", { name: "Disputes · 1" }, RELOAD_WAIT)).toBeTruthy();
+        expect(await within(center).findByText("Yar disputed the result Worf entered · Mon, Jun 15")).toBeTruthy();
+        // The week the commissioner was on stays.
+        expect(within(schedule).getByText(weekShown("Week 1 of 3"))).toBeTruthy();
+        expect(countOf(STANDINGS)).toBeGreaterThan(1);
+        expect(countOf(PLAYOFFS)).toBeGreaterThan(1);
+        // The dashboard's own summary loads once per visit.
+        expect(countOf(DASHBOARD)).toBe(1);
+      });
+
+      it("keeps an open match edit as it is, and loads nothing under it", async () => {
+        const { countOf, user } = renderDashboard();
+        const schedule = await scheduleSection();
+        expect(await within(schedule).findByText(weekShown("Week 2 of 3"))).toBeTruthy();
+        // Edit match shows on weeks that haven't started: Week 3.
+        await user.click(within(schedule).getByRole("button", { name: "Next week" }));
+        await user.click(within(schedule).getByRole("button", { name: "Edit match Worf vs Yar" }));
+        const playerOne = within(schedule).getByLabelText("Player one") as HTMLSelectElement;
+        fireEvent.change(playerOne, { target: { value: "user-3" } });
+        expect(playerOne.value).toBe("user-3");
+        await act(async () => undefined);
+        const loads = () => [SCHEDULE, STANDINGS, PLAYOFFS].map(countOf);
+        const loadsBefore = loads();
+
+        returnToTab();
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+
+        expect(within(schedule).getByLabelText("Player one")).toBe(playerOne);
+        expect(playerOne.value).toBe("user-3");
+        expect(loads()).toEqual(loadsBefore);
+      });
+
+      // The published schedule as the server has it now, with this match changed.
+      async function scheduleMatch(matchId: string, changes: Record<string, unknown>) {
+        const { schedule } = (await threeWeeks().json()) as { schedule: { matches: { id: string }[] } };
+        return { ...schedule.matches.find(({ id }) => id === matchId), ...changes };
+      }
+
+      // The return's schedule read, from before the change below, is held until the test answers it.
+      async function holdReturnRead(answers: ReturnType<typeof renderDashboard>["answers"]) {
+        const held: Array<() => void> = [];
+        answers[SCHEDULE] = () => new Promise<Response>((resolve) => held.push(() => resolve(threeWeeks())));
+        returnToTab();
+        await waitFor(() => expect(held.length).toBeGreaterThan(0), RELOAD_WAIT);
+        return () => act(async () => held.forEach((answer) => answer()));
+      }
+
+      it("keeps a match edit saved while the return's older schedule read was out", async () => {
+        const { answers, user } = renderDashboard();
+        const schedule = await scheduleSection();
+        expect(await within(schedule).findByText(weekShown("Week 2 of 3"))).toBeTruthy();
+        const answerRead = await holdReturnRead(answers);
+
+        const saved = await scheduleMatch("match-3", { player_one: guinan });
+        answers[`${SCHEDULE}/matches/match-3`] = () => jsonResponse({ match: saved });
+        await user.click(within(schedule).getByRole("button", { name: "Next week" }));
+        await user.click(within(schedule).getByRole("button", { name: "Edit match Worf vs Yar" }));
+        fireEvent.change(within(schedule).getByLabelText("Player one"), { target: { value: "user-3" } });
+        await user.click(within(schedule).getByRole("button", { name: "Save match" }));
+        await confirmStep(user, "Save match");
+        expect(await screen.findByText("Match updated.")).toBeTruthy();
+        expect(within(schedule).getByRole("button", { name: "Edit match Guinan vs Yar" })).toBeTruthy();
+
+        await answerRead();
+        expect(within(schedule).getByRole("button", { name: "Edit match Guinan vs Yar" })).toBeTruthy();
+        expect(within(schedule).queryByRole("button", { name: "Edit match Worf vs Yar" })).toBeNull();
+      });
+
+      it("keeps a main table set while the return's older schedule read was out", async () => {
+        const { answers, user } = renderDashboard();
+        const schedule = await scheduleSection();
+        const checkbox = (await within(schedule).findByRole("switch", { name: "Main table Worf vs Yar" })) as HTMLInputElement;
+        expect(checkbox.checked).toBe(false);
+        const answerRead = await holdReturnRead(answers);
+
+        const saved = await scheduleMatch("match-2", { is_main_table: true });
+        answers[`${SCHEDULE}/matches/match-2/main-table`] = () => jsonResponse({ match: saved });
+        await user.click(checkbox);
+        await confirmStep(user, "Set main table");
+        expect(await screen.findByText("Main table updated.")).toBeTruthy();
+        expect(checkbox.checked).toBe(true);
+
+        await answerRead();
+        expect(
+          (within(schedule).getByRole("switch", { name: "Main table Worf vs Yar" }) as HTMLInputElement).checked
+        ).toBe(true);
+      });
+
+      it("shows who disputed a match again after the return, when it was reset and disputed the other way", async () => {
+        const { answers } = renderDashboard({
+          [SCHEDULE]: () => threeWeeks("dispute"),
+          [weekTwoResult]: () => disputedResult("match-2")
+        });
+        const center = await messageCenter();
+        expect(await within(center).findByText("Yar disputed the result Worf entered · Mon, Jun 15")).toBeTruthy();
+
+        // Reset while the tab was away: now Yar entered it and Worf disputed it, a day later. Still match-2.
+        const held: Array<() => void> = [];
+        answers[weekTwoResult] = () =>
+          new Promise<Response>((resolve) =>
+            held.push(() =>
+              resolve(
+                disputedResult("match-2", { disputedAt: "2026-06-17T01:00:00Z", disputer: "user-1", entrant: "user-2" })
+              )
+            )
+          );
+        returnToTab();
+        await waitFor(() => expect(held.length).toBeGreaterThan(0), RELOAD_WAIT);
+        // The line shown stays while the read is out.
+        expect(within(center).getByText("Yar disputed the result Worf entered · Mon, Jun 15")).toBeTruthy();
+
+        await act(async () => held.forEach((answer) => answer()));
+        expect(
+          await within(center).findByText("Worf disputed the result Yar entered · Tue, Jun 16", undefined, RELOAD_WAIT)
+        ).toBeTruthy();
+        expect(within(center).getByRole("button", { name: "Disputes · 1" })).toBeTruthy();
+      });
     });
   });
 

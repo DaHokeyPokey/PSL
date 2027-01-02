@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -963,23 +963,13 @@ function WeeklyAddCard({
   onPoolsChanged: () => void;
   season: SeasonDetail;
 }) {
-  // A Weekly Add kept open as the season ends locks with it, even when its own read fails (#942).
+  // A Weekly Add kept open as the season ends locks with it, even when its own read fails (#942). A result entered
+  // elsewhere can open or lock a week, with no Weekly Add news (#704): the hook loads it again on return (#943).
   const weeklyAdd = useWeeklyAdd(season.id, season.name, undefined, seasonStage(season) === "finished");
   // Closing or leaving the page with unsaved picks asks first (#361).
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
   const { allowance, isOpen, poolReloadKey } = weeklyAdd;
   useEffect(() => onOpenChange(isOpen), [isOpen, onOpenChange]);
-
-  // A result entered elsewhere can open or lock a week, with no Weekly Add news (#704): coming back loads it again.
-  const refreshRef = useRef(weeklyAdd.refresh);
-  useEffect(() => {
-    refreshRef.current = weeklyAdd.refresh;
-  });
-  useEffect(() => {
-    const refreshOnFocus = () => refreshRef.current();
-    window.addEventListener("focus", refreshOnFocus);
-    return () => window.removeEventListener("focus", refreshOnFocus);
-  }, []);
 
   // A Weekly Add saved here or in another window changes the viewer's pool; the page doesn't hear its own saves.
   useEffect(() => {
