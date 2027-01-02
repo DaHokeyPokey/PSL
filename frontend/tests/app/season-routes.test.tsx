@@ -1365,6 +1365,9 @@ function expectSeasonInfoValue(container: HTMLElement, label: string, value: str
 // (#514): every test runs on Monday of Week 1 (Eastern) unless it pins its own. Only Date is faked, so
 // Testing Library's polling keeps running.
 const WEEK_ONE_NOW = "2026-06-08T16:00:00Z";
+// The Season page's reload on return reads the season, then the rest, and its pools after it: on a slow runner that
+// can pass Testing Library's one-second wait (#942).
+const RELOAD_WAIT = { timeout: 3_000 };
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(WEEK_ONE_NOW), toFake: ["Date"] });
@@ -2042,7 +2045,9 @@ describe("season routes", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
-    expect(await screen.findByText("Foundations · 3 players · Jun 6 – Aug 29, playoffs from Sep 5")).toBeTruthy();
+    expect(
+      await screen.findByText("Foundations · 3 players · Jun 6 – Aug 29, playoffs from Sep 5", undefined, RELOAD_WAIT)
+    ).toBeTruthy();
     expect(screen.getByRole("region", { name: "Week 1 matches" })).toBeTruthy();
     expect(seasonWeekValue()).toBe("round-1");
   });
@@ -4283,7 +4288,7 @@ describe("season routes", () => {
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
-    await waitFor(() => expect(refreshes).toHaveLength(2));
+    await waitFor(() => expect(refreshes).toHaveLength(2), RELOAD_WAIT);
     const [older, newer] = refreshes;
 
     await newer.land(jsonResponse(draftScheduleEnvelope("Member", "Planeswalker")));
@@ -4319,7 +4324,7 @@ describe("season routes", () => {
 
       renderAt("/seasons/season-1");
 
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
       expect(within(band()).queryByText("Upcoming")).toBeNull();
     });
 
@@ -4328,7 +4333,7 @@ describe("season routes", () => {
       const fetchMock = movingSeasonFetch(answers);
 
       renderAt("/seasons/season-1");
-      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
+      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" }, RELOAD_WAIT)).toBeTruthy();
       expect(within(band()).getByText("Upcoming")).toBeTruthy();
 
       // Midnight in New York: Week 1 starts and the schedule is published.
@@ -4339,8 +4344,8 @@ describe("season routes", () => {
         window.dispatchEvent(new Event("focus"));
       });
 
-      await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(requestsBefore));
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(requestsBefore), RELOAD_WAIT);
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
       expect(within(band()).queryByText("Upcoming")).toBeNull();
       expect(screen.getByRole("article", { name: "Weekly Add" })).toBeTruthy();
       expect(screen.getByRole("region", { name: "Week 1 matches" })).toBeTruthy();
@@ -4351,7 +4356,7 @@ describe("season routes", () => {
       movingSeasonFetch(answers);
 
       renderAt("/seasons/season-1");
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
       expect(screen.queryByRole("region", { name: "Playoffs" })).toBeNull();
 
       answers.season = seasonWith({ lifecycle_phase: "playoffs" });
@@ -4360,7 +4365,7 @@ describe("season routes", () => {
         window.dispatchEvent(new Event("focus"));
       });
 
-      const playoffs = await screen.findByRole("region", { name: "Playoffs" });
+      const playoffs = await screen.findByRole("region", { name: "Playoffs" }, RELOAD_WAIT);
       expect(within(playoffs).getByRole("link", { name: "Open playoff page" })).toBeTruthy();
       expect(within(band()).getByText("Playoffs · Final")).toBeTruthy();
     });
@@ -4370,7 +4375,7 @@ describe("season routes", () => {
       const fetchMock = movingSeasonFetch({ draft: draftScheduleEnvelope(), season: upcomingSeasonEnvelope() });
 
       renderAt("/seasons/season-1");
-      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
+      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" }, RELOAD_WAIT)).toBeTruthy();
       expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(1);
 
       const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
@@ -4383,7 +4388,7 @@ describe("season routes", () => {
       act(() => {
         window.dispatchEvent(new Event("focus"));
       });
-      await waitFor(() => expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(2));
+      await waitFor(() => expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(2), RELOAD_WAIT);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
@@ -4396,12 +4401,12 @@ describe("season routes", () => {
       const fetchMock = movingSeasonFetch(answers);
 
       renderAt("/seasons/season-1");
-      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
+      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" }, RELOAD_WAIT)).toBeTruthy();
       // While the draft is there, the poll reads only the draft.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000);
       });
-      await waitFor(() => expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(2));
+      await waitFor(() => expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(2), RELOAD_WAIT);
       expect(callsTo(fetchMock, "/seasons/season-1")).toBe(1);
 
       // Midnight in New York: Week 1 starts and the schedule is published.
@@ -4411,7 +4416,7 @@ describe("season routes", () => {
         await vi.advanceTimersByTimeAsync(15_000);
       });
 
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
       expect(within(band()).queryByText("Upcoming")).toBeNull();
       expect(screen.getByRole("article", { name: "Weekly Add" })).toBeTruthy();
     });
@@ -4428,12 +4433,12 @@ describe("season routes", () => {
       const answers = { draft: null as unknown, season: upcomingSeasonEnvelope() };
       const fetchMock = movingSeasonFetch(answers);
       renderAt("/seasons/season-1");
-      expect(await screen.findByRole("region", { name: "Friday Sealed" })).toBeTruthy();
+      expect(await screen.findByRole("region", { name: "Friday Sealed" }, RELOAD_WAIT)).toBeTruthy();
       expect(within(band()).getByText("Upcoming")).toBeTruthy();
       await tick();
-      await waitFor(() => expect(callsTo(fetchMock, SEASON)).toBe(2));
+      await waitFor(() => expect(callsTo(fetchMock, SEASON)).toBe(2), RELOAD_WAIT);
       await tick();
-      await waitFor(() => expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(4));
+      await waitFor(() => expect(callsTo(fetchMock, DRAFT_VIEW)).toBe(4), RELOAD_WAIT);
       expect(callsTo(fetchMock, SEASON)).toBe(2);
       return { answers, fetchMock };
     }
@@ -4447,11 +4452,11 @@ describe("season routes", () => {
       act(() => {
         window.dispatchEvent(new Event("focus"));
       });
-      await waitFor(() => expect(seasonReads).toHaveLength(1));
+      await waitFor(() => expect(seasonReads).toHaveLength(1), RELOAD_WAIT);
       await tick();
       await seasonReads[0].land();
 
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
       expect(within(band()).queryByText("Upcoming")).toBeNull();
       expect(screen.getByRole("article", { name: "Weekly Add" })).toBeTruthy();
     });
@@ -4463,14 +4468,14 @@ describe("season routes", () => {
       act(() => {
         window.dispatchEvent(new Event("focus"));
       });
-      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" })).toBeTruthy();
+      expect(await screen.findByRole("article", { name: "Match 1: Planeswalker vs Member" }, RELOAD_WAIT)).toBeTruthy();
 
       // Midnight in New York: Week 1 starts and the schedule is published.
       answers.season = seasonWith({});
       answers.draft = null;
       await tick();
 
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
       expect(screen.getByRole("article", { name: "Weekly Add" })).toBeTruthy();
     });
 
@@ -4479,20 +4484,20 @@ describe("season routes", () => {
       const answers = { draft: null as unknown, season: upcomingSeasonEnvelope() };
       movingSeasonFetch(answers);
       renderAt("/seasons/season-1");
-      expect(await screen.findByRole("region", { name: "Friday Sealed" })).toBeTruthy();
+      expect(await screen.findByRole("region", { name: "Friday Sealed" }, RELOAD_WAIT)).toBeTruthy();
 
       // The season starts as the first poll finds no draft, and that poll's reload fails.
       answers.season = seasonWith({});
       const seasonReads = holdAnswers((url) => url.endsWith(SEASON));
       await tick();
-      await waitFor(() => expect(seasonReads).toHaveLength(1));
+      await waitFor(() => expect(seasonReads).toHaveLength(1), RELOAD_WAIT);
       await seasonReads[0].lose();
       expect(within(band()).getByText("Upcoming")).toBeTruthy();
 
       await tick();
-      await waitFor(() => expect(seasonReads).toHaveLength(2));
+      await waitFor(() => expect(seasonReads).toHaveLength(2), RELOAD_WAIT);
       await seasonReads[1].land();
-      expect(await screen.findByText("Regular season · Week 1 of 2")).toBeTruthy();
+      expect(await screen.findByText("Regular season · Week 1 of 2", undefined, RELOAD_WAIT)).toBeTruthy();
     });
   });
 
@@ -10221,7 +10226,7 @@ describe("season page redesign (#704)", () => {
     // The season's meter: the 7 saved, less the card just taken out.
     expect(await within(dialog).findByText("6 of 84")).toBeTruthy();
     // The page's own reload, with the season (#942), lands too: its pools load again after it.
-    await waitFor(() => expect(callsTo(fetchMock, POOL_BREAKDOWN_URL)).toBe(2));
+    await waitFor(() => expect(callsTo(fetchMock, POOL_BREAKDOWN_URL)).toBe(2), RELOAD_WAIT);
     expect(within(dialog).getByText(/^1 card · /)).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
   });
@@ -10586,7 +10591,9 @@ describe("season page redesign (#704)", () => {
       refresh(LOCKED);
       // The lock shows, and its read is out; a page that heard the season is over gives the reason already.
       await waitFor(() => expect(reads).toHaveLength(2));
-      expect(await within(dialog).findByText(isOver ? "Locked: the season is over" : "Locked")).toBeTruthy();
+      expect(
+        await within(dialog).findByText(isOver ? "Locked: the season is over" : "Locked", undefined, RELOAD_WAIT)
+      ).toBeTruthy();
       expect(pageAnswer).toBeNull();
 
       await act(async () => reads[1]?.(newer()));
@@ -10625,7 +10632,7 @@ describe("season page redesign (#704)", () => {
         window.dispatchEvent(new Event("focus"));
       });
       // The page's reload has landed: its pools load again after it.
-      await waitFor(() => expect(callsTo(fetchMock, POOL_BREAKDOWN_URL)).toBe(2));
+      await waitFor(() => expect(callsTo(fetchMock, POOL_BREAKDOWN_URL)).toBe(2), RELOAD_WAIT);
       expect(reads).toHaveLength(1);
       // A step not yet confirmed goes with the editor the season's end locked.
       expect(step.isConnected).toBe(!isOver);
@@ -10656,6 +10663,32 @@ describe("season page redesign (#704)", () => {
       expectEditor();
       await reads[0].land(jsonResponse({}, { status: 500 }));
       expectEditor();
+      expect(saves).toEqual([]);
+    });
+
+    // A cancelled match kept the week from opening: at the season's end the server lists only the weeks that opened.
+    it("keeps a week neither list has, locked, when the page hears the season is over (#942)", async () => {
+      const { answers, dialog, fetchMock, refresh, user, week } = await editedWeekly(/^Remove one Helpful Hunter/);
+      const saves = answerEdits();
+
+      answers.season = seasonWith({ status: "completed" });
+      refresh({ open_weeks: [], locked_weeks: [{ submitted_cards: 0, week_number: 1 }] });
+      await waitFor(() => expect(callsTo(fetchMock, POOL_BREAKDOWN_URL)).toBe(2), RELOAD_WAIT);
+      await waitFor(() =>
+        expect([...week().options].map((option) => option.textContent)).toEqual([
+          "Pre-Week 1 (locked)",
+          "Week 1 (locked)"
+        ])
+      );
+
+      expect(week().value).toBe("2");
+      expect(within(dialog).getByText("Locked: the season is over")).toBeTruthy();
+      expect(within(dialog).getByRole("listitem").textContent).toMatch(/^1 × Helpful Hunter/);
+      expect(within(dialog).getByText(NOT_SAVED)).toBeTruthy();
+      expect(within(dialog).queryByRole("button", { name: /^Save Weekly Add/ })).toBeNull();
+      await user.selectOptions(week(), "1");
+      expect(await findStepDialog("Switch without saving")).toBeTruthy();
+      expect(week().value).toBe("2");
       expect(saves).toEqual([]);
     });
   });

@@ -335,6 +335,11 @@ export function useWeeklyAdd(
   const isOpenWeek = !seasonEnded && openWeeks.some((week) => week.weekNumber === currentWeekNumber);
   // Neither: a withdrawn result took the week away while it was shown. It stays listed, so its picks keep their name.
   const isClosedWeek = weeklySubmission !== null && !isOpenWeek && !isLockedWeek;
+  // In neither list, as a withdrawn result or, at the season's end, a cancelled match leaves it (#942): the Week list
+  // keeps it once, so the select stays on it.
+  const isUnlistedWeek =
+    weeklySubmission !== null &&
+    ![...openWeeks, ...lockedWeeks].some((week) => week.weekNumber === currentWeekNumber);
   const listedWeeks = [
     ...openWeeks.map(({ closesWith, weekNumber }) => ({
       note: seasonEnded
@@ -343,7 +348,7 @@ export function useWeeklyAdd(
       weekNumber
     })),
     ...lockedWeeks.map(({ weekNumber }) => ({ note: " (locked)", weekNumber })),
-    ...(isClosedWeek ? [{ note: " (not open)", weekNumber: currentWeekNumber }] : [])
+    ...(isUnlistedWeek ? [{ note: seasonEnded ? " (locked)" : " (not open)", weekNumber: currentWeekNumber }] : [])
   ].sort((first, second) => first.weekNumber - second.weekNumber);
   // The league's start date is a New York day, like the sandbox clock's today.
   const initialPoolOpensOn = seasonStartDate !== null && todayDateString() < seasonStartDate ? seasonStartDate : null;
