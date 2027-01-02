@@ -7059,6 +7059,257 @@ describe("Home page (#742, #744)", () => {
       await waitFor(() => expect(within(standing()).getByText("2nd")).toBeTruthy(), RELOAD_WAIT);
       expect(screen.getByRole("region", { name: "Season 4" })).toBe(band);
     });
+
+    // Season 5 (season-2), the current season a reload can move Home to.
+    const SEASON_FIVE = { ...HOME_PLAYER_SEASON, season_id: "season-2", season_name: "Season 5" };
+
+    // Home for a Season 4 player. The profile answers as `answers.profile` says; `answers.hold` can hold back any
+    // request; Season 5's other requests answer as Season 4's do. Every request is listed as "METHOD url".
+    function mockSeasons(options: Parameters<typeof mockHome>[0] = {}) {
+      const answers: {
+        hold: (method: string, url: string) => Promise<Response> | undefined;
+        profile: () => Response | Promise<Response>;
+      } = {
+        hold: () => undefined,
+        profile: () => profileResponse({ currentSeason: HOME_PLAYER_SEASON })
+      };
+      const baseFetch = mockHome({
+        currentSeason: HOME_PLAYER_SEASON,
+        pinToday: true,
+        ...options,
+        profile: () => answers.profile()
+      });
+      const requests: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        requests.push(`${method} ${url}`);
+        return answers.hold(method, url) ?? baseFetch(url.replace("/seasons/season-2", "/seasons/season-1"), init);
+      }) as unknown as typeof fetch;
+      return { answers, requests };
+    }
+
+    // A promise the test answers later, with the answers it holds.
+    function holdAnswer(held: Array<() => void>, answer: () => Response): Promise<Response> {
+      return new Promise<Response>((resolve) => held.push(() => resolve(answer())));
+    }
+
+    it("keeps an open Weekly Add with unsaved picks on its season when the reload moves Home to another one", async () => {
+      const card = {
+        id: "card-spock",
+        name: "Spock",
+        set: { id: "set-1", code: "trk", name: "Star Trek", released_at: null },
+        collector_number: "1",
+        rarity: "common",
+        mana_cost: "{U}",
+        cmc: "1",
+        type_line: "Creature",
+        oracle_text: null,
+        power: null,
+        toughness: null,
+        colors: ["U"],
+        color_identity: ["U"],
+        keywords: [],
+        layout: "normal",
+        image_uris: null,
+        finishes: ["nonfoil"]
+      };
+      const { answers, requests } = mockSeasons();
+      // Season 4's Week 3 holds one saved Spock.
+      answers.hold = (method, url) => {
+        if (method === "GET" && url === "/api/v1/seasons/season-1/card-pool/weekly-submission?week_number=3") {
+          const body = homeWeeklySubmissionBody(3, [3], []) as { submission: Record<string, unknown> };
+          return Promise.resolve(
+            jsonResponse({ submission: { ...body.submission, items: [{ card, finish: "nonfoil", quantity: 1 }] } })
+          );
+        }
+        return undefined;
+      };
+      const user = userEvent.setup();
+
+      renderHomeShell();
+      const button = await within(await screen.findByRole("article", { name: "Weekly Add" })).findByRole("button", {
+        name: "Open Weekly Add"
+      });
+      await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("false"));
+      await user.click(button);
+      // The browser blocks the window in these tests, so the Weekly Add opens in the page.
+      const dialog = await screen.findByRole("dialog", { name: "Weekly Add" });
+      const week = within(dialog).getByRole("combobox", { name: "Week" }) as HTMLSelectElement;
+      const shownWeek = week.value;
+      const picks = await within(dialog).findByRole("list", { name: "Weekly Add picks" });
+      await user.click(within(picks).getByRole("button", { name: "Add one Spock" }));
+      expect(within(dialog).getByText(/^2 cards · /)).toBeTruthy();
+
+      // Meanwhile Season 4 ended for this player and Season 5 is the current one.
+      answers.profile = () => profileResponse({ currentSeason: SEASON_FIVE });
+      focusTab();
+      expect(await screen.findByRole("region", { name: "Season 5" }, RELOAD_WAIT)).toBeTruthy();
+      await act(async () => undefined);
+
+      // The Weekly Add stays open on Season 4, on its week, with the unsaved pick.
+      expect(screen.getByRole("dialog", { name: "Weekly Add" })).toBe(dialog);
+      expect(week.value).toBe(shownWeek);
+      expect(within(dialog).getByText(/^2 cards · /)).toBeTruthy();
+      expect(requests.filter((request) => request.includes("/seasons/season-2/card-pool/"))).toEqual([]);
+
+      // Its save goes to Season 4, never to Season 5.
+      await user.click(within(dialog).getByRole("button", { name: /^Save Weekly Add · / }));
+      await confirmStep(user, "Save Weekly Add");
+      await waitFor(() =>
+        expect(requests).toContain("PUT /api/v1/seasons/season-1/card-pool/weekly-submission")
+      );
+      expect(requests.filter((request) => request.startsWith("PUT") && request.includes("season-2"))).toEqual([]);
+    });
+
+    it("reads an entered result again after the return, and shows only the newest answer", async () => {
+      const held: Array<() => void> = [];
+      const answers = { result: (): Response | Promise<Response> => homeMatchResultResponse("user-1") };
+      mockHome({
+        currentSeason: HOME_PLAYER_SEASON,
+        matchResult: () => answers.result(),
+        pinToday: true,
+        schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+      });
+      const card = () => screen.getByRole("article", { name: "Your match" });
+
+      renderHomeShell();
+      await screen.findByRole("article", { name: "Your match" });
+      expect(await within(card()).findByText("Waiting for Troi")).toBeTruthy();
+
+      // I withdrew my entry in another window and Troi entered one: the same match, still entered. An older read,
+      // with my entry, answers last.
+      answers.result = () => holdAnswer(held, () => homeMatchResultResponse("user-1"));
+      focusTab();
+      await waitFor(() => expect(held).toHaveLength(1), RELOAD_WAIT);
+      answers.result = () => homeMatchResultResponse("user-2");
+      focusTab();
+      await waitFor(() => expect(within(card()).getByRole("link", { name: "Confirm or dispute" })).toBeTruthy(), RELOAD_WAIT);
+
+      await act(async () => held.forEach((answer) => answer()));
+      expect(within(card()).getByText("Troi entered a result")).toBeTruthy();
+      expect(within(card()).getByRole("link", { name: "Confirm or dispute" })).toBeTruthy();
+    });
+
+    it("reads an entered result again after the return when the first read failed, and drops one it can't read", async () => {
+      const held: Array<() => void> = [];
+      const failed = () => jsonResponse({ detail: "Internal result trace" }, { status: 500 });
+      const answers = { result: (): Response | Promise<Response> => failed() };
+      mockHome({
+        currentSeason: HOME_PLAYER_SEASON,
+        matchResult: () => answers.result(),
+        pinToday: true,
+        schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+      });
+      const card = () => screen.getByRole("article", { name: "Your match" });
+
+      renderHomeShell();
+      await screen.findByRole("article", { name: "Your match" });
+      expect(await within(card()).findByText("Awaiting confirmation")).toBeTruthy();
+
+      answers.result = () => holdAnswer(held, () => homeMatchResultResponse("user-2"));
+      focusTab();
+      await waitFor(() => expect(held).toHaveLength(1), RELOAD_WAIT);
+      await act(async () => held.forEach((answer) => answer()));
+      expect(await within(card()).findByRole("link", { name: "Confirm or dispute" }, RELOAD_WAIT)).toBeTruthy();
+
+      // A read that fails after one that worked says no more than the schedule does.
+      answers.result = failed;
+      focusTab();
+      expect(await within(card()).findByText("Awaiting confirmation", undefined, RELOAD_WAIT)).toBeTruthy();
+      expect(within(card()).queryByRole("link", { name: "Confirm or dispute" })).toBeNull();
+    });
+
+    it("keeps the packs a Weekly Add save showed when the return's older profile answers last", async () => {
+      let packsRemaining = "2 packs (30 cards) left of 15";
+      const held: Array<() => void> = [];
+      const answers = {
+        profile: (): Response | Promise<Response> =>
+          profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: packsRemaining } })
+      };
+      mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true, profile: () => answers.profile() });
+      const weeklyAddWindow = new BroadcastChannel("psl");
+      onTestFinished(() => weeklyAddWindow.close());
+
+      renderHomeShell();
+      const weeklyAdd = await screen.findByRole("article", { name: "Weekly Add" });
+      expect(within(weeklyAdd).getByText("2 packs left")).toBeTruthy();
+      await within(weeklyAdd).findByRole("button", { name: "Open Weekly Add" });
+
+      // The return's profile read, from before the save, is held.
+      answers.profile = () =>
+        holdAnswer(held, () =>
+          profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: "2 packs (30 cards) left of 15" } })
+        );
+      focusTab();
+      await waitFor(() => expect(held).toHaveLength(1), RELOAD_WAIT);
+
+      // A Weekly Add saved in its own window: the newer profile has one pack left.
+      packsRemaining = "1 pack (15 cards) left of 15";
+      answers.profile = () =>
+        profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, packs_remaining: packsRemaining } });
+      weeklyAddWindow.postMessage({ deckIds: [], from: "weekly-add-window", seasonId: "season-1", type: "season-pool-changed" });
+      expect(await within(weeklyAdd).findByText("1 pack left", undefined, RELOAD_WAIT)).toBeTruthy();
+
+      await act(async () => held.forEach((answer) => answer()));
+      expect(within(weeklyAdd).getByText("1 pack left")).toBeTruthy();
+    });
+
+    it("never shows the last season's match under the new one while the new season's schedule loads", async () => {
+      const held: Array<() => void> = [];
+      const { answers, requests } = mockSeasons({
+        matchResult: () => homeMatchResultResponse("user-1"),
+        schedule: () => homeScheduleResponse(HOME_ENTERED_SUMMARY)
+      });
+
+      renderHomeShell();
+      const match = await screen.findByRole("article", { name: "Your match" });
+      expect(await within(match).findByText("Waiting for Troi")).toBeTruthy();
+
+      answers.profile = () => profileResponse({ currentSeason: SEASON_FIVE });
+      answers.hold = (method, url) =>
+        method === "GET" && url === "/api/v1/seasons/season-2/schedule?view=published"
+          ? holdAnswer(held, () => homeScheduleResponse(HOME_ENTERED_SUMMARY))
+          : undefined;
+      focusTab();
+      expect(await screen.findByRole("region", { name: "Season 5" }, RELOAD_WAIT)).toBeTruthy();
+      await waitFor(() => expect(held.length).toBeGreaterThan(0), RELOAD_WAIT);
+      await act(async () => undefined);
+
+      // Season 4's match never links or reads under Season 5.
+      const yourMatch = screen.getByRole("article", { name: "Your match" });
+      expect(Array.from(yourMatch.querySelectorAll("a"), (anchor) => anchor.getAttribute("href"))).toEqual([]);
+      expect(within(yourMatch).getByText("Loading…")).toBeTruthy();
+      expect(requests.filter((request) => request.includes("/seasons/season-2/matches/"))).toEqual([]);
+
+      await act(async () => held.forEach((answer) => answer()));
+      expect(
+        await within(screen.getByRole("article", { name: "Your match" })).findByText("Waiting for Troi", undefined, RELOAD_WAIT)
+      ).toBeTruthy();
+    });
+
+    it("moves the top bar's Season link with Home's season after the return, without opening the menu", async () => {
+      const held: Array<() => void> = [];
+      const { answers } = mockSeasons();
+      const seasonLink = (name: string) =>
+        within(screen.getByRole("navigation", { name: "Primary destinations" })).queryByRole("link", { name });
+
+      renderHomeShell();
+      expect(await screen.findByRole("region", { name: "Season 4" })).toBeTruthy();
+      await waitFor(() => expect(seasonLink("Season: Season 4")).not.toBeNull());
+
+      answers.profile = () => holdAnswer(held, () => profileResponse({ currentSeason: SEASON_FIVE }));
+      focusTab();
+      await waitFor(() => expect(held).toHaveLength(1), RELOAD_WAIT);
+      // Both still agree while the reload is out.
+      expect(screen.getByRole("region", { name: "Season 4" })).toBeTruthy();
+      expect(seasonLink("Season: Season 4")).not.toBeNull();
+
+      await act(async () => held.forEach((answer) => answer()));
+      expect(await screen.findByRole("region", { name: "Season 5" }, RELOAD_WAIT)).toBeTruthy();
+      await waitFor(() => expect(seasonLink("Season: Season 5")?.getAttribute("href")).toBe("/seasons/season-2"));
+      expect(seasonLink("Season: Season 4")).toBeNull();
+    });
   });
 });
 

@@ -633,6 +633,9 @@ function DashboardContent({
   const [today, setToday] = useState(todayDateString);
   // The loads a return to the tab started in place (#943), each taken out by its own load.
   const quietLoadsRef = useRef(new Set<"playoff" | "schedule" | "standings">());
+  // Counts the match edits opened and the schedule changes saved here: a return's schedule read sent before one is
+  // older than the schedule shown, and is dropped (#943).
+  const scheduleChangesRef = useRef(0);
   // On return the schedule, standings and bracket load again too, so a dispute or result entered since shows (#943).
   // An open match edit stays as it is, with nothing loaded under it.
   useRefreshOnReturn(() => {
@@ -693,9 +696,10 @@ function DashboardContent({
     if (!isQuiet) {
       setIsScheduleLoading(true);
     }
+    const changes = scheduleChangesRef.current;
     void loadSeasonSchedule(currentSeasonId, "published")
       .then((response) => {
-        if (isMounted) {
+        if (isMounted && (!isQuiet || changes === scheduleChangesRef.current)) {
           setSchedule(response);
           if (!isQuiet) {
             const weeks = buildScheduleWeeks(response);
@@ -845,9 +849,11 @@ function DashboardContent({
   }
 
   const disputedMatches = findDisputedMatches();
+  // A return's reload bumps the schedule's key with the others, so who disputed reads again with it (#943).
   const disputeResults = useMatchResults(
     focusedSeason?.id ?? "",
-    (disputedMatches ?? []).map((match) => match.matchId)
+    (disputedMatches ?? []).map((match) => match.matchId),
+    scheduleReloadKey
   );
   const disputes: DisputedMatch[] | null =
     disputedMatches?.map((match) => ({ ...match, details: disputeDetails(disputeResults[match.matchId]) })) ?? null;
@@ -966,6 +972,7 @@ function DashboardContent({
 
   function startEditingMatch(match: ScheduleMatch) {
     const start = () => {
+      scheduleChangesRef.current += 1;
       setEditingMatchId(match.id);
       setEditForm(matchEditFormFromMatch(match));
       setScheduleError(null);
@@ -1092,6 +1099,7 @@ function DashboardContent({
     setIsSavingMatch(true);
     try {
       const updatedMatch = await setScheduleMainTable(seasonId, match.id, isMainTable);
+      scheduleChangesRef.current += 1;
       setSchedule((current) =>
         current
           ? {
@@ -1156,6 +1164,7 @@ function DashboardContent({
     setIsSavingMatch(true);
     try {
       const updatedMatch = await editPublishedMatch(seasonId, matchId, payload);
+      scheduleChangesRef.current += 1;
       setSchedule((current) =>
         current
           ? {
@@ -1357,8 +1366,9 @@ function DashboardContent({
   );
 }
 
-// Each match's result, loaded once while the match is listed; one that can't load is left out.
-function useMatchResults(seasonId: string, matchIds: string[]): Record<string, MatchResult> {
+// Each match's result, loaded while the match is listed and again each time reloadKey moves, as a reset result keeps
+// its match (#943); only the newest read lands. One that can't load is left out.
+function useMatchResults(seasonId: string, matchIds: string[], reloadKey: number): Record<string, MatchResult> {
   const [results, setResults] = useState<Record<string, MatchResult>>({});
   const idList = matchIds.join(",");
   useEffect(() => {
@@ -1376,7 +1386,7 @@ function useMatchResults(seasonId: string, matchIds: string[]): Record<string, M
     return () => {
       isMounted = false;
     };
-  }, [idList, seasonId]);
+  }, [idList, reloadKey, seasonId]);
   return results;
 }
 
