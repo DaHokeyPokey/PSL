@@ -35,6 +35,7 @@ import { NotificationItem } from "../../components/NotificationItem";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { ShortOnPhones } from "../../components/ShortOnPhones";
 import { UnreadBadge, unreadBadgeCount } from "../../components/UnreadBadge";
+import { useRefreshOnReturn } from "../../components/useRefreshOnReturn";
 import { useTimerAt } from "../../components/useTimerAt";
 import { useUnsavedChangesWarning } from "../../components/useUnsavedChangesWarning";
 import { useWeeklyAdd } from "../decks/useWeeklyAdd";
@@ -68,10 +69,12 @@ type UnreadLoad = { items: SeasonNotification[]; hasMore: boolean } | "error" | 
 export function HomePage() {
   const session = useAuthSession();
   const [seasonLoad, setSeasonLoad] = useState<SeasonLoad>({ status: "loading" });
-  // Bumped by Try again, so the profile loads again (#744).
-  const [profileLoadKey, setProfileLoadKey] = useState(0);
+  // Bumped by Try again (#744) and on each return to the tab (#943), so the profile and notifications load again. A
+  // return's reload shows no loading state: the page stays as it is until the answers are in, and only the newest lands.
+  const [loadKey, setLoadKey] = useState(0);
   const [play, setPlay] = useState<PlayLoad>("loading");
   const [notifications, setNotifications] = useState<UnreadLoad>(null);
+  useRefreshOnReturn(() => setLoadKey((key) => key + 1));
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -79,9 +82,6 @@ export function HomePage() {
     }
 
     let isMounted = true;
-    setSeasonLoad({ status: "loading" });
-    setPlay("loading");
-
     void loadProfile()
       .then(async (profile) => {
         if (!isMounted) {
@@ -110,14 +110,15 @@ export function HomePage() {
       })
       .catch(() => {
         if (isMounted) {
-          setSeasonLoad({ status: "error" });
+          // A failed reload on return keeps the season shown, and an open Weekly Add with its picks (#943).
+          setSeasonLoad((shown) => (shown.status === "loaded" ? shown : { status: "error" }));
         }
       });
 
     return () => {
       isMounted = false;
     };
-  }, [session.status, profileLoadKey]);
+  }, [session.status, loadKey]);
 
   useEffect(() => {
     if (session.status !== "authenticated") {
@@ -140,7 +141,7 @@ export function HomePage() {
     return () => {
       isMounted = false;
     };
-  }, [session.status]);
+  }, [session.status, loadKey]);
 
   const season = seasonLoad.status === "loaded" ? seasonLoad.season : null;
   // Only a player in the season has a record; an admin viewing a season they aren't in has none ("Admin access.").
@@ -253,7 +254,11 @@ export function HomePage() {
       ) : seasonLoad.status === "error" ? (
         <LoadError
           message="We couldn't load your season."
-          onRetry={() => setProfileLoadKey((key) => key + 1)}
+          onRetry={() => {
+            setSeasonLoad({ status: "loading" });
+            setPlay("loading");
+            setLoadKey((key) => key + 1);
+          }}
         />
       ) : (
         <SeasonBand

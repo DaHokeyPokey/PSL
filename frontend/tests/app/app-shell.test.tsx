@@ -6942,6 +6942,124 @@ describe("Home page (#742, #744)", () => {
     expect(profileLoads()).toBeGreaterThan(loadsBefore);
     expect(screen.queryByText("We couldn't load your season.")).toBeNull();
   });
+
+  // #943: Home loads again in place when the player comes back to the tab.
+  describe("back to the tab (#943)", () => {
+    // A reload after a return can take longer than Testing Library's 1 s default on a CI runner.
+    const RELOAD_WAIT = { timeout: 3_000 };
+    const UNREAD_URL = "/api/v1/seasons/notifications?status=unread&limit=25&offset=0";
+
+    function unreadResponse(count: number): Response {
+      return jsonResponse({
+        items: Array.from({ length: count }, (_, index) =>
+          homeNotification(index + 1, `Notice ${index + 1}`, "2026-12-15T15:00:00Z")
+        ),
+        pagination: { limit: 25, offset: 0, has_more: false }
+      });
+    }
+
+    // A player in no season whose unread notifications answer as the test says.
+    function mockUnread(answer: () => Response | Promise<Response>) {
+      const baseFetch = mockHome({ currentSeason: NO_SEASON });
+      const answers = { unread: answer };
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === UNREAD_URL ? answers.unread() : baseFetch(input, init)
+      );
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      return { answers, unreadLoads: () => fetchMock.mock.calls.filter(([input]) => String(input) === UNREAD_URL).length };
+    }
+
+    const profileTile = () =>
+      within(screen.getByRole("navigation", { name: "League destinations" })).getByRole("link", { name: /^Profile\b/ });
+
+    function showTab() {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+
+    function focusTab() {
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    }
+
+    it("shows the new unread count on the Profile tile after the return", async () => {
+      const { answers, unreadLoads } = mockUnread(() => unreadResponse(0));
+
+      renderHomeShell();
+      await screen.findByRole("navigation", { name: "League destinations" });
+      await waitFor(() => expect(unreadLoads()).toBe(1));
+      await act(async () => undefined);
+      expect(profileTile().textContent).not.toContain("unread");
+
+      answers.unread = () => unreadResponse(2);
+      focusTab();
+      showTab();
+
+      await waitFor(() => expect(profileTile().textContent).toContain("2 unread"), RELOAD_WAIT);
+
+      // Control: a fresh load shows the same answer.
+      cleanup();
+      renderHomeShell();
+      await screen.findByRole("navigation", { name: "League destinations" });
+      await waitFor(() => expect(profileTile().textContent).toContain("2 unread"));
+    });
+
+    it("shows only the newest unread count when an older reload answers last", async () => {
+      const { answers, unreadLoads } = mockUnread(() => unreadResponse(0));
+
+      renderHomeShell();
+      await screen.findByRole("navigation", { name: "League destinations" });
+      await waitFor(() => expect(unreadLoads()).toBe(1));
+
+      const held: Array<() => void> = [];
+      answers.unread = () => new Promise<Response>((resolve) => held.push(() => resolve(unreadResponse(1))));
+      focusTab();
+      await waitFor(() => expect(held).toHaveLength(1), RELOAD_WAIT);
+      answers.unread = () => unreadResponse(2);
+      focusTab();
+      await waitFor(() => expect(profileTile().textContent).toContain("2 unread"), RELOAD_WAIT);
+
+      await act(async () => held.forEach((answer) => answer()));
+      expect(profileTile().textContent).toContain("2 unread");
+    });
+
+    it("keeps the season band while the profile loads again, then shows the new standing", async () => {
+      const held: Array<() => void> = [];
+      const answers = {
+        profile: () => profileResponse({ currentSeason: HOME_PLAYER_SEASON })
+      } as { profile: () => Response | Promise<Response> };
+      mockHome({ currentSeason: HOME_PLAYER_SEASON, pinToday: true, profile: () => answers.profile() });
+
+      renderHomeShell();
+      const band = await screen.findByRole("region", { name: "Season 4" });
+      expect(await within(band).findByText("Regular season · Week 3 of 9 · Sun, Dec 13 – Sat, Dec 19")).toBeTruthy();
+      const standing = () =>
+        within(screen.getByRole("region", { name: "Your week" })).getByRole("article", { name: "Standing" });
+      expect(within(standing()).getByText("3rd")).toBeTruthy();
+
+      answers.profile = () =>
+        new Promise<Response>((resolve) =>
+          held.push(() =>
+            resolve(profileResponse({ currentSeason: { ...HOME_PLAYER_SEASON, current_standing: "2nd of 9" } }))
+          )
+        );
+      focusTab();
+      showTab();
+      await waitFor(() => expect(held.length).toBeGreaterThan(0), RELOAD_WAIT);
+
+      // The page stays as it was while the reload is out: no loading lines in place of the band.
+      expect(screen.queryByText("Loading your season…")).toBeNull();
+      expect(screen.getByRole("region", { name: "Season 4" })).toBe(band);
+      expect(within(band).getByText("Regular season · Week 3 of 9 · Sun, Dec 13 – Sat, Dec 19")).toBeTruthy();
+
+      await act(async () => held.forEach((answer) => answer()));
+      await waitFor(() => expect(within(standing()).getByText("2nd")).toBeTruthy(), RELOAD_WAIT);
+      expect(screen.getByRole("region", { name: "Season 4" })).toBe(band);
+    });
+  });
 });
 
 // #791: Home as its approved mockup, frames 1 to 4, 1:1 (D-215, D-216).

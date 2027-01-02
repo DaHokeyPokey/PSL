@@ -1,7 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { leaveTab, loginAs, returnToTab, users } from "./helpers";
-import { knownFailure } from "./knownFailure";
 
 // A page left open while the league moves on shows the news when the player comes back (#942, #943). While the tab is
 // away, the server's real answers are patched in the page only, in the fields each issue names (AID-990): nothing is
@@ -101,20 +100,7 @@ test("Home shows the new unread notifications after the return (#943)", async ({
     }
   );
   await returnAndSee(page, sessionCheck);
-  await knownFailure(
-    "#943",
-    /^#943: Home's Profile tile shows the new unread count/,
-    async () => {
-      await expect(profileTile, "#943: Home's Profile tile shows the new unread count after the return").toContainText(
-        "2 unread"
-      );
-    },
-    // Today the tile stays as it was, with no unread count; a missing tile or any other count fails.
-    async () => {
-      await expect(profileTile, "Home's Profile tile still shows").toBeVisible();
-      await expect(profileTile, "Home's Profile tile still shows no unread count").not.toContainText("unread");
-    }
-  );
+  await expect(profileTile, "Home's Profile tile shows the new unread count after the return").toContainText("2 unread");
 
   // Control: a fresh load shows the patched count, so the answer above is one Home reads.
   await page.reload();
@@ -137,24 +123,12 @@ test("the season workspace asks for its Weekly Add again after the return (#943)
   expect(loadedRequests, "the workspace's own Weekly Add load").toBeGreaterThan(0);
   const weeklyAdd = page.locator(".psl-season-vault-weekly-add");
   await expect(weeklyAdd, "the workspace's Weekly Add").toBeVisible();
-  const weeklyAddState = (await weeklyAdd.textContent()) ?? "";
 
   await leaveTab(page);
   await returnAndSee(page, sessionCheck);
-  await knownFailure(
-    "#943",
-    /^#943: the season workspace asks for its Weekly Add again/,
-    async () => {
-      await expect
-        .poll(() => weeklyAddRequests, { message: "#943: the season workspace asks for its Weekly Add again after the return" })
-        .toBeGreaterThan(loadedRequests);
-    },
-    // Today the workspace keeps the Weekly Add it loaded; a missing, hidden or any other one fails.
-    async () => {
-      await expect(weeklyAdd, "the workspace still shows its Weekly Add from before the return").toBeVisible();
-      await expect(weeklyAdd, "the workspace still shows its Weekly Add from before the return").toHaveText(weeklyAddState);
-    }
-  );
+  await expect
+    .poll(() => weeklyAddRequests, { message: "the season workspace asks for its Weekly Add again after the return" })
+    .toBeGreaterThan(loadedRequests);
 });
 
 test("the Commissioner dashboard lists a dispute made while the tab was away (#943)", async ({ page }) => {
@@ -201,15 +175,7 @@ test("the Commissioner dashboard lists a dispute made while the tab was away (#9
     }
   );
   await returnAndSee(page, sessionCheck);
-  await knownFailure(
-    "#943",
-    /^#943: the Commissioner dashboard lists the dispute/,
-    async () => {
-      await expect(disputes, "#943: the Commissioner dashboard lists the dispute after the return").toHaveText("Disputes · 1");
-    },
-    // Today the count stays as it was; a missing button or any other count fails.
-    () => expect(disputes, "the Commissioner dashboard still shows no dispute").toHaveText("Disputes · 0")
-  );
+  await expect(disputes, "the Commissioner dashboard lists the dispute after the return").toHaveText("Disputes · 1");
 
   // Control: a fresh load shows the patched dispute, so the answer above is one the dashboard reads.
   await page.reload();
