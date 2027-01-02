@@ -787,6 +787,7 @@ export function useWeeklyAdd(
     dialogs,
     // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
     isDirty: isWeeklyAddOpen && picksDiffer,
+    isOpen: isWeeklyAddOpen,
     isSeasonArchived,
     refresh,
     poolReloadKey,
