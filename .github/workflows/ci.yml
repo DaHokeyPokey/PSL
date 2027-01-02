@@ -1,6 +1,6 @@
 name: CI
 
-# Tests only: no run here builds, starts or publishes an image. image.yml does that, on request.
+# Tests only: no run here builds, starts or publishes an image. image.yml does that (D-314).
 on:
   workflow_dispatch:
   push:

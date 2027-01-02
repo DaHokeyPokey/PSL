@@ -1,8 +1,15 @@
 name: Container image
 
-# Started only on request: gh workflow run image.yml --ref nightly (or main).
+# D-314: :nightly at 05:00 UTC when nightly has new commits, :latest on every merge into main.
+# For a rebuild: gh workflow run image.yml --ref nightly (or main).
 on:
   workflow_dispatch:
+  # 05:00 UTC is midnight in New York in winter. A scheduled run uses the default branch, nightly.
+  schedule:
+    - cron: "0 5 * * *"
+  push:
+    branches:
+      - main
 
 env:
   IMAGE_NAME: ghcr.io/dahokeypokey/psl
@@ -13,6 +20,8 @@ jobs:
     if: github.repository == 'DaHokeyPokey/PSL'
     runs-on: ubuntu-latest
     permissions: {}
+    outputs:
+      build: ${{ steps.changed.outputs.build }}
 
     steps:
       - name: Refuse any branch but nightly and main
@@ -23,8 +32,30 @@ jobs:
             *) echo "::error::Start this run on nightly or main."; exit 1 ;;
           esac
 
+      - name: Skip a scheduled run when nightly is unchanged
+        id: changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          build=true
+          # Only the schedule skips (AID-1033): a manual run and a merge into main always build.
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$GITHUB_REF" = refs/heads/nightly ]; then
+            # The public registry answers without a token. No image or an unreadable label builds.
+            built_from=$(docker buildx imagetools inspect "${IMAGE_NAME}:nightly" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}') || {
+              built_from=""
+              echo "::notice::The current :nightly image's revision could not be read; building."
+            }
+            if [ "$built_from" = "$GITHUB_SHA" ]; then
+              build=false
+              echo "::notice::nightly is unchanged since the current :nightly image; nothing to build."
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   validation:
     needs: ref
+    # An unchanged nightly skips the suite, and with it every later job; the run ends green.
+    if: needs.ref.outputs.build != 'false'
     permissions:
       contents: read
     uses: ./.github/workflows/ci-validation.yml

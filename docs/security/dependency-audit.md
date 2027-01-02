@@ -43,7 +43,7 @@ Findings already fixed by upgrades are recorded in [project history](../history/
 
 ## CI policy
 
-The shared suite `.github/workflows/ci-validation.yml`, which push CI (`ci.yml`), pull request CI (`ci-pr.yml`) and the manual image run (`image.yml`) call, runs dependency checks before normal tests:
+The shared suite `.github/workflows/ci-validation.yml`, which push CI (`ci.yml`), pull request CI (`ci-pr.yml`) and the image run (`image.yml`) call, runs dependency checks before normal tests:
 
 1. Backend exports the locked development dependency set and invokes `scripts/check_dependency_audit.py --requirements-file ...`. The wrapper runs `pip-audit --strict`, fails closed on unusable output, and gates every Python finding unless a valid matching Python exception exists.
 2. Frontend installs with `npm ci` and runs `npm run security:audit`, which gates unapproved high and critical findings while keeping low and moderate findings informational.

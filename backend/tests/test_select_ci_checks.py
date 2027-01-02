@@ -108,7 +108,7 @@ def select(
             id="integration-tests",
         ),
         pytest.param({"frontend/e2e/login.spec.ts": "x\n"}, "e2e", {"e2e": "true"}, id="e2e-spec"),
-        # Plain E2E skips this spec; only the manual image run (image.yml) gives it a server.
+        # Plain E2E skips this spec; only the image run (image.yml) gives it a server.
         pytest.param(
             {"frontend/e2e/production-csp.spec.ts": "x\n"},
             "production-browser",
@@ -150,7 +150,7 @@ def test_one_known_area_runs_the_baseline_and_only_its_checks(
 def test_selector_emits_no_docker_flag_and_names_no_docker_check(
     repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], checks: str
 ) -> None:
-    # Push CI builds no image (D-276): only the manual image run has the Docker checks.
+    # Push CI (ci.yml) builds no image: only the image run (image.yml) has the Docker checks.
     repo.commit(files)
 
     outputs, summary = select(tmp_path, monkeypatch)

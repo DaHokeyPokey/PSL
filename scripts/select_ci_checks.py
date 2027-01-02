@@ -28,7 +28,7 @@ _AREAS = (
     ("README.md", "docs", ()),
     ("docs/*.md", "docs", ()),
     ("backend/tests/integration/test_*.py", "postgres", ("postgres",)),
-    # Plain E2E skips this spec; only the manual image run (image.yml) gives it a server.
+    # Plain E2E skips this spec; only the image run (image.yml) gives it a server.
     ("frontend/e2e/production-csp.spec.ts", "production-browser", ()),
     ("frontend/e2e/*.spec.ts", "e2e", ("e2e",)),
     ("frontend/src/features/*/*.css", "feature", ("e2e",)),
