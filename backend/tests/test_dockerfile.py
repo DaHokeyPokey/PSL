@@ -545,10 +545,16 @@ def test_ci_docs_name_the_image_run_schedule_and_no_removed_job() -> None:
             # Any push to main starts the image run, not only a merge.
             "every merge into `main`",
             "No other push",
+            # D-317: the channel ruleset requires the checks, so nobody verifies a push run by hand.
+            "push run for the exact head commit",
+            "check the push run",
+            "not proof that the push passed",
         ):
             assert removed not in text, (name, removed)
     for name in ("README.md", "docs/software/README.md"):
         for expected in (
+            "only when all five `validation / <job>` checks pass on its head commit",
+            "A job CI skips counts as passed, and an admin can still bypass the rule.",
             "`:nightly` every day at 05:00 UTC",
             "when `nightly` has new commits",
             "`:latest` on every push to `main`, merges included",
@@ -683,6 +689,34 @@ def test_ci_deduplicates_trusted_feature_pull_requests() -> None:
     assert "base_ref" not in _without_comment_lines(pull_request_workflow)
     assert "uses: ./.github/workflows/ci-validation.yml" in trusted
     assert pull_request_workflow.count("uses: ./.github/workflows/ci-validation.yml") == 3
+
+
+def test_every_pull_request_reports_the_checks_the_channel_rule_requires() -> None:
+    # The channel-branch ruleset requires `validation / <job>` for each suite job (D-317). Push CI
+    # covers feature PRs and PR CI covers the rest, so every caller must report that name.
+    validation = _without_comment_lines(_workflow_text("ci-validation.yml"))
+    assert _workflow_jobs(validation) == {
+        "backend",
+        "backend-postgres-integration",
+        "frontend",
+        "e2e",
+        "k6-smoke",
+    }
+    callers = []
+    for name in ("ci.yml", "ci-pr.yml"):
+        workflow = _workflow_text(name)
+        for job_id in sorted(_workflow_jobs(workflow)):
+            job = _workflow_job(workflow, job_id)
+            if "uses: ./.github/workflows/ci-validation.yml" not in job:
+                continue
+            display = re.search(r"^    name: (.+)$", job, re.MULTILINE)
+            callers.append((name, job_id, display.group(1) if display else job_id))
+    assert callers == [
+        ("ci.yml", "validation", "validation"),
+        ("ci-pr.yml", "dependabot-validation", "validation"),
+        ("ci-pr.yml", "fork-validation", "validation"),
+        ("ci-pr.yml", "trusted-validation", "validation"),
+    ]
 
 
 @pytest.mark.parametrize(

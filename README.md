@@ -198,7 +198,7 @@ Target feature pull requests at `nightly`, the default branch. Promote reviewed 
 - Full validation adds PostgreSQL integration, Playwright E2E and k6 smoke. Only narrowly scoped feature pushes can skip selected checks.
 - `ci.yml` calls the shared suite in `ci-validation.yml`, so its checks show as `validation / backend`, `validation / frontend` and so on.
 
-Pull requests never publish. For a same-repository `feature/**` pull request into `nightly`, verify the push run for the exact head commit. All other pull requests get [full read-only validation](docs/software/README.md#ci-reproducibility-and-maintenance).
+Pull requests never publish. A pull request can merge into `nightly` or `main` only when all five `validation / <job>` checks pass on its head commit: `backend`, `backend-postgres-integration`, `frontend`, `e2e` and `k6-smoke`. A job CI skips counts as passed, and an admin can still bypass the rule. A same-repository `feature/**` pull request into `nightly` gets the checks from its push run; all other pull requests get them from [full read-only validation](docs/software/README.md#ci-reproducibility-and-maintenance), under the same `validation` name.
 
 </details>
 
