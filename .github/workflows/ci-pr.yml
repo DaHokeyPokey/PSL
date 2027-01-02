@@ -14,7 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The channel-branch ruleset requires checks named `validation / <job>` (D-317).
   fork-validation:
+    name: validation
     if: >-
       github.event.pull_request.head.repo.full_name != github.repository
     permissions:
@@ -23,6 +25,7 @@ jobs:
     uses: ./.github/workflows/ci-validation.yml
 
   dependabot-validation:
+    name: validation
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'dependabot/')
@@ -55,6 +58,7 @@ jobs:
           echo "push-covered=$covered" >> "$GITHUB_OUTPUT"
 
   trusted-validation:
+    name: validation
     needs: route
     # Only an exact same-repo feature/** -> nightly match skips; a failed route runs full validation.
     if: >-
