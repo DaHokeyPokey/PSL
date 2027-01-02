@@ -184,39 +184,12 @@ function SeasonPageContent() {
     // Week ids are `round-N`, so they would carry over to the next season.
     setWeekId("");
 
-    void loadSeason(seasonId)
-      .then(async (season) => {
-        if (!isMounted) {
-          return;
-        }
-
-        if (isUpcomingScheduledSeason(season)) {
-          const schedule = await loadOptionalDraftSchedule(seasonId);
-          if (isMounted) {
-            setData({
-              bracket: null,
-              schedule,
-              season,
-              standings: []
-            });
-          }
-          return;
-        }
-
-        const [standings, schedule, bracket] = await Promise.all([
-          loadSeasonStandings(seasonId),
-          loadOptionalSchedule(seasonId),
-          loadOptionalPlayoffBracket(seasonId)
-        ]);
+    void loadSeasonPageData(seasonId)
+      .then((loaded) => {
         if (isMounted) {
           // The page can stay open past midnight: each season's weeks are read against today's date.
           setToday(todayDateString());
-          setData({
-            bracket,
-            schedule,
-            season,
-            standings
-          });
+          setData(loaded);
         }
       })
       .catch((caught) => {
@@ -337,18 +310,66 @@ function SeasonPageContent() {
     // A focus refresh's new standings load the week's again.
   }, [data?.standings, pastWeekRound, pastWeekSeasonId]);
 
+  // Key the refresh on the loaded season, not the route: after a season switch the
+  // old roster is still in `data` for one render.
+  const poolSeasonId = data?.season.id;
   useEffect(() => {
-    if (!seasonId || !isUpcomingPage) {
+    if (!poolSeasonId) {
       return;
     }
 
     let isMounted = true;
-    const refreshSchedule = () => {
-      void loadOptionalDraftSchedule(seasonId)
+    let latestRefresh = 0;
+    // Set while the latest full refresh is out: a draft poll then would make it look old and drop its answer.
+    let isRefreshing = false;
+    // Whether the next missing draft reloads the season (see refreshDraft).
+    let reloadsOnMissingDraft = true;
+    // On return the season reloads with the rest, so a season that started or moved on since shows its new stage
+    // (#942); so do a Weekly Add saved in another tab, a result confirmed since and a week started since (#514).
+    // The pools reload after the standings, so only once.
+    const refresh = async () => {
+      const thisRefresh = ++latestRefresh;
+      isRefreshing = true;
+      // Keep the last loaded page when it cannot load; the next focus tries again.
+      const reloaded = await loadSeasonPageData(poolSeasonId).catch(() => null);
+      // Only the latest refresh lands, so an older one that answers last cannot undo a newer one.
+      if (!isMounted || thisRefresh !== latestRefresh) {
+        return;
+      }
+      isRefreshing = false;
+      // A draft shown, or a reload that failed, lets the next missing draft reload the season again.
+      if (!reloaded || reloaded.schedule !== null) {
+        reloadsOnMissingDraft = true;
+      }
+      if (reloaded) {
+        setData((current) => (current?.season.id === poolSeasonId ? reloaded : current));
+      }
+      setToday(todayDateString());
+      setPoolRefreshKey((key) => key + 1);
+    };
+    const refreshOnFocus = () => void refresh();
+    window.addEventListener("focus", refreshOnFocus);
+
+    // The upcoming page reads its draft schedule every few seconds too, though not in a hidden tab: the focus
+    // refresh reads it on return (#942).
+    const refreshDraft = () => {
+      if (document.visibilityState === "hidden" || isRefreshing) {
+        return;
+      }
+      const thisRefresh = ++latestRefresh;
+      void loadOptionalDraftSchedule(poolSeasonId)
         .then((schedule) => {
-          if (!isMounted) {
+          if (!isMounted || thisRefresh !== latestRefresh) {
             return;
           }
+          // The draft goes when the schedule is published, as at the start. A tab left open over it hears no focus,
+          // so the season reloads, once until a draft shows again or that reload fails.
+          if (schedule === null && reloadsOnMissingDraft) {
+            reloadsOnMissingDraft = false;
+            void refresh();
+            return;
+          }
+          reloadsOnMissingDraft = schedule !== null;
           setData((current) =>
             current && isUpcomingScheduledSeason(current.season)
               ? {
@@ -361,52 +382,11 @@ function SeasonPageContent() {
         // Keep the last loaded schedule; the next refresh tries again.
         .catch(() => undefined);
     };
-
-    const intervalId = window.setInterval(refreshSchedule, UPCOMING_SCHEDULE_REFRESH_MS);
-    window.addEventListener("focus", refreshSchedule);
+    const intervalId = isUpcomingPage ? window.setInterval(refreshDraft, UPCOMING_SCHEDULE_REFRESH_MS) : undefined;
 
     return () => {
       isMounted = false;
       window.clearInterval(intervalId);
-      window.removeEventListener("focus", refreshSchedule);
-    };
-  }, [isUpcomingPage, seasonId]);
-
-  // Key pools on the loaded season, not the route: after a season switch the
-  // old roster is still in `data` for one render.
-  const poolSeasonId = data?.season.id;
-  useEffect(() => {
-    if (!poolSeasonId || isUpcomingPage) {
-      return;
-    }
-
-    let isMounted = true;
-    let latestRefresh = 0;
-    // Like the schedule's refresh: a Weekly Add saved in another tab, a result confirmed since and a week
-    // started since all show on return (#514). The pools reload after the standings, so only once.
-    const refresh = async () => {
-      const thisRefresh = ++latestRefresh;
-      // Keep the last loaded standings and schedule when they cannot load; the next focus tries again.
-      const reloaded = await Promise.all([
-        loadSeasonStandings(poolSeasonId),
-        loadOptionalSchedule(poolSeasonId)
-      ]).catch(() => null);
-      // Only the latest refresh lands, so an older one that answers last cannot undo a newer one.
-      if (!isMounted || thisRefresh !== latestRefresh) {
-        return;
-      }
-      if (reloaded) {
-        const [standings, schedule] = reloaded;
-        setData((current) => (current?.season.id === poolSeasonId ? { ...current, schedule, standings } : current));
-      }
-      setToday(todayDateString());
-      setPoolRefreshKey((key) => key + 1);
-    };
-    const refreshOnFocus = () => void refresh();
-    window.addEventListener("focus", refreshOnFocus);
-
-    return () => {
-      isMounted = false;
       window.removeEventListener("focus", refreshOnFocus);
     };
   }, [isUpcomingPage, poolSeasonId]);
@@ -816,6 +796,9 @@ function YourWeek({
   standings: StandingRow[];
 }) {
   const [deckCount, setDeckCount] = useState<number | null>(null);
+  // A Weekly Add open as the season ends stays, locked, until the player closes it, so their unsaved picks don't vanish
+  // (#942); a finished season's page opens none.
+  const [isWeeklyAddOpen, setIsWeeklyAddOpen] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -850,9 +833,10 @@ function YourWeek({
           standings={standings}
         />
       ) : null}
-      {stage === "regular" || stage === "playoffs" ? (
+      {stage === "regular" || stage === "playoffs" || (stage === "finished" && isWeeklyAddOpen) ? (
         <WeeklyAddCard
           currentWeekNumber={stage === "regular" ? (currentWeek?.roundNumber ?? null) : null}
+          onOpenChange={setIsWeeklyAddOpen}
           onPoolsChanged={onPoolsChanged}
           season={season}
         />
@@ -969,18 +953,22 @@ function YourMatchCard({
 // The Weekly Add this page never had (#704): the week's allowance, when it closes, and its button.
 function WeeklyAddCard({
   currentWeekNumber,
+  onOpenChange,
   onPoolsChanged,
   season
 }: {
   // The regular season's current week, null in another stage.
   currentWeekNumber: number | null;
+  onOpenChange: (isOpen: boolean) => void;
   onPoolsChanged: () => void;
   season: SeasonDetail;
 }) {
-  const weeklyAdd = useWeeklyAdd(season.id, season.name);
+  // A Weekly Add kept open as the season ends locks with it, even when its own read fails (#942).
+  const weeklyAdd = useWeeklyAdd(season.id, season.name, undefined, seasonStage(season) === "finished");
   // Closing or leaving the page with unsaved picks asks first (#361).
   const leaveWarning = useUnsavedChangesWarning(weeklyAdd.isDirty, "this Weekly Add");
-  const { allowance, poolReloadKey } = weeklyAdd;
+  const { allowance, isOpen, poolReloadKey } = weeklyAdd;
+  useEffect(() => onOpenChange(isOpen), [isOpen, onOpenChange]);
 
   // A result entered elsewhere can open or lock a week, with no Weekly Add news (#704): coming back loads it again.
   const refreshRef = useRef(weeklyAdd.refresh);
@@ -1894,6 +1882,20 @@ async function loadOptionalPlayoffBracket(seasonId: string): Promise<PlayoffBrac
     }
     throw caught;
   }
+}
+
+// The season, then what its stage's page shows: the upcoming page only its draft schedule.
+async function loadSeasonPageData(seasonId: string): Promise<SeasonPageData> {
+  const season = await loadSeason(seasonId);
+  if (isUpcomingScheduledSeason(season)) {
+    return { bracket: null, schedule: await loadOptionalDraftSchedule(seasonId), season, standings: [] };
+  }
+  const [standings, schedule, bracket] = await Promise.all([
+    loadSeasonStandings(seasonId),
+    loadOptionalSchedule(seasonId),
+    loadOptionalPlayoffBracket(seasonId)
+  ]);
+  return { bracket, schedule, season, standings };
 }
 
 function buildMatchWeeks(schedule: SeasonSchedule | null): MatchWeekView[] {

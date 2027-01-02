@@ -49,7 +49,9 @@ export function useWeeklyAdd(
   seasonId: string | undefined,
   initialSeasonName: string | null,
   // Set in the Weekly Add's own window (#475): always open, on the opener's week when it sent one.
-  inWindow?: { week: number | null }
+  inWindow?: { week: number | null },
+  // Set by a page that read the season as over (#942): every week is locked at once, without waiting for the allowance.
+  seasonEnded = false
 ) {
   const windowWeek = inWindow?.week ?? null;
   const [seasonName, setSeasonName] = useState<string | null>(initialSeasonName);
@@ -327,19 +329,26 @@ export function useWeeklyAdd(
   // Any week opens Weekly Add: an open one to add to, a locked one to see read-only (#527).
   // Catch-up always opens it: the week picker inside may reach a past week that still has cards.
   const canOpenWeeklyAdd = catchUpLastWeek !== null || openWeeks.length > 0 || lockedWeeks.length > 0;
-  const openWeek = openWeeks.find((week) => week.weekNumber === allowance?.weekNumber) ?? null;
+  const openWeek = seasonEnded ? null : (openWeeks.find((week) => week.weekNumber === allowance?.weekNumber) ?? null);
   // A locked week shows what was added, and takes no changes (#527).
-  const isLockedWeek = lockedWeeks.some((week) => week.weekNumber === currentWeekNumber);
-  const isOpenWeek = openWeeks.some((week) => week.weekNumber === currentWeekNumber);
+  const isLockedWeek = seasonEnded || lockedWeeks.some((week) => week.weekNumber === currentWeekNumber);
+  const isOpenWeek = !seasonEnded && openWeeks.some((week) => week.weekNumber === currentWeekNumber);
   // Neither: a withdrawn result took the week away while it was shown. It stays listed, so its picks keep their name.
   const isClosedWeek = weeklySubmission !== null && !isOpenWeek && !isLockedWeek;
+  // In neither list, as a withdrawn result or, at the season's end, a cancelled match leaves it (#942): the Week list
+  // keeps it once, so the select stays on it.
+  const isUnlistedWeek =
+    weeklySubmission !== null &&
+    ![...openWeeks, ...lockedWeeks].some((week) => week.weekNumber === currentWeekNumber);
   const listedWeeks = [
     ...openWeeks.map(({ closesWith, weekNumber }) => ({
-      note: weekDates(weekNumber, seasonStartDate) + (closesWith === "commissioner" ? " (reopened)" : ""),
+      note: seasonEnded
+        ? " (locked)"
+        : weekDates(weekNumber, seasonStartDate) + (closesWith === "commissioner" ? " (reopened)" : ""),
       weekNumber
     })),
     ...lockedWeeks.map(({ weekNumber }) => ({ note: " (locked)", weekNumber })),
-    ...(isClosedWeek ? [{ note: " (not open)", weekNumber: currentWeekNumber }] : [])
+    ...(isUnlistedWeek ? [{ note: seasonEnded ? " (locked)" : " (not open)", weekNumber: currentWeekNumber }] : [])
   ].sort((first, second) => first.weekNumber - second.weekNumber);
   // The league's start date is a New York day, like the sandbox clock's today.
   const initialPoolOpensOn = seasonStartDate !== null && todayDateString() < seasonStartDate ? seasonStartDate : null;
@@ -637,7 +646,7 @@ export function useWeeklyAdd(
       {isLockedWeek ? (
         <span className="psl-badge is-locked">
           <Lock aria-hidden="true" className="psl-vault-icon" size={16} />
-          {lockText(currentWeekNumber, hasSeasonEnded)}
+          {lockText(currentWeekNumber, seasonEnded || hasSeasonEnded)}
         </span>
       ) : null}
       {allowance && isLockedWeek ? (
@@ -787,6 +796,7 @@ export function useWeeklyAdd(
     dialogs,
     // An open Weekly Add whose picks differ from the saved ones warns before leaving (#361).
     isDirty: isWeeklyAddOpen && picksDiffer,
+    isOpen: isWeeklyAddOpen,
     isSeasonArchived,
     refresh,
     poolReloadKey,

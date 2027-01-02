@@ -40,7 +40,6 @@ test("the Season page shows the playoffs once the season moved on while the tab 
   // The seeded season is in its regular season; the chip names the week, which moves with the date.
   const stage = page.getByRole("region", { name: activeSeasonName }).locator(".psl-season-stage");
   await expect(stage).toHaveText(/^Regular season/);
-  const regularSeason = (await stage.textContent()) ?? "";
 
   await leaveTab(page);
   await page.route(
@@ -51,20 +50,11 @@ test("the Season page shows the playoffs once the season moved on while the tab 
       await route.fulfill({ response, json: { ...body, season: { ...body.season, lifecycle_phase: "playoffs" } } });
     }
   );
-  // The page's own return refresh (#514) reloads the standings.
+  // The page's own return refresh (#514) reloads the season and the standings (#942).
   await returnAndSee(page, (url) => url.pathname === `${seasonApi}/standings`);
-  await knownFailure(
-    "#942",
-    /^#942: the Season page shows the playoffs after the return/,
-    async () => {
-      await expect(stage, "#942: the Season page shows the playoffs after the return").toHaveText("Playoffs");
-    },
-    // Today the stage stays as it was; a missing, hidden or any other stage fails (toHaveText alone takes a hidden one).
-    async () => {
-      await expect(stage, "the Season page still shows its stage from before the return").toBeVisible();
-      await expect(stage, "the Season page still shows its stage from before the return").toHaveText(regularSeason);
-    }
-  );
+  // toHaveText alone takes a hidden stage.
+  await expect(stage, "the Season page shows the playoffs after the return").toBeVisible();
+  await expect(stage, "the Season page shows the playoffs after the return").toHaveText("Playoffs");
 
   // Control: a fresh load shows the patched stage, so the answer above is one the page reads.
   await page.reload();
