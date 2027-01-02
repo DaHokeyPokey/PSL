@@ -37,6 +37,8 @@ _AUTH_RATE_LIMIT_SCOPES = {
 _LOGIN_IDENTIFIER_RATE_LIMIT_SCOPE = "auth.login_identifier"
 LOGIN_IDENTIFIER_RATE_LIMIT_MAX_ATTEMPTS = 10
 _LOGIN_IDENTIFIER_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
+# Password-change tries per account from any address (#903), right or wrong, with the same budget.
+_PASSWORD_CHANGE_USER_RATE_LIMIT_SCOPE = "auth.password_change_user"
 # Reset requests per email address from any address (#536): 3 per 15 minutes; fixed in code.
 # No daily cap (#631, D-188): anyone who knows the email could spend it and block the reset.
 _PASSWORD_RESET_EMAIL_RATE_LIMIT_SCOPE = "auth.password_reset_email"
@@ -111,6 +113,9 @@ class AuthRateLimiter(Protocol):
     async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
         ...
 
+    async def enforce_password_change(self, user_id: uuid.UUID, *, settings: Settings) -> None:
+        ...
+
     async def allow_password_reset_email(self, email: str, *, settings: Settings) -> bool:
         ...
 
@@ -128,6 +133,16 @@ class PostgresAuthRateLimiter:
             rate_limit_client_key(
                 nonce,
                 purpose=f"{_TRUSTED_BROWSER_RATE_LIMIT_SCOPE}-rate-limit-nonce",
+                settings=settings,
+            ),
+        )
+
+    async def enforce_password_change(self, user_id: uuid.UUID, *, settings: Settings) -> None:
+        await _spend_sign_in_attempt(
+            _PASSWORD_CHANGE_USER_RATE_LIMIT_SCOPE,
+            rate_limit_client_key(
+                str(user_id),
+                purpose=f"{_PASSWORD_CHANGE_USER_RATE_LIMIT_SCOPE}-rate-limit-user",
                 settings=settings,
             ),
         )
@@ -353,6 +368,23 @@ async def enforce_login_identifier_rate_limit(
             await limiter.enforce_login_identifier(identifier, settings=settings)
         else:
             await limiter.enforce_trusted_browser_login(nonce, settings=settings)
+    except AuthRateLimiterUnavailableError as exc:
+        raise _auth_rate_limiter_unavailable_error() from exc
+
+
+async def enforce_password_change_rate_limit(
+    user_id: uuid.UUID,
+    *,
+    db: AsyncSession,
+    settings: Settings,
+    limiter: AuthRateLimiter,
+) -> None:
+    """The password-change route's second limit (#903): call it before the current password
+    is checked, so a stolen session can't keep guessing it from new addresses."""
+    # End auth's read transaction first, so a request never holds two pool connections.
+    await db.commit()
+    try:
+        await limiter.enforce_password_change(user_id, settings=settings)
     except AuthRateLimiterUnavailableError as exc:
         raise _auth_rate_limiter_unavailable_error() from exc
 

@@ -128,6 +128,9 @@ class FakeAuthRateLimiter:
     async def enforce_trusted_browser_login(self, nonce: str, *, settings: Settings) -> None:
         return None
 
+    async def enforce_password_change(self, user_id: uuid.UUID, *, settings: Settings) -> None:
+        return None
+
     async def allow_password_reset_email(self, email: str, *, settings: Settings) -> bool:
         return True
 
@@ -640,9 +643,12 @@ def test_password_reset_confirm_submits_token_without_returning_it(
     fake_db = FakeDb()
     seen: dict[str, object] = {}
 
-    async def fake_reset_password_with_token(*args: object, **kwargs: object) -> None:
+    async def fake_reset_password_with_token(
+        *args: object, **kwargs: object
+    ) -> tuple[uuid.UUID, str]:
         assert args == (fake_db,)
         seen.update(kwargs)
+        return uuid.uuid4(), "$argon2id$new-hash"
 
     monkeypatch.setattr(auth_services, "reset_password_with_token", fake_reset_password_with_token)
     app.dependency_overrides[get_db_session] = lambda: fake_db
@@ -668,9 +674,10 @@ def test_password_change_requires_current_password_for_verified_user(
     context = AuthenticatedSessionContext(user=user, global_roles=(GlobalRole.ADMIN,))
     seen: dict[str, object] = {}
 
-    async def fake_change_password(*args: object, **kwargs: object) -> None:
+    async def fake_change_password(*args: object, **kwargs: object) -> str:
         assert args == (fake_db,)
         seen.update(kwargs)
+        return "$argon2id$new-hash"
 
     monkeypatch.setattr(auth_services, "change_password", fake_change_password)
     app.dependency_overrides[get_db_session] = lambda: fake_db
@@ -1017,6 +1024,105 @@ def test_login_identifier_limiter_failure_fails_closed(
         }
     }
     assert calls == []
+
+
+def _count_password_change_calls(
+    monkeypatch: pytest.MonkeyPatch, *, succeed: bool = False
+) -> tuple[User, list[str]]:
+    """Signs `player` in and fakes the service: the current passwords it was asked to check."""
+    player = make_user()
+    checked: list[str] = []
+
+    async def fake_change_password(*args: object, **kwargs: object) -> str:
+        checked.append(str(kwargs["current_password"]))
+        if not succeed:
+            raise InvalidCredentialsError()
+        return "$argon2id$new-hash"
+
+    monkeypatch.setattr(auth_services, "change_password", fake_change_password)
+    app.dependency_overrides[require_verified_user] = lambda: AuthenticatedSessionContext(
+        user=player, global_roles=()
+    )
+    return player, checked
+
+
+def _change_password_from(address: str) -> Any:
+    client = TestClient(app, client=(address, 50000))
+    return client.post(
+        "/api/v1/auth/password-change",
+        json={"current_password": "guess-Passw0rd!", "new_password": "new-Passw0rd!"},
+    )
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        lambda attempt: _change_password_from(f"203.0.113.{attempt}"),
+        lambda attempt: _change_password_from("198.51.100.20"),
+        lambda attempt: _login_from(f"203.0.113.{attempt}", "alice"),
+    ],
+    ids=["password-change-from-30-addresses", "password-change-from-one-address", "sign-in"],
+)
+def test_thirty_wrong_passwords_for_one_account_get_ten_checked_then_429(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+    send: Any,
+) -> None:
+    _, checked = _count_password_change_calls(monkeypatch)
+    signed_in = _count_login_calls(monkeypatch)
+
+    responses = [send(attempt) for attempt in range(30)]
+
+    assert [response.status_code for response in responses] == [401] * 10 + [429] * 20
+    assert all(response.json() == _RATE_LIMITED for response in responses[10:])
+    assert len(checked) + len(signed_in) == 10
+
+
+def test_every_password_change_spends_the_accounts_own_count_keyed_on_the_hmac_of_its_id(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    player, _ = _count_password_change_calls(monkeypatch, succeed=True)
+
+    assert _change_password_from("203.0.113.40").status_code == 200
+
+    assert rate_limit_counters.limits["auth.password_change_user"] == (10, 15 * 60)
+    assert {
+        key for scope, key in rate_limit_counters.attempts if scope == "auth.password_change_user"
+    } == {
+        auth_dependencies.rate_limit_client_key(
+            str(player.id),
+            purpose="auth.password_change_user-rate-limit-user",
+            settings=get_settings(),
+        )
+    }
+    assert all(str(player.id) not in key for _, key in rate_limit_counters.attempts)
+
+
+def test_password_change_account_counter_failure_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    rate_limit_counters: CountingRateLimitStore,
+) -> None:
+    _, checked = _count_password_change_calls(monkeypatch)
+
+    async def fail_account_counter(*, scope: str, **kwargs: Any) -> bool:
+        if scope == "auth.password_change_user":
+            raise auth_dependencies.AuthRateLimiterUnavailableError()
+        return await rate_limit_counters.consume(scope=scope, **kwargs)
+
+    monkeypatch.setattr(auth_dependencies, "consume_rate_limit", fail_account_counter)
+
+    response = _change_password_from("203.0.113.41")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "auth_rate_limiter_unavailable",
+            "message": "Authentication is temporarily unavailable.",
+            "request_id": ANY,
+        }
+    }
+    assert checked == []
 
 
 _RESET_REPLY = {"message": "If an account exists, reset instructions were sent."}
@@ -1376,8 +1482,64 @@ def test_a_successful_sign_in_sets_and_renews_the_trusted_browser_cookie(
     assert _sign_in(browser, "player", "guess-Passw0rd!").headers.get("set-cookie") is None
 
 
+_NEW_PASSWORD_HASH = "$argon2id$new-hash"
+
+
+def _reset_or_change_password(
+    monkeypatch: pytest.MonkeyPatch, browser: TestClient, player: User, password_flow: str
+) -> Any:
+    """`browser` resets or changes `player`'s password; the service stores a new hash."""
+
+    async def store_a_new_password_hash(*args: object, **kwargs: object) -> object:
+        player.password_hash = _NEW_PASSWORD_HASH  # what both real services store
+        return (player.id, player.password_hash) if password_flow == "reset" else _NEW_PASSWORD_HASH
+
+    if password_flow == "reset":
+        monkeypatch.setattr(auth_services, "reset_password_with_token", store_a_new_password_hash)
+        return browser.post(
+            "/api/v1/auth/password-reset/confirm",
+            json={"token": "reset-token-from-email", "password": _PASSWORD},
+        )
+    monkeypatch.setattr(auth_services, "change_password", store_a_new_password_hash)
+    app.dependency_overrides[require_verified_user] = lambda: AuthenticatedSessionContext(
+        user=player, global_roles=()
+    )
+    return browser.post(
+        "/api/v1/auth/password-change",
+        json={"current_password": _PASSWORD, "new_password": _PASSWORD},
+    )
+
+
 @pytest.mark.parametrize("password_flow", ["reset", "change"])
-def test_a_password_reset_or_change_ends_the_trusted_browser_cookies_issued_before_it(
+def test_a_password_reset_or_change_sets_a_trusted_browser_cookie_for_the_new_password(
+    monkeypatch: pytest.MonkeyPatch,
+    password_flow: str,
+) -> None:
+    player = make_user()
+    settings = Settings(auth_rate_limit_key="unit-test-auth-rate-limit-key")
+    app.dependency_overrides[get_db_session] = lambda: FakeDb()
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    response = _reset_or_change_password(
+        monkeypatch, _browser("198.51.100.11"), player, password_flow
+    )
+
+    assert response.status_code == 200
+    issued = "".join(
+        header.split(";")[0].removeprefix(f"{_TRUSTED_BROWSER_COOKIE}=")
+        for header in response.headers.get_list("set-cookie")
+        if header.startswith(f"{_TRUSTED_BROWSER_COOKIE}=")
+    )
+    assert issued, "no trusted-browser cookie was set"
+    user_id, nonce, signature = issued.split(".")
+    assert user_id == str(player.id)
+    assert signature == auth_dependencies._trusted_browser_signature(
+        user_id, nonce, _NEW_PASSWORD_HASH, settings=settings
+    )
+
+
+@pytest.mark.parametrize("password_flow", ["reset", "change"])
+def test_a_password_reset_or_change_ends_older_trusted_cookies_and_keeps_its_own_browser_trusted(
     monkeypatch: pytest.MonkeyPatch,
     rate_limit_counters: CountingRateLimitStore,
     password_flow: str,
@@ -1385,28 +1547,10 @@ def test_a_password_reset_or_change_ends_the_trusted_browser_cookies_issued_befo
     player = make_user()
     _two_accounts(monkeypatch, player)
     issued_before = _issued_cookie("player")
-
-    async def store_a_new_password_hash(*args: object, **kwargs: object) -> None:
-        player.password_hash = "$argon2id$new-hash"  # what both real services store
-
     flow = _browser("198.51.100.8")
-    if password_flow == "reset":
-        monkeypatch.setattr(auth_services, "reset_password_with_token", store_a_new_password_hash)
-        response = flow.post(
-            "/api/v1/auth/password-reset/confirm",
-            json={"token": "reset-token-from-email", "password": _PASSWORD},
-        )
-    else:
-        monkeypatch.setattr(auth_services, "change_password", store_a_new_password_hash)
-        app.dependency_overrides[require_verified_user] = lambda: AuthenticatedSessionContext(
-            user=player, global_roles=()
-        )
-        response = flow.post(
-            "/api/v1/auth/password-change",
-            json={"current_password": _PASSWORD, "new_password": _PASSWORD},
-        )
-    assert response.status_code == 200
-    issued_after = _issued_cookie("player")
+
+    assert _reset_or_change_password(monkeypatch, flow, player, password_flow).status_code == 200
+    assert flow.cookies.get(_TRUSTED_BROWSER_COOKIE)
     _lock_out("player")
 
     stale = _sign_in(_browser("198.51.100.9", issued_before), "player")
@@ -1414,7 +1558,7 @@ def test_a_password_reset_or_change_ends_the_trusted_browser_cookies_issued_befo
     assert stale.json() == _RATE_LIMITED
     assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 0
 
-    assert _sign_in(_browser("198.51.100.10", issued_after), "player").status_code == 200
+    assert _sign_in(flow, "player").status_code == 200
     assert _spent(rate_limit_counters, "auth.login_trusted_browser") == 1
 
 

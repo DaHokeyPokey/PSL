@@ -1374,6 +1374,36 @@ describe("AppShell", () => {
     expect(await screen.findByRole("link", { name: "Season: League Season Alpha" })).toBeTruthy();
   });
 
+  it.each([
+    [429, "rate_limit_exceeded", "Too many requests. Please try again later.", "Too many requests. Please try again later."],
+    [503, "auth_rate_limiter_unavailable", "Authentication is temporarily unavailable.", "The request could not be completed. Please try again."]
+  ])(
+    "keeps a password change refused with %i in its confirm step with a clear message, still signed in (#903)",
+    async (status, code, serverMessage, shown) => {
+      const baseFetch = createProfileRouteFetch();
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/v1/auth/password-change"
+          ? jsonResponse({ error: { code, message: serverMessage } }, { status })
+          : baseFetch(input, init)
+      ) as unknown as typeof fetch;
+      const user = userEvent.setup();
+
+      renderProfileShell();
+
+      await screen.findByRole("heading", { name: "planeswalker" });
+      await user.click(screen.getByRole("tab", { name: "Settings" }));
+      await user.type(screen.getByLabelText("Current password"), "Current1!");
+      await user.type(screen.getByLabelText("New password"), "Passw0rd!");
+      await user.click(screen.getByRole("button", { name: "Change password" }));
+      await confirmStep(user, "Change password");
+
+      expect((await within(await findStepDialog("Change password")).findByRole("alert")).textContent).toBe(shown);
+      expect(screen.getByRole("button", { name: "Open user menu" })).toBeTruthy();
+      expect(screen.queryByRole("form", { name: "Log in" })).toBeNull();
+      expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("Current1!");
+    }
+  );
+
   it("shows the price currency in Settings, saves a change and reloads it (#707)", async () => {
     // #283: USD is every account's default; the saved choice comes back with the profile.
     let savedCurrency = "usd";

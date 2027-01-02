@@ -15,6 +15,7 @@ from app.modules.auth.dependencies import (
     delete_session_cookie,
     enforce_auth_rate_limit,
     enforce_login_identifier_rate_limit,
+    enforce_password_change_rate_limit,
     get_auth_rate_limiter,
     get_current_auth_context,
     get_email_sender,
@@ -183,11 +184,12 @@ async def request_password_reset(
 async def confirm_password_reset(
     payload: PasswordResetConfirmRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> MessageResponse:
     try:
-        await auth_services.reset_password_with_token(
+        user_id, password_hash = await auth_services.reset_password_with_token(
             db,
             raw_token=payload.token,
             password=payload.password,
@@ -196,6 +198,10 @@ async def confirm_password_reset(
     except auth_services.AuthServiceError as exc:
         _raise_api_error(exc)
 
+    # The new password ended every trusted-browser cookie (#423); this browser gets a fresh one.
+    set_trusted_browser_cookie(
+        response, user_id=user_id, password_hash=password_hash, settings=settings
+    )
     return MessageResponse(message="Password reset.")
 
 
@@ -207,12 +213,17 @@ async def confirm_password_reset(
 async def change_password(
     payload: PasswordChangeRequest,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
     context: auth_services.AuthenticatedSessionContext = Depends(require_verified_user),
+    limiter: AuthRateLimiter = Depends(get_auth_rate_limiter),
 ) -> MessageResponse:
+    await enforce_password_change_rate_limit(
+        context.user.id, db=db, settings=settings, limiter=limiter
+    )
     try:
-        await auth_services.change_password(
+        password_hash = await auth_services.change_password(
             db,
             user_id=context.user.id,
             current_password=payload.current_password,
@@ -222,6 +233,10 @@ async def change_password(
     except auth_services.AuthServiceError as exc:
         _raise_api_error(exc)
 
+    # The new password ended every trusted-browser cookie (#423); this browser gets a fresh one.
+    set_trusted_browser_cookie(
+        response, user_id=context.user.id, password_hash=password_hash, settings=settings
+    )
     return MessageResponse(message="Password changed.")
 
 
