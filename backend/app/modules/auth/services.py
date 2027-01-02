@@ -738,7 +738,8 @@ async def reset_password_with_token(
     raw_token: str,
     password: str,
     request_context: AuthRequestContext | None = None,
-) -> None:
+) -> tuple[uuid.UUID, str]:
+    """Reset the password; returns the account's ID and new password hash."""
     try:
         token = await find_active_account_action_token(
             db,
@@ -836,6 +837,7 @@ async def reset_password_with_token(
             resource_id=user.id,
         )
         await db.commit()
+        return user.id, user.password_hash
     except AuthServiceError:
         await db.rollback()
         raise
@@ -891,7 +893,8 @@ async def change_password(
     current_password: str,
     new_password: str,
     request_context: AuthRequestContext | None = None,
-) -> None:
+) -> str:
+    """Change the password; returns the new password hash."""
     try:
         user = await _load_user_by_id(db, user_id=user_id)
         # Give the connection back before the password work, as login_user does (#389).
@@ -979,6 +982,7 @@ async def change_password(
             resource_id=user.id,
         )
         await db.commit()
+        return new_password_hash
     except AuthServiceError:
         await db.rollback()
         raise

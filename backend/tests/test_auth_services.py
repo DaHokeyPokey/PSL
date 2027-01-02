@@ -949,7 +949,7 @@ def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions
     monkeypatch.setattr(auth_services, "_write_auth_audit", fake_audit)
 
     session = FakeSession()
-    asyncio.run(
+    reset = asyncio.run(
         auth_services.reset_password_with_token(
             cast(AsyncSession, session),
             raw_token="raw-reset-token-value",
@@ -957,6 +957,8 @@ def test_reset_password_with_token_updates_hash_marks_token_and_revokes_sessions
         )
     )
 
+    # What the route signs this browser's fresh trusted-browser cookie over (#903).
+    assert reset == (user.id, user.password_hash)
     assert verify_password(
         user.password_hash,
         "correct horse battery staple with additional words",
@@ -1115,7 +1117,7 @@ def test_change_password_updates_hash_after_current_password_match(
 
     monkeypatch.setattr(auth_services, "run_password_work", recording_password_work)
 
-    asyncio.run(
+    new_password_hash = asyncio.run(
         auth_services.change_password(
             cast(AsyncSession, session),
             user_id=user.id,
@@ -1124,6 +1126,8 @@ def test_change_password_updates_hash_after_current_password_match(
         )
     )
 
+    # What the route signs this browser's fresh trusted-browser cookie over (#903).
+    assert new_password_hash == user.password_hash
     assert verify_password(
         user.password_hash,
         "correct horse battery staple with additional words",

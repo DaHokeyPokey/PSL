@@ -1501,6 +1501,9 @@ class _OpenRateLimiter:
     async def enforce_trusted_browser_login(self, nonce: str, *, settings: object) -> None:
         return None
 
+    async def enforce_password_change(self, user_id: object, *, settings: object) -> None:
+        return None
+
     async def allow_password_reset_email(self, email: str, *, settings: object) -> bool:
         return True
 
